@@ -110,6 +110,14 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     ok(G && nodes(G.g, 'SamplerCustomAdvanced').length===1 && gaps.includes(16) && gaps.filter(x => x===8).length >= 2 && gaps.filter(x => x===4).length >= 6 && Math.max(...gaps)===16 && fi[fi.length - 1] - fi[0] >= 100, '🎯 one ~5 s window: kept frames 16 apart at the join, then 8, then 4 (' + JSON.stringify(gaps) + ')'); 
     const cm = G ? nodes(G.g, 'ColorMatch').map(n => n.inputs.strength) : [], bl = G ? nodes(G.g, 'ImageBlend').map(n => n.inputs.blend_factor) : [];
     ok(cm.length >= 10 && cm.includes(1) === false && Math.max(...cm) > 0.8 && bl.length >= 4 && Math.min(...bl) < 0.3 && Math.max(...bl) < 1, '🎯 window edges: colour eased to the untouched frames and cross-faded in (' + JSON.stringify({cm, bl}) + ')'); }
+  // a start carried over past the option's end (Jordan 2026-11-29: 3 blends failed on it) is dropped before it goes to the PC
+  { const r = await page.evaluate(() => { const c = REEL.clips()[1], d = REEL.info(c.pick).secs, o = [c.in, c.out]; c.in = d - 0.001; c.out = null; const a = REEL.inOf(c), now = c.in; c.in = 0.5; const b = REEL.inOf(c); c.in = o[0]; c.out = o[1]; return {d, a, now, b}; });
+    ok(r.a===0 && r.now===0 && r.b===0.5, 'a start at the option\'s end is reset to 0, a real trim stays (' + JSON.stringify(r) + ')'); }
+  // 🎯 soft: same window, no inner keyframes, starts from the real frames at partial strength
+  { const n0 = graphs().length; await page.evaluate(async () => { const cs = REEL.clips(); await REEL.E().seam({parts:cs.slice(0, 2).map(c => ({take:c.pick, a:0, b:REEL.info(c.pick).secs})), half:8, ...REEL.modeArgs('soft')}); }); await page.waitForTimeout(2500);
+    const G = graphs().slice(n0)[0], fi = G ? nodes(G.g, 'MiniMaxH3AddGuide').filter(n => n.inputs.image).map(n => n.inputs.frame_idx).sort((a, b) => a - b) : [], gaps = fi.slice(1).map((x, i) => x - fi[i]);
+    const sc = G ? nodes(G.g, 'BasicScheduler').concat(nodes(G.g, 'SplitSigmasDenoise')).map(n => n.inputs.denoise) : [], ve = G ? nodes(G.g, 'VAEEncode').length : 0;
+    ok(G && Math.max(0, ...gaps) > 40 && ve >= 1 && nodes(G.g, 'ColorMatch').length >= 10 && JSON.stringify(G.g).includes('0.55'), '🎯 soft: no keyframes inside the window, starts from the real frames at 0.55 (' + JSON.stringify({gaps, ve, sc}) + ')'); }
   // 🔑 Both clips from keyframes (Jordan 2026-11-29): 2 versions, each one job that redoes the joined clips window by window
   await page.evaluate(() => REEL.go(0)); await page.waitForTimeout(400);
   const t0 = await page.evaluate(() => REEL.clips().map(c => c.takes.length));
