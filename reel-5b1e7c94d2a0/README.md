@@ -57,6 +57,10 @@ Test: `tests/t_link.js`.
 `seamWords`; before, every clip's words ran together with their own [0s-…] times, so a join picked up another clip's scene). Blended clips
 point at each other (no false ⚠). 🔑 Keep every 4th frame (default on, `S.seamKeys`, engine `seam.keys`) pins every 4th frame of the repainted
 stretch except the ones closer than 4 frames to the join.
+🔑 Both clips from keyframes (2026-11-29, Jordan): 🧵 Blend into clip N › 🔑 joins the two clips and redoes them all the way through
+(engine `seam.whole`, seamGraph windows of WHOLE_NEW=72 new frames + 24 context), every 4th frame kept except within `half` of the join,
+words = both clips' own retimed (`seamWords(parts, -1)`), first clip's pictures, at the picked options' size; 1-4 versions (each a job),
+all come back as options of both clips (`seamPlace(..., any)`), the first is picked.
 
 ## 🔗 Re-link (Jordan 2026-11-25, her drawings)
 After re-rolling a middle clip and picking an option, **🔗 Re-link to the clips around it** (under the options, or the link in a "may jump"

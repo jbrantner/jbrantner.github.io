@@ -104,5 +104,18 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     const g = graphs().slice(n0); return g.length ? nodes(g[0].g, 'MiniMaxH3AddGuide').filter(n => n.inputs.image).length : -1; };
   const gOff = await gd(false), gOn = await gd(true);
   ok(gOff > 0 && gOn >= gOff + 2, '🔑 keys pin every 4th frame inside the blend (' + gOff + ' → ' + gOn + ' guides)');
+  // 🔑 Both clips from keyframes (Jordan 2026-11-29): 2 versions, each one job that redoes the joined clips window by window
+  await page.evaluate(() => REEL.go(0)); await page.waitForTimeout(400);
+  const t0 = await page.evaluate(() => REEL.clips().map(c => c.takes.length));
+  await page.click('#pairOne'); await page.waitForTimeout(400); await page.click('#prWh [data-w="1"]'); await page.click('#prN [data-n="2"]');
+  ok(await page.evaluate(() => /Redo both clips/.test(document.querySelector('#prGo').textContent) && document.querySelector('#prKeysW').hidden), 'the sheet switches to 🔑 Both clips from keyframes');
+  if(process.env.SHOT2) await page.screenshot({path:process.env.SHOT2});
+  let w0 = graphs().length; await page.click('#prGo'); await page.waitForTimeout(5000);
+  const wg = graphs().slice(w0).map(x => ({samp:nodes(x.g, 'SamplerCustomAdvanced').length, gd:nodes(x.g, 'MiniMaxH3AddGuide').filter(n => n.inputs.image).length, cat:nodes(x.g, 'ConcatenateVideo').length, pr:(nodes(x.g, 'MiniMaxH3ReferenceToVideo')[0] || {inputs:{}}).inputs.prompt || ''}));
+  ok(wg.length===2 && wg.every(x => x.cat===1 && x.samp >= 2 && x.gd >= 20), '2 versions, each the joined clips redone in windows with keyframes (' + JSON.stringify(wg.map(x => ({samp:x.samp, gd:x.gd}))) + ')');
+  ok(wg.every(x => /pours a coffee/.test(x.pr) || /sips|smiles/.test(x.pr)), 'the windows get the clips\' own words (' + JSON.stringify((wg[0] || {}).pr).slice(0, 300) + ')');
+  await finish(); await page.evaluate(() => REEL.pairTick()); await page.waitForTimeout(800);
+  const t1 = await page.evaluate(() => REEL.clips().map(c => c.takes.length));
+  ok(t1[0]===t0[0] + 2 && t1[1]===t0[1] + 2, 'both clips get each version as a new option (' + JSON.stringify([t0, t1]) + ')');
   await br.close(); srv.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);
 })();
