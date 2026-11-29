@@ -79,11 +79,11 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   const c = await mk('Mia waves once more', "const m = H3.S.media.mPic; window.__m = m; delete H3.S.media.mPic;");
   ok(c.g.length===0 && c.r && /pictures/.test(c.r.err || ''), 'a character whose pictures can\'t be found stops with a message (' + JSON.stringify(c.r) + ')');
   await eng.evaluate(() => { H3.S.media.mPic = window.__m; const L = H3.S.lib.find(x => x.id==='Lmia'); if(!L.pics.length) L.pics = ['mPic']; delete L.lost; });
-  // 🫥 no outfit: nude as before for an adult scene, but never when the words read as a teen
+  // 🫥 no outfit: Reel never adds a nude line by itself (Jordan 2026-11-29), and never when the words read as a teen
   const n0 = sent.filter(x => x.g).length;
   await eng.evaluate(async () => { H3Engine.setAttrs({Lmia:[]}, {Lmia:false}, {}, 'auto'); await H3Engine.make({words:'Mia waves', who:['Lmia'], n:1, secs:3}); }); await page.waitForTimeout(1500);
   const d = sent.filter(x => x.g).slice(n0).map(x => x.g);
-  ok(d.length===1 && /nude/i.test(rv(d[0])), '🫥 no outfit on still means nude in an adult scene (H3 Deck rule kept)');
+  ok(d.length===1 && !/nude/i.test(rv(d[0])), '🫥 no outfit on: no nude line in Reel (only when the words say so)');
   const n1 = sent.filter(x => x.g).length;
   await eng.evaluate(async () => { H3Engine.setAttrs({Lmia:[]}, {Lmia:false}, {}, 'auto'); await H3Engine.make({words:'Mia waves, she laughs like a silly teenager', who:['Lmia'], n:1, secs:3}); }); await page.waitForTimeout(1500);
   const e = sent.filter(x => x.g).slice(n1).map(x => x.g);
