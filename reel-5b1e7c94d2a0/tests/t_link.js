@@ -13,7 +13,7 @@ const SCHEMA = {
   VAELoader:{input:{required:{vae_name:[['minimax_h3_video_vae_fp16.safetensors', 'minimax_h3_audio_vae.safetensors']]}}},
   ImageBatch:{input:{required:{image1:['IMAGE'], image2:['IMAGE']}}},
 };
-const OTHER = ['ColorMatch','ConditioningSetTimestepRange','ConditioningCombine','MiniMaxH3ReferenceToVideo','NAGGuiderMiniMaxH3','CLIPTextEncode','MiniMaxH3MotionContextTrim','MiniMaxH3MotionContextSaveLatent','MiniMaxH3MotionContextLoadLatent','MiniMaxH3AddGuide','MMH3FitReferences','RenderDeckH3Join',
+const OTHER = ['ColorMatch','ImageBlend','ConditioningSetTimestepRange','ConditioningCombine','MiniMaxH3ReferenceToVideo','NAGGuiderMiniMaxH3','CLIPTextEncode','MiniMaxH3MotionContextTrim','MiniMaxH3MotionContextSaveLatent','MiniMaxH3MotionContextLoadLatent','MiniMaxH3AddGuide','MMH3FitReferences','RenderDeckH3Join',
   'LoadImage','LoadVideo','BasicGuider','BasicScheduler','KSamplerSelect','RandomNoise','SamplerCustomAdvanced','VAEDecodeTiled','VAEDecodeAudio','CreateVideo','SaveVideo','ConcatenateVideo','GetVideoComponents','ImageScale',
   'BboxDetectorSEGS','UltralyticsDetectorProvider','SplitSigmas','DisableNoise','SegsToCombinedMask','MaskToImage','PreviewImage','Video Slice','ImageFromBatch','TrimAudioDuration','VAEEncode','LTXVSeparateAVLatent','LTXVConcatAVLatent','ManualSigmas'];
 const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
@@ -107,7 +107,9 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   // 🎯 graded keyframes: one window around the seam, kept frames 16 apart at the join, then 8, then 4
   { const n0 = graphs().length; await page.evaluate(async () => { const cs = REEL.clips(); await REEL.E().seam({parts:cs.slice(0, 2).map(c => ({take:c.pick, a:0, b:REEL.info(c.pick).secs})), half:8, grade:true}); }); await page.waitForTimeout(2500);
     const G = graphs().slice(n0)[0], fi = G ? nodes(G.g, 'MiniMaxH3AddGuide').filter(n => n.inputs.image).map(n => n.inputs.frame_idx).sort((a, b) => a - b) : [], gaps = fi.slice(1).map((x, i) => x - fi[i]);
-    ok(G && nodes(G.g, 'SamplerCustomAdvanced').length===1 && gaps.includes(16) && gaps.filter(x => x===8).length >= 2 && gaps.filter(x => x===4).length >= 6 && Math.max(...gaps)===16 && fi[fi.length - 1] - fi[0] >= 100, '🎯 one ~5 s window: kept frames 16 apart at the join, then 8, then 4 (' + JSON.stringify(gaps) + ')'); }
+    ok(G && nodes(G.g, 'SamplerCustomAdvanced').length===1 && gaps.includes(16) && gaps.filter(x => x===8).length >= 2 && gaps.filter(x => x===4).length >= 6 && Math.max(...gaps)===16 && fi[fi.length - 1] - fi[0] >= 100, '🎯 one ~5 s window: kept frames 16 apart at the join, then 8, then 4 (' + JSON.stringify(gaps) + ')'); 
+    const cm = G ? nodes(G.g, 'ColorMatch').map(n => n.inputs.strength) : [], bl = G ? nodes(G.g, 'ImageBlend').map(n => n.inputs.blend_factor) : [];
+    ok(cm.length >= 10 && cm.includes(1) === false && Math.max(...cm) > 0.8 && bl.length >= 4 && Math.min(...bl) < 0.3 && Math.max(...bl) < 1, '🎯 window edges: colour eased to the untouched frames and cross-faded in (' + JSON.stringify({cm, bl}) + ')'); }
   // 🔑 Both clips from keyframes (Jordan 2026-11-29): 2 versions, each one job that redoes the joined clips window by window
   await page.evaluate(() => REEL.go(0)); await page.waitForTimeout(400);
   const t0 = await page.evaluate(() => REEL.clips().map(c => c.takes.length));

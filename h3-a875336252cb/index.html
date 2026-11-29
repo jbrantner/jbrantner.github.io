@@ -925,7 +925,7 @@ function vidThumb(blob){ return new Promise(ok => { const v = document.createEle
   v.onloadeddata = () => { v.currentTime = Math.min(0.5, (v.duration || 1) / 2); }; v.onseeked = done; v.onerror = () => ok(null); setTimeout(() => ok(null), 9000); v.src = URL.createObjectURL(blob); }); }
 
 // ---------- the PCs ----------
-const NEED = ['ColorMatch','ModelAttentionBackend','H3AudioRefineSampler','HunyuanModelLoader','HunyuanDependenciesLoader','HunyuanFoleySampler','MelBandRoFormerModelLoader','MelBandRoFormerSampler','AudioMerge','AudioAdjustVolume','AudioConcat','MinimaxH3LatentUpscaler3D','RepeatImageBatch','RenderDeckUpscaleFit','ImageBlur','ManualSigmas','LTXVSeparateAVLatent','LTXVConcatAVLatent','VAEEncode','RenderDeckH3Join','UNETLoader','LoraLoaderModelOnly','CLIPLoader','VAELoader','MiniMaxH3ReferenceToVideo','ImageCrop','MiniMaxH3ImageToVideo','MiniMaxH3AddGuide','ConditioningSetTimestepRange','ConditioningCombine',
+const NEED = ['ColorMatch','ImageBlend','ModelAttentionBackend','H3AudioRefineSampler','HunyuanModelLoader','HunyuanDependenciesLoader','HunyuanFoleySampler','MelBandRoFormerModelLoader','MelBandRoFormerSampler','AudioMerge','AudioAdjustVolume','AudioConcat','MinimaxH3LatentUpscaler3D','RepeatImageBatch','RenderDeckUpscaleFit','ImageBlur','ManualSigmas','LTXVSeparateAVLatent','LTXVConcatAVLatent','VAEEncode','RenderDeckH3Join','UNETLoader','LoraLoaderModelOnly','CLIPLoader','VAELoader','MiniMaxH3ReferenceToVideo','ImageCrop','MiniMaxH3ImageToVideo','MiniMaxH3AddGuide','ConditioningSetTimestepRange','ConditioningCombine',
   'MiniMaxH3MotionContext','MiniMaxH3MotionContextTrim','MiniMaxH3MotionContextSaveLatent','MiniMaxH3MotionContextLoadLatent','MMH3FitReferences',
   'LoadImage','LoadVideo','LoadAudio','TrimAudioDuration','SplitSigmas','DisableNoise','BasicGuider','NAGGuiderMiniMaxH3','CLIPTextEncode','BasicScheduler','KSamplerSelect','RandomNoise','SamplerCustomAdvanced',
   'MiniMaxH3FunControlNetApply','EmptyImage','ModelPatchLoader','VAEDecodeTiled','VAEDecodeAudio','CreateVideo','SaveVideo','ConcatenateVideo','Video Slice','GetVideoComponents','ImageFromBatch','ImageBatch','BatchImagesNode','VHS_LoadVideo','ImageScale','SAM3_Detect','SAM3_TrackPreview','SAM3_VideoTrack','SAM3_TrackToMask','GrowMask','GrowMaskWithBlur','ReverseImageBatch','BatchCropFromMask','BatchUncrop','MaskToImage','ImageToMask','ImageCompositeMasked','CheckpointLoaderSimple','PreviewImage',
@@ -3739,7 +3739,17 @@ function pieceGraph(t, i, oi, names, X){ // X (🧵 seams in one job): {add, g, 
     if(oi.TrimAudioDuration) aud = [add('TrimAudioDuration', {audio:aud, start_index:0, duration:Math.round(K.n / FPS * 1000) / 1000}), 0]; }
   else if(t.redo){ // splice: the take up to frame a, the new frames between a and b, the take from frame b on
     const R = t.redo; let joined = [add('ImageFromBatch', {image:rIm, batch_index:0, length:R.a + 1}), 0];
-    const mid = R.b - R.a - 1; if(mid > 0) joined = batchOf(add, oi, joined, [add('ImageFromBatch', {image:ims, batch_index:R.a - R.s0 + 1, length:mid}), 0]);
+    const mid = R.b - R.a - 1;
+    // 🎯 graded seam edges (Jordan 2026-11-29: "you can tell when the seam blender starts and stops … it gets darker or something slightly
+    // changes"): the redrawn stretch is colour-matched toward the untouched frame at the same spot (KJNodes ColorMatch mkl, full at the
+    // edge, none 1 s in) and its outer frames cross-fade from the untouched frames into the redrawn ones (ImageBlend), on both sides
+    if(mid > 0 && R.edge && (oi.ColorMatch || oi.ImageBlend)){ const S0 = R.a - R.s0 + 1, RAMP = Math.min(EDGE_RAMP, Math.floor(mid / 2)), XF = Math.min(EDGE_XF, RAMP), STEP = 4;
+      for(let k = 0; k < mid; k += STEP){ const n = Math.min(STEP, mid - k), c = k + n / 2, dA = c, dB = mid - c; let ch = [add('ImageFromBatch', {image:ims, batch_index:S0 + k, length:n}), 0];
+        const near = Math.min(dA, dB), ref = [add('ImageFromBatch', {image:rIm, batch_index:R.a + 1 + k + Math.floor(n / 2), length:1}), 0]; // (the untouched frame at the same spot)
+        if(oi.ColorMatch && near < RAMP) ch = [add('ColorMatch', {image_ref:ref, image_target:ch, method:'mkl', strength:Math.round((1 - near / RAMP) * 100) / 100, multithread:true}), 0];
+        if(oi.ImageBlend && near < XF) ch = [add('ImageBlend', {image1:[add('ImageFromBatch', {image:rIm, batch_index:R.a + 1 + k, length:n}), 0], image2:ch, blend_factor:Math.round(near / XF * 100) / 100, blend_mode:'normal'}), 0];
+        joined = batchOf(add, oi, joined, ch); } }
+    else if(mid > 0) joined = batchOf(add, oi, joined, [add('ImageFromBatch', {image:ims, batch_index:R.a - R.s0 + 1, length:mid}), 0]);
     if(R.F - R.b > 0) joined = batchOf(add, oi, joined, [add('ImageFromBatch', {image:rIm, batch_index:R.b, length:R.F - R.b}), 0]);
     ims = joined; if(R.sound) aud = rAu; }
   if(X) return {ims, aud};
@@ -3824,7 +3834,7 @@ function seamGraph(t, oi, names){
     if(t.combo.seam.keys) for(let o = P.a - P.s0 + 4; o < P.b - P.s0; o += 4){ if(Math.abs(P.s0 + o - sf) >= 4 && !P.pins.some(q => q[0]===o)) P.pins.push([o, P.s0 + o]); }
     P.F = P.Fout = F + 240; // (the joined length is only known to a frame or two: the tail after the seam is taken whole, ImageFromBatch stops at the end)
     const qw = String(t.combo.seam.qw || '').trim(), pp = {start:P.s0 / FPS, gen:P.L, deliv:P.L, ctx:0, prompt:bridgeWords(seamWords(t.combo.parts, k) || t.prompt, P) + (qw ? ' ' + qw : ''), state:'new'};
-    const w = Object.assign({}, t, qw && t.h3 ? {h3:Object.assign({}, t.h3, {quality:false, qstyle:''})} : {}, {seed:(+t.seed || 42) + k, combo:null, redo:Object.assign({sound:true}, P), pieces:[pp], sm:null, lead:null, cont:null, ctl:null, ctl2:null, fl:false, pins:[], follow:[], vids:[], auds:[]});
+    const w = Object.assign({}, t, qw && t.h3 ? {h3:Object.assign({}, t.h3, {quality:false, qstyle:''})} : {}, {seed:(+t.seed || 42) + k, combo:null, redo:Object.assign({sound:true}, P, gr ? {edge:true} : {}), pieces:[pp], sm:null, lead:null, cont:null, ctl:null, ctl2:null, fl:false, pins:[], follow:[], vids:[], auds:[]});
     im = pieceGraph(w, 0, oi, names, {add, g, im, au}).ims; wins.push(Object.keys(g).filter(id => +id > n0 && g[id].class_type==='SamplerCustomAdvanced')); }); if(wins.length > 1) seamParts(g, wins, 'seam'); }
   const sv = add('SaveVideo', {video:[add('CreateVideo', {images:im, audio:au, fps:FPS}), 0], filename_prefix:t.dir + '/' + t.name, format:'mp4', 'format.codec':'h264', 'format.codec.encoding':'re-encode', 'format.codec.encoding.crf':18});
   return {g, save:sv};
@@ -6605,7 +6615,7 @@ window.H3Bridging = id => { const t = deckTake(id); return !!(t && bridgeSeams(t
 // hitch. When the take is done, a short ↻ redo goes over each join: about 1 s (BRIDGE_CTX frames) of the take's own frames is pinned on
 // each side (every 4th, the latent grid), so MiniMax sees the motion coming in and going out and paints only the few frames at the join
 // to carry that momentum straight through. The joins are bridged one after another, each from the last one's video.
-const BRIDGE_CTX = 24, BRIDGE_HALF = 4, WHOLE_NEW = 72, GRADE_IN = 40, GRADE_CTX = 16, GRADE_AT = [8, 16, 24, 28, 32, 36]; // (🎯 graded: ±40 frames redrawn, 16 more each side pinned every 4th = a ~4.7 s window) // (🔑 whole redo: new frames per window, ~3 s; with 1 s of context each side a window is ~5 s)
+const BRIDGE_CTX = 24, BRIDGE_HALF = 4, WHOLE_NEW = 72, GRADE_IN = 40, GRADE_CTX = 16, GRADE_AT = [8, 16, 24, 28, 32, 36], EDGE_RAMP = 24, EDGE_XF = 12; // (🎯 graded: ±40 frames redrawn, 16 more each side pinned every 4th = a ~4.7 s window) // (🔑 whole redo: new frames per window, ~3 s; with 1 s of context each side a window is ~5 s)
 function bridgeSeams(t){
   if(t.redo && t.redo.bridge) return t.redo.bridge.rest;
   if(t.combo && t.combo.seam) return t.joinErr || t.combo.seam.one ? [] : t.combo.seam.frames || [];
