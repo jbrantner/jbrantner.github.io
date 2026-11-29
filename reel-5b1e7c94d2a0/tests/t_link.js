@@ -104,10 +104,15 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     const g = graphs().slice(n0); return g.length ? nodes(g[0].g, 'MiniMaxH3AddGuide').filter(n => n.inputs.image).length : -1; };
   const gOff = await gd(false), gOn = await gd(true);
   ok(gOff > 0 && gOn >= gOff + 2, '🔑 keys pin every 4th frame inside the blend (' + gOff + ' → ' + gOn + ' guides)');
+  // 🎯 graded keyframes: one window around the seam, kept frames 16 apart at the join, then 8, then 4
+  { const n0 = graphs().length; await page.evaluate(async () => { const cs = REEL.clips(); await REEL.E().seam({parts:cs.slice(0, 2).map(c => ({take:c.pick, a:0, b:REEL.info(c.pick).secs})), half:8, grade:true}); }); await page.waitForTimeout(2500);
+    const G = graphs().slice(n0)[0], fi = G ? nodes(G.g, 'MiniMaxH3AddGuide').filter(n => n.inputs.image).map(n => n.inputs.frame_idx).sort((a, b) => a - b) : [], gaps = fi.slice(1).map((x, i) => x - fi[i]);
+    ok(G && nodes(G.g, 'SamplerCustomAdvanced').length===1 && gaps.includes(16) && gaps.filter(x => x===8).length >= 2 && gaps.filter(x => x===4).length >= 6 && Math.max(...gaps)===16 && fi[fi.length - 1] - fi[0] >= 100, '🎯 one ~5 s window: kept frames 16 apart at the join, then 8, then 4 (' + JSON.stringify(gaps) + ')'); }
   // 🔑 Both clips from keyframes (Jordan 2026-11-29): 2 versions, each one job that redoes the joined clips window by window
   await page.evaluate(() => REEL.go(0)); await page.waitForTimeout(400);
   const t0 = await page.evaluate(() => REEL.clips().map(c => c.takes.length));
   await page.click('#pairOne'); await page.waitForTimeout(400); await page.click('#prWh [data-w="1"]'); await page.click('#prN [data-n="2"]');
+  ok(await page.evaluate(() => document.querySelector('#prKeys .on').dataset.k==='grade'), 'the blend sheet starts on 🎯 Graded');
   ok(await page.evaluate(() => /Redo both clips/.test(document.querySelector('#prGo').textContent) && document.querySelector('#prKeysW').hidden), 'the sheet switches to 🔑 Both clips from keyframes');
   if(process.env.SHOT2) await page.screenshot({path:process.env.SHOT2});
   let w0 = graphs().length; await page.click('#prGo'); await page.waitForTimeout(5000);
