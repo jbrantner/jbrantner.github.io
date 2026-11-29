@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="reel-build" content="2026-11-29-8">
+<meta name="reel-build" content="2026-11-29-10">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#111217">
@@ -1561,9 +1561,9 @@ const modeArgs = m => ({keys:m==='keys', grade:m==='grade' || m==='soft', soft:m
 const SEAM_MAX = 3, SEAM_LEN = [[4, 'Short (⅓ s)'], [8, 'Medium (⅔ s)'], [12, 'Long (1 s)']];
 function seamText(){ const z = R() && R().seam; if(!z) return '';
   if(z.state==='wait') return '🧵 Waiting for every clip to finish, then the seams are blended.';
-  if(z.state==='A' || z.state==='B'){ const js = z.jobs.filter(j => j.round===z.state), d = js.filter(j => doneOf(j.id)).length; return '🧵 Blending the seams' + (z.B && z.B.length ? ' (round ' + (z.state==='A' ? 1 : 2) + ' of 2)' : '') + ': ' + d + ' of ' + js.length + ' done.'; }
+  if(z.state==='A' || z.state==='B'){ const js = z.jobs.filter(j => j.round===z.state && !j.dead), d = js.filter(j => doneOf(j.id)).length; return '🧵 Blending the seams' + (z.B && z.B.length ? ' (round ' + (z.state==='A' ? 1 : 2) + ' of 2)' : '') + ': ' + d + ' of ' + js.length + ' done.'; }
   if(z.state==='failed') return '🧵 The seams didn\'t blend: ' + (z.err || 'a job failed') + '. The clips keep what they had.';
-  return z.state==='done' ? '🧵 Seams blended' + (z.n ? ': ' + z.n + ' join' + (z.n===1 ? '' : 's') : '') + '.' : ''; }
+  return z.state==='done' ? '🧵 Seams blended' + (z.n ? ': ' + (z.n - (z.skip || 0)) + ' join' + (z.n - (z.skip || 0)===1 ? '' : 's') : '') + (z.skip ? ' (' + z.skip + ' failed twice and kept what they had)' : '') + '.' : ''; }
 // runs of clips joined without a cut (each at least 2 clips)
 function seamGroups(){ const cs = clips(), gs = []; let g = []; cs.forEach((c, i) => { if(i && !isCut(c)) g.push(c); else { if(g.length > 1) gs.push(g); g = [c]; } }); if(g.length > 1) gs.push(g); return gs; }
 function seamStart(later){ const r = R(), gs = seamGroups(); if(!gs.length){ if(!later) toast('🧵 Every join is into a new shot, so there are no seams to blend'); return false; }
@@ -1592,18 +1592,26 @@ async function seamTick(){ if(SEAMB || !E || !E.seam || !READY) return; const r 
     if(z.state==='wait'){ const gs = seamGroups(), cs = gs.flat();
       if(cs.some(c => !c.pick || /failed|gone/.test(info(c.pick).state))){ z.state = 'failed'; z.err = 'a clip has no finished option'; save(); return; }
       if(cs.some(c => !doneOf(c.pick))) return;
-      const A = [], B = []; for(const gr of gs){ if(gr.length <= SEAM_MAX){ A.push(gr); continue; }
-        for(let i = 0; i < gr.length; i += SEAM_MAX){ const ch = gr.slice(i, i + SEAM_MAX); if(ch.length > 1) A.push(ch); if(i + SEAM_MAX < gr.length) B.push([gr[i + SEAM_MAX - 1].id, gr[i + SEAM_MAX].id]); } }
+      // 🎯 graded (Jordan 2026-11-29: "test it on a whole run of upscaled clips … targeting seams one at a time", overnight): one seam per job, 2 clips
+      // each, so a job is the same size as the two-clip blend that works: round 1 = joins 1-2, 3-4, 5-6…, round 2 = 2-3, 4-5… from round 1's results
+      const MX = /grade|soft/.test(z.mode || '') ? 2 : SEAM_MAX;
+      const A = [], B = []; for(const gr of gs){ if(gr.length <= MX){ A.push(gr); continue; }
+        for(let i = 0; i < gr.length; i += MX){ const ch = gr.slice(i, i + MX); if(ch.length > 1) A.push(ch); if(i + MX < gr.length) B.push([gr[i + MX - 1].id, gr[i + MX].id]); } }
       z.B = B.length ? B : null; z.n = gs.reduce((a, g) => a + g.length - 1, 0);
       if(!await seamSend(r, z, A, 'A')){ z.state = 'failed'; z.err = z.err || 'not sent'; save(); toast('🧵 Couldn\'t send the seams. Are the PCs on?', 5000); return; }
       z.state = 'A'; save(); toast('🧵 Blending ' + z.n + ' seam' + (z.n===1 ? '' : 's') + ' on the PC (about a minute each). Each clip gets the result as a new option.', 6000); return; }
-    const js = z.jobs.filter(j => j.round===z.state);
-    if(js.some(j => /failed|gone/.test(info(j.id).state))){ z.state = 'failed'; z.err = 'a seam job failed'; save(); return; }
+    // a failed job is sent once more; if it fails again that join is skipped and the rest carry on (an overnight run shouldn't stop on one seam)
+    for(const j of z.jobs.filter(j => j.round===z.state && !j.dead && /failed|gone/.test(info(j.id).state))){ j.dead = true;
+      const cs = j.bounds.map(b => r.clips.find(c => c.id===b.clip)); let again = false;
+      if(!j.retry && cs.every(c => c && c.pick && doneOf(c.pick))){ const n0 = z.jobs.length; if(await seamSend(r, z, [cs], z.state)){ z.jobs.slice(n0).forEach(x => x.retry = true); again = true; } }
+      if(!again) z.skip = (z.skip || 0) + j.bounds.length - 1; save(); }
+    const js = z.jobs.filter(j => j.round===z.state && !j.dead);
+    if(!js.length && z.jobs.some(j => j.round===z.state)){ z.state = 'failed'; z.err = 'every seam job failed'; save(); return; }
     if(!js.every(j => doneOf(j.id))) return;
     js.forEach(j => { if(!j.placed){ seamPlace(r, j); j.placed = true; } }); VSIG = '';
     if(z.state==='A' && z.B){ const pairs = z.B.map(p => p.map(id => r.clips.find(c => c.id===id))).filter(p => p.every(Boolean));
       if(pairs.length && await seamSend(r, z, pairs, 'B')){ z.state = 'B'; save(); refresh(); return; } }
-    z.state = 'done'; save(); refresh(); toast('🧵 Seams blended: each clip has its blended stretch picked (the old option stays)', 5000); }
+    z.state = 'done'; save(); refresh(); toast('🧵 Seams blended: each clip has its blended stretch picked (the old option stays)' + (z.skip ? '. ' + z.skip + ' join' + (z.skip===1 ? '' : 's') + ' failed twice and kept what they had' : ''), 6000); }
   finally{ SEAMB = false; if($('#smSt')) $('#smSt').textContent = seamText(); } }
 setInterval(() => { if(!document.hidden && !RHOLD) seamTick(); }, 5000);
 // 🔁 Loop the whole reel (Jordan 2026-11-25): H3 Deck's 🔁 Loop the whole track. The LAST clip then the FIRST go to the PC joined (that order),

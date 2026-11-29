@@ -324,7 +324,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   // between jobs in a second round; each clip then picks its own stretch of the result
   { await finish(); const b0 = await page.evaluate(() => { const cs = REEL.clips(); return {kinds:cs.map(c => c.kind).join(), g:REEL.seamGroups().map(g => g.length), cs:cs.map(c => ({id:c.id, pick:c.pick, in:c.in || 0, out:c.out, n:c.takes.length, d:REEL.info(c.pick).secs}))}; });
     const g0 = sent.filter(x => x.g).length;
-    await page.click('#finBtn'); await page.waitForTimeout(300); await page.click('#smLen [data-v="8"]'); await page.click('#smGo'); await page.waitForTimeout(3000);
+    await page.click('#finBtn'); await page.waitForTimeout(300); await page.click('#smLen [data-v="8"]'); await page.click('#smKeys [data-k="keys"]'); await page.click('#smGo'); await page.waitForTimeout(3000); // (the 3-clip path; 🎯 graded goes one seam a job, in t_link)
     const gA = sent.filter(x => x.g).slice(g0).map(x => x.g), zA = await page.evaluate(() => JSON.parse(JSON.stringify(REEL.R().seam)));
     const shape = G => { const N = Object.values(G); return {cat:N.filter(n => n.class_type==='ConcatenateVideo').length, vids:N.filter(n => n.class_type==='Video Slice').length, guides:N.filter(n => n.class_type==='MiniMaxH3AddGuide').length, unet:(N.find(n => n.class_type==='UNETLoader') || {inputs:{}}).inputs.unet_name}; };
     const want = b0.g.reduce((a, n) => { let k = 0; for(let i = 0; i < n; i += 3) if(Math.min(3, n - i) > 1) k++; return a + k; }, 0);
