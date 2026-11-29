@@ -118,6 +118,19 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     const G = graphs().slice(n0)[0], fi = G ? nodes(G.g, 'MiniMaxH3AddGuide').filter(n => n.inputs.image).map(n => n.inputs.frame_idx).sort((a, b) => a - b) : [], gaps = fi.slice(1).map((x, i) => x - fi[i]);
     const sc = G ? nodes(G.g, 'BasicScheduler').concat(nodes(G.g, 'SplitSigmasDenoise')).map(n => n.inputs.denoise) : [], ve = G ? nodes(G.g, 'VAEEncode').length : 0;
     ok(G && Math.max(0, ...gaps) > 40 && ve >= 1 && nodes(G.g, 'ColorMatch').length >= 10 && JSON.stringify(G.g).includes('0.55'), '🎯 soft: no keyframes inside the window, starts from the real frames at 0.55 (' + JSON.stringify({gaps, ve, sc}) + ')'); }
+  // 🧵 whole-reel blend in 🎯 graded (overnight test, Jordan 2026-11-29): one seam per job (2 clips), round 2 for the joins between; a failed job is
+  // sent once more, and a join that fails twice is skipped while the rest carry on
+  { const x = await page.evaluate(async () => { const r = REEL.R(), snap = JSON.stringify(r.clips), E = REEL.E(), oi = E.info, os = E.seam, st = {}, sent = []; let k = 0;
+      while(r.clips.length < 5){ const c = JSON.parse(JSON.stringify(r.clips[r.clips.length - 1])); c.id = 'cl' + r.clips.length; c.kind = 'next'; r.clips.push(c); } r.clips.forEach((c, i) => { if(i) c.link = true; }); const T = () => new Promise(q => setTimeout(q, 300)); E.seam = async o => { const id = 'sj' + (++k); sent.push({id, n:o.parts.length, grade:!!o.grade}); st[id] = 'working'; return {id}; };
+      E.info = q => st[q] ? {state:st[q], secs:12} : oi(q); REEL.S().seamMode = 'grade'; r.seam = null; REEL.refresh();
+      const nc = r.clips.length, gs = REEL.seamGroups().map(g => g.length); REEL.seamStart(); await T(); await REEL.seamTick();
+      const A = sent.slice(), f1 = A[0].id; st[f1] = 'failed'; A.slice(1).forEach(j => st[j.id] = 'done'); REEL.refresh(); await T(); await REEL.seamTick();
+      const re = sent.slice(A.length); re.forEach(j => st[j.id] = 'failed'); REEL.refresh(); await T(); await REEL.seamTick();
+      const B = sent.slice(A.length + re.length); B.forEach(j => st[j.id] = 'done'); REEL.refresh(); await T(); await REEL.seamTick();
+      const z = JSON.parse(JSON.stringify(r.seam)), txt = REEL.seamText ? REEL.seamText() : '';
+      E.info = oi; E.seam = os; r.clips = JSON.parse(snap); r.seam = null; REEL.refresh(); return {nc, gs, A:A.map(j => j.n), re:re.length, B:B.map(j => j.n), grade:sent.every(j => j.grade), state:z.state, skip:z.skip, n:z.n}; });
+    ok(x.nc >= 3 && x.A.every(n => n===2) && x.B.every(n => n===2) && x.A.length + x.B.length===x.nc - 1 && x.grade, '🎯 whole reel: one seam per job, two rounds (' + JSON.stringify(x) + ')');
+    ok(x.re===1 && x.state==='done' && x.skip===1, 'a seam that fails twice is skipped, the rest finish (' + JSON.stringify(x) + ')'); }
   // 🔑 Both clips from keyframes (Jordan 2026-11-29): 2 versions, each one job that redoes the joined clips window by window
   await page.evaluate(() => REEL.go(0)); await page.waitForTimeout(400);
   const t0 = await page.evaluate(() => REEL.clips().map(c => c.takes.length));
