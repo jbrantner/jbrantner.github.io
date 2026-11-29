@@ -121,15 +121,16 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   // 🧵 whole-reel blend in 🎯 graded (overnight test, Jordan 2026-11-29): one seam per job (2 clips), round 2 for the joins between; a failed job is
   // sent once more, and a join that fails twice is skipped while the rest carry on
   { const x = await page.evaluate(async () => { const r = REEL.R(), snap = JSON.stringify(r.clips), E = REEL.E(), oi = E.info, os = E.seam, st = {}, sent = []; let k = 0;
-      while(r.clips.length < 5){ const c = JSON.parse(JSON.stringify(r.clips[r.clips.length - 1])); c.id = 'cl' + r.clips.length; c.kind = 'next'; r.clips.push(c); } r.clips.forEach((c, i) => { if(i) c.link = true; }); const T = () => new Promise(q => setTimeout(q, 300)); E.seam = async o => { const id = 'sj' + (++k); sent.push({id, n:o.parts.length, grade:!!o.grade}); st[id] = 'working'; return {id}; };
-      E.info = q => st[q] ? {state:st[q], secs:12} : oi(q); REEL.S().seamMode = 'grade'; r.seam = null; REEL.refresh();
+      while(r.clips.length < 5){ const c = JSON.parse(JSON.stringify(r.clips[r.clips.length - 1])); c.id = 'cl' + r.clips.length; c.kind = 'next'; r.clips.push(c); } r.clips.forEach((c, i) => { if(i) c.link = true; }); const T = () => new Promise(q => setTimeout(q, 300)); E.seam = async o => { const id = 'sj' + (++k); sent.push({id, n:o.parts.length, grade:!!o.grade && !!o.soft}); st[id] = 'working'; return {id}; };
+      E.info = q => st[q] ? {state:st[q], secs:12} : oi(q); REEL.S().seamMode = 'soft'; r.seam = null; REEL.refresh();
+      const ss = [], oss = E.setStyle, up0 = REEL.S().upSl; E.setStyle = a => ss.push(a ? a.map(l => l.name) : null); REEL.S().upSl = [{name:'glow.safetensors', str:0.8}];
       const nc = r.clips.length, gs = REEL.seamGroups().map(g => g.length); REEL.seamStart(); await T(); await REEL.seamTick();
       const A = sent.slice(), f1 = A[0].id; st[f1] = 'failed'; A.slice(1).forEach(j => st[j.id] = 'done'); REEL.refresh(); await T(); await REEL.seamTick();
       const re = sent.slice(A.length); re.forEach(j => st[j.id] = 'failed'); REEL.refresh(); await T(); await REEL.seamTick();
       const B = sent.slice(A.length + re.length); B.forEach(j => st[j.id] = 'done'); REEL.refresh(); await T(); await REEL.seamTick();
       const z = JSON.parse(JSON.stringify(r.seam)), txt = REEL.seamText ? REEL.seamText() : '';
-      E.info = oi; E.seam = os; r.clips = JSON.parse(snap); r.seam = null; REEL.refresh(); return {nc, gs, A:A.map(j => j.n), re:re.length, B:B.map(j => j.n), grade:sent.every(j => j.grade), state:z.state, skip:z.skip, n:z.n}; });
-    ok(x.nc >= 3 && x.A.every(n => n===2) && x.B.every(n => n===2) && x.A.length + x.B.length===x.nc - 1 && x.grade, '🎯 whole reel: one seam per job, two rounds (' + JSON.stringify(x) + ')');
+      E.setStyle = oss; REEL.S().upSl = up0; E.info = oi; E.seam = os; r.clips = JSON.parse(snap); r.seam = null; REEL.S().seamMode = 'grade'; REEL.refresh(); return {ss, nc, gs, A:A.map(j => j.n), re:re.length, B:B.map(j => j.n), grade:sent.every(j => j.grade), state:z.state, skip:z.skip, n:z.n}; });
+    ok(x.nc >= 3 && x.A.every(n => n===2) && x.B.every(n => n===2) && x.A.length + x.B.length===x.nc - 1 && x.grade && x.ss.some(a => a && a.includes('glow.safetensors')) && x.ss[x.ss.length - 1]===null, '🎯 whole reel: soft, one seam per job, two rounds, with the Final pass style LoRA (' + JSON.stringify(x) + ')');
     ok(x.re===1 && x.state==='done' && x.skip===1, 'a seam that fails twice is skipped, the rest finish (' + JSON.stringify(x) + ')'); }
   // 🖥 (2026-11-29, Jordan: "both Main and Render … divide and conquer") a seam job never goes to a PC switched off in ⚙; with both on, the
   // least busy one that already sees the clips' videos takes it
@@ -142,6 +143,26 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     ok(await pc(true, 9999)==='http://main.test', 'with Main on and Render busy, Main takes the seam job');
     ok(await pc(true, 0)==='http://render.test', 'with both free, the clip\'s own PC keeps it');
     await eng.evaluate(() => { busySecs = window._bs; S.pcs = S.pcs.filter(p => p.url!=='http://main.test'); }); }
+  // ⇿ Insert that doesn't connect to the clip after (Jordan 2026-11-29): carries on from this clip, own clip, the clip after unlinked
+  { await page.evaluate(() => REEL.go(0)); await page.waitForTimeout(400);
+    const b = await page.evaluate(() => { const E = REEL.E(), cs = REEL.clips(); window.__ins = {fill:0, carry:0, of:E.fill, oc:E.carry}; E.fill = async o => { __ins.fill++; return __ins.of(o); }; E.carry = async o => { __ins.carry++; __ins.take = o.take; return __ins.oc(o); }; return {n:cs.length, c0:cs[0].pick, n1:cs[1].id, l1:cs[1].link}; });
+    await page.click('#nextBtn'); await page.waitForTimeout(300);
+    const seg = await page.evaluate(() => !!document.querySelector('#nxCon') && document.querySelector('#nxCon .on').dataset.c==='1');
+    await page.fill('#nxW', 'She stops at the window.'); await page.click('#nxCon [data-c="0"]'); const note = await page.evaluate(() => document.querySelector('#nxNote').textContent);
+    await page.click('#nxGo'); await page.waitForTimeout(2500);
+    const x = await page.evaluate(b => { const E = REEL.E(), cs = REEL.clips(), I = window.__ins; E.fill = I.of; E.carry = I.oc; const N = cs.find(c => c.id===b.n1);
+      return {n:cs.length, fill:I.fill, carry:I.carry, fromC0:I.take===b.c0, kind:cs[1].kind, newClip:cs[1].id!==b.n1, nextAt:cs.indexOf(N), nextLink:N.link}; }, b);
+    ok(seg, '⇿ Insert starts on 🔗 Lands on the next clip');
+    ok(x.n===b.n + 1 && x.carry===1 && x.fill===0 && x.fromC0 && x.kind==='next' && x.newClip && x.nextAt===2 && x.nextLink===false && /doesn't try to reach/.test(note), "⛓️‍💥 Doesn't connect: carries on from clip 1, own clip, the clip after unlinked (" + JSON.stringify(x) + ')');
+    await page.evaluate(b => { const r = REEL.R(), i = r.clips.findIndex(c => c.id===b.n1); r.clips.splice(1, 1); r.clips[i - 1].link = b.l1; REEL.refresh(); }, b); await page.waitForTimeout(300); }
+  // a clip whose option failed: the joins next to it are left, the rest still blend (one 🎬 run overnight)
+  { const x = await page.evaluate(async () => { const r = REEL.R(), snap = JSON.stringify(r.clips), E = REEL.E(), oi = E.info, os = E.seam, st = {badpick:'failed'}, sent = []; let k = 0; const T = () => new Promise(q => setTimeout(q, 300));
+      while(r.clips.length < 5){ const c = JSON.parse(JSON.stringify(r.clips[r.clips.length - 1])); c.id = 'cl' + r.clips.length; c.kind = 'next'; r.clips.push(c); } r.clips.forEach((c, i) => { if(i) c.link = true; });
+      r.clips[2].pick = 'badpick'; r.clips[2].takes = ['badpick'];
+      E.seam = async o => { const id = 'sb' + (++k); sent.push(o.parts.length); st[id] = 'working'; return {id}; }; E.info = q => st[q] ? {state:st[q], secs:12} : oi(q); REEL.S().seamMode = 'soft'; r.seam = null; REEL.refresh();
+      REEL.seamStart(); await T(); await REEL.seamTick(); const z = JSON.parse(JSON.stringify(r.seam));
+      E.info = oi; E.seam = os; r.clips = JSON.parse(snap); r.seam = null; REEL.S().seamMode = 'grade'; REEL.refresh(); return {sent, state:z.state, bad:z.bad}; });
+    ok(x.sent.length===2 && x.sent.every(n => n===2) && x.state==='A' && x.bad===1, 'a clip with a failed option: its joins are left, the others still blend (' + JSON.stringify(x) + ')'); }
   // 🔑 Both clips from keyframes (Jordan 2026-11-29): 2 versions, each one job that redoes the joined clips window by window
   await page.evaluate(() => REEL.go(0)); await page.waitForTimeout(400);
   const t0 = await page.evaluate(() => REEL.clips().map(c => c.takes.length));
