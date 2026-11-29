@@ -3776,10 +3776,10 @@ function comboGraph(t){
 // the kitchen): the joined take's prompt was every clip's words run together, each clip's [0s-…] times still counting from its OWN start, and
 // the last line ran to the end, so the window around a join picked up lines from the wrong clips. Now each seam gets only the two clips around
 // it, their times moved to where those clips sit in the joined video.
-function seamWords(parts, k){ const A = parts && parts[k], B = parts && parts[k + 1]; if(!A || !B) return '';
+function seamWords(parts, k){ const all = k < 0, A = parts && parts[all ? 0 : k], B = parts && parts[all ? 1 : k + 1]; if(!A || !B) return '';
   let acc = 0; const at = []; parts.forEach(q => { at.push(acc); acc += (+q.out || 0) - (+q.in || 0); });
   const glob = [], lines = [];
-  [k, k + 1].forEach(j => { const q = parts[j], s = at[j], e = s + (+q.out || 0) - (+q.in || 0), off = s - (+q.in || 0), {global:g, beats} = parseBeats(String(q.prompt || ''));
+  (all ? parts.map((q, j) => j) : [k, k + 1]).forEach(j => { const q = parts[j], s = at[j], e = s + (+q.out || 0) - (+q.in || 0), off = s - (+q.in || 0), {global:g, beats} = parseBeats(String(q.prompt || ''));
     if(g && !glob.includes(g)) glob.push(g);
     for(const b of beats){ const a = Math.max(s, b.a + off), z = Math.min(e, (isFinite(b.b) ? b.b : 1e9) + off); if(z - a > 0.05 && b.text) lines.push('[' + t2(a) + '-' + t2(z) + '] ' + b.text); } });
   return (glob.join('\n') + (glob.length && lines.length ? '\n' : '') + lines.join('\n')).trim(); }
@@ -3794,7 +3794,19 @@ function seamGraph(t, oi, names){
   const gc = add('GetVideoComponents', {video:[add('ConcatenateVideo', Object.assign({codec:'auto'}, vids)), 0]});
   const F = Math.round(t.combo.parts.reduce((a, q) => a + (q.out - q.in), 0) * FPS); let im = [gc, 0]; const au = [gc, 1];
   const hf = Math.max(2, Math.min(24, +t.combo.seam.half || BRIDGE_HALF)); // (🔁 Loop the whole track sets its own free frames at the turn)
-  (t.combo.seam.frames || []).forEach((sf, k) => { const P = redoPlan(F, sf - hf, sf + hf, BRIDGE_CTX);
+  // 🔑 Redo both clips from keyframes (Reel, Jordan 2026-11-29: "takes the whole video, basically merges it, goes over it keeping every 4th
+  // frame, then regenerates every clip … using every 4th frame and the original prompts and references"; built for 2 clips at a time): the joined
+  // video is redone window by window (~3 s new each, 1 s of the result before it pinned as context), every 4th frame (MiniMax's latent grid)
+  // kept as a keyframe except within `half` frames of a join, where MiniMax redraws the turn from one clip into the next. The words are all the
+  // clips' own, retimed to where they sit in the joined video; the pictures are the first clip's. Runs at the joined video's size.
+  if(t.combo.seam.whole){ const joins = t.combo.seam.frames || [], words = seamWords(t.combo.parts, -1) || t.prompt, C = WHOLE_NEW; let a = 1, k = 0;
+    while(a < F - 2 && k < 12){ const P = redoPlan(F, a, a + C, BRIDGE_CTX);
+      for(let o = P.a - P.s0 + 4; o < P.b - P.s0; o += 4){ const f = P.s0 + o; if(f < F - 2 && joins.every(j => Math.abs(f - j) >= hf) && !P.pins.some(q => q[0]===o)) P.pins.push([o, f]); }
+      const next = P.b; P.F = P.Fout = F + 240;
+      const qw = String(t.combo.seam.qw || '').trim(), pp = {start:P.s0 / FPS, gen:P.L, deliv:P.L, ctx:0, prompt:bridgeWords(words, P) + (qw ? ' ' + qw : ''), state:'new'};
+      const w = Object.assign({}, t, qw && t.h3 ? {h3:Object.assign({}, t.h3, {quality:false, qstyle:''})} : {}, {seed:(+t.seed || 42) + k, combo:null, redo:Object.assign({sound:true}, P), pieces:[pp], sm:null, lead:null, cont:null, ctl:null, ctl2:null, fl:false, pins:[], follow:[], vids:[], auds:[]});
+      im = pieceGraph(w, 0, oi, names, {add, g, im, au}).ims; k++; if(P.toEnd || next <= a) break; a = next; } }
+  else (t.combo.seam.frames || []).forEach((sf, k) => { const P = redoPlan(F, sf - hf, sf + hf, BRIDGE_CTX);
     // 🔑 keyframes (Reel, Jordan 2026-11-29: "take every other frame as a keyframe, or every 4 frames … minimax will be able to fill in the
     // gaps"): every 4th frame of the repainted stretch (MiniMax's latent grid) stays pinned too, except the ones closer than 4 frames to the join,
     // so it can only redraw the in-betweens and the few frames at the cut; it can't invent a new scene there
@@ -6582,7 +6594,7 @@ window.H3Bridging = id => { const t = deckTake(id); return !!(t && bridgeSeams(t
 // hitch. When the take is done, a short ↻ redo goes over each join: about 1 s (BRIDGE_CTX frames) of the take's own frames is pinned on
 // each side (every 4th, the latent grid), so MiniMax sees the motion coming in and going out and paints only the few frames at the join
 // to carry that momentum straight through. The joins are bridged one after another, each from the last one's video.
-const BRIDGE_CTX = 24, BRIDGE_HALF = 4;
+const BRIDGE_CTX = 24, BRIDGE_HALF = 4, WHOLE_NEW = 72; // (🔑 whole redo: new frames per window, ~3 s; with 1 s of context each side a window is ~5 s)
 function bridgeSeams(t){
   if(t.redo && t.redo.bridge) return t.redo.bridge.rest;
   if(t.combo && t.combo.seam) return t.joinErr || t.combo.seam.one ? [] : t.combo.seam.frames || [];
@@ -7103,7 +7115,7 @@ if(ENGINE){
     seam:async o => { const pk = o.own || o.model ? '' : hqUnets().find(x => /prism_?pika/i.test(x)) || '', b = before(); /* o.own (Reel's 🧵 Blend one seam, 2026-11-28): the clip's own model, steps and LoRAs */
       // (Jordan 2026-11-28: "I want access to all of them") o.model = any of Reel's ⚙ model picks (finish included), as Re-link takes it
       const sets = o.model && (o.parts || [])[0] ? engSetsM(o.parts[0].take, o.model) : null;
-      const n = await window.H3Combine({parts:(o.parts || []).map(q => ({take:q.take, in:+q.a || 0, out:+q.b})), seam:Object.assign({rk:uid('k'), unet:pk, qw:o.qw || '', half:Math.max(2, Math.min(24, +o.half || BRIDGE_HALF)), keys:!!o.keys}, sets ? {sets} : {})});
+      const n = await window.H3Combine({parts:(o.parts || []).map(q => ({take:q.take, in:+q.a || 0, out:+q.b})), seam:Object.assign({rk:uid('k'), unet:pk, qw:o.qw || '', half:Math.max(2, Math.min(24, +o.half || BRIDGE_HALF)), keys:!!o.keys, whole:!!o.whole}, sets ? {sets} : {})});
       const ids = newIds(b); return n && ids.length ? {id:ids[0]} : {err:'Not sent'}; },
     final:async o => { const van = o.hm==='minimax', tri = o.hm==='triprism', pk = van ? vanUnet() : tri ? triUnet() : hqUnets().find(x => /prism_?pika/i.test(x)) || '', ids = []; let ch = null; /* (Jordan 2026-11-27) o.hm 'triprism' = TriPRISM does the ✨ pass, on PIKA's 8-step curve */ // (Jordan 2026-11-27: "hires with minimax") o.hm 'minimax' = vanilla H3 Reference does the ✨ pass
       if(van && !pk) return {err:'No PC lists the MiniMax H3 Reference model yet'}; if(tri && !pk) return {err:'No PC lists the TriPRISM model yet'};

@@ -117,7 +117,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     await finish(); }
   // 🧵 Blend one seam (Jordan 2026-11-28): clip 2 and clip 3 joined, the join repainted, each gets its stretch back
   await page.evaluate(() => REEL.go(1)); await page.waitForTimeout(400);
-  ok(await page.evaluate(() => /Blend the seam into clip 3/.test((document.querySelector('#pairOne') || {}).textContent || '')), '🧵 a Blend the seam button under the options of a clip with a clip after it');
+  ok(await page.evaluate(() => /Blend into clip 3/.test((document.querySelector('#pairOne') || {}).textContent || '')), '🧵 a Blend the seam button under the options of a clip with a clip after it');
   for(const own of [0, 1]){
     const b0 = await page.evaluate(() => REEL.clips().map(c => ({id:c.id, pick:c.pick, n:c.takes.length, len:(c.out != null ? c.out : REEL.info(c.pick).secs) - (c.in || 0)})));
     await page.click('#pairOne'); await page.waitForTimeout(300);

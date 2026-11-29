@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="reel-build" content="2026-11-29-2">
+<meta name="reel-build" content="2026-11-29-3">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#111217">
@@ -520,7 +520,7 @@ function drawRetry(){ const b = $('#retryAll'); if(!b) return; const n = clips()
 function drawOpts(){ drawRetry(); const c = cur(), box = $('#opts'); { const a = $('#optAct'), m = c && (c.meta || {})[c.pick] || {}, extra = c ? c.takes.filter(id => id!==c.pick && id!==m.src).length : 0;
     a.innerHTML = (c && c.pick && doneOf(c.pick) ? `<button class="btn" id="upOne" style="width:100%;margin-top:8px">⬆ Upscale this option</button>` : '')
       + (c && c.pick && doneOf(c.pick) && linkSides(curI()).any ? `<button class="btn" id="linkOne" style="width:100%;margin-top:8px">🔗 Re-link to the clips around it</button>` : '')
-      + (c && c.pick && doneOf(c.pick) && linkSides(curI()).N ? `<button class="btn" id="pairOne" style="width:100%;margin-top:8px">🧵 Blend the seam into clip ${curI() + 2}</button>` : '')
+      + (c && c.pick && doneOf(c.pick) && linkSides(curI()).N ? `<button class="btn" id="pairOne" style="width:100%;margin-top:8px">🧵 Blend into clip ${curI() + 2} (the join, or 🔑 both from keyframes)</button>` : '')
       + (c && extra && c.pick ? `<button class="btn" id="keepOne" style="width:100%;margin-top:8px">${KEEP===c.id ? '🧹 Tap again: remove the other ' + extra : '🧹 Keep only this option'}</button>` : ''); }
   if(!c){ box.innerHTML = ''; $('#optNote').textContent = ''; $('#words').hidden = true; $('#warnBox').innerHTML = ''; return; }
   // 🧵 seam jobs that will come back into this clip (Jordan 2026-11-28: "I started the seam blend but I don't see a progress bar or anything"):
@@ -1528,15 +1528,16 @@ async function seamSend(r, z, groups, round){ let n = 0;
     if(x && x.id){ z.jobs.push({id:x.id, round, bounds}); n++; } else z.err = (x && x.err) || 'not sent'; }
   return n; }
 // the joined video back into its clips: each clip picks its own stretch of it (the old option stays)
-function seamPlace(r, j){ let n = 0;
-  for(const b of j.bounds){ const c = r.clips.find(x => x.id===b.clip); if(!c || c.pick!==b.take) continue; const m = (c.meta || {})[c.pick] || {};
+// (any: 🔑 more versions of one pair job, Jordan 2026-11-29: the first one back is picked, the others still come in as options of both clips)
+function seamPlace(r, j, any){ let n = 0;
+  for(const b of j.bounds){ const c = r.clips.find(x => x.id===b.clip); if(!c || (c.pick!==b.take && !(any && c.takes.includes(b.take)))) continue; const m = (c.meta || {})[b.take] || {}, pick = c.pick===b.take;
     const meta = Object.assign({}, m, {seam:true, trim:{in:b.off, out:b.off + b.len}}); if(!m.fin){ delete meta.src; delete meta.reup; }
-    addTakes(c, [j.id], meta, wordsOf(c, c.pick)); pickOpt(c, j.id); c.meta[j.id].trim = {in:b.off, out:b.off + b.len}; n++; }
+    addTakes(c, [j.id], meta, wordsOf(c, b.take)); if(pick) pickOpt(c, j.id); c.meta[j.id].trim = {in:b.off, out:b.off + b.len}; n++; }
   // ⚠ (Jordan 2026-11-29: after 🧵 Blend the seams clips 3-6 all showed ⚠): each stretch kept the old option's ties (meta.after / upCtx = the
   // option the clip before had picked then), and the clip before now has its own stretch of the same job picked. Clips joined in one job are
   // made for each other: their stretches point at each other
-  for(const b of j.bounds){ const i = r.clips.findIndex(x => x.id===b.clip), c = r.clips[i]; if(!c || c.pick!==j.id) continue; const m = c.meta[j.id], P = r.clips[i - 1], N = r.clips[i + 1];
-    if(P && P.pick===j.id){ m.after = j.id; delete m.upCtx; } if(N && N.pick===j.id) m.before = j.id; }
+  for(const b of j.bounds){ const i = r.clips.findIndex(x => x.id===b.clip), c = r.clips[i]; if(!c || !(c.meta || {})[j.id]) continue; const m = c.meta[j.id], P = r.clips[i - 1], N = r.clips[i + 1];
+    if(P && (P.meta || {})[j.id]){ m.after = j.id; delete m.upCtx; } if(N && (N.meta || {})[j.id]) m.before = j.id; }
   if(n < j.bounds.length) toast('🧵 Some clips changed while the seams were blending, so ' + (j.bounds.length - n) + ' kept what they had', 6000); return n; }
 let SEAMB = false;
 async function seamTick(){ if(SEAMB || !E || !E.seam || !READY) return; const r = R(), z = r && r.seam; if(!z || z.state==='done' || z.state==='failed') return;
@@ -1591,15 +1592,23 @@ setInterval(() => { if(!document.hidden && !RHOLD) loopTick(); }, 5000);
 // R().pairs = [{state:'run'|'done'|'failed', id, bounds}]
 function pairSheet(){ const i = curI(), c = cur(), N = linkSides(i).N; if(!c || !N || !doneOf(c.pick)) return;
   const M = E ? E.models() : [], pk0 = (M.find(x => /PRISM PIKA/.test(x.label)) || M[0] || {}).key || '';
-  const o = {half:S.seamHalf || 8, m:S.pairM==='own' || M.some(x => x.key===S.pairM) ? S.pairM : pk0}, L = lookOf(c);
+  const o = {half:S.seamHalf || 8, m:S.pairM==='own' || M.some(x => x.key===S.pairM) ? S.pairM : pk0, whole:!!S.pairWhole, n:S.pairN || 1}, L = lookOf(c);
   sheet(`<h3><span>🧵 Blend clip ${i + 1} into clip ${i + 2}</span><button class="btn" data-close>✕</button></h3>
-    <div class="note">The two clips go to the PC joined, and only the join is repainted: about a second of each clip's real motion is pinned on both sides, so the moves stay and the cut melts. Both clips get their blended stretch as a new option, picked (the old options stay). Their lengths don't change.</div>
-    <div class="lab" style="margin-top:8px"><span>How much is repainted at the join</span></div><div class="seg" id="prLen">${SEAM_LEN.map(([v, l]) => `<button data-v="${v}" class="${v===o.half ? 'on' : ''}">${l}</button>`).join('')}</div>${keysRow('prKeys')}
+    <div class="seg" id="prWh"><button data-w="0" class="${o.whole ? '' : 'on'}">🧵 Just the join</button><button data-w="1" class="${o.whole ? 'on' : ''}">🔑 Both clips from keyframes</button></div>
+    <div class="note" id="prWhN" style="margin-top:6px"></div>
+    <div class="lab" style="margin-top:8px"><span id="prLenL">How much is repainted at the join</span></div><div class="seg" id="prLen">${SEAM_LEN.map(([v, l]) => `<button data-v="${v}" class="${v===o.half ? 'on' : ''}">${l}</button>`).join('')}</div><div id="prKeysW">${keysRow('prKeys')}</div>
+    <div class="lab" style="margin-top:8px"><span>Versions to make</span></div><div class="seg" id="prN">${[1, 2, 3, 4].map(k => `<button data-n="${k}" class="${k===o.n ? 'on' : ''}">${k}</button>`).join('')}</div>
     <div class="lab" style="margin-top:8px"><span>Model</span></div><select id="prM">${M.map(x => `<option value="${esc(x.key)}" ${x.key===o.m ? 'selected' : ''}>${esc(x.label)}</option>`).join('')}<option value="own" ${o.m==='own' ? 'selected' : ''}>The clips' own model</option></select>
     <div class="note" id="prMN"></div>
     ${lookRow(L)}
     <button class="big pri" id="prGo" style="width:100%;margin-top:14px">🧵 Blend this seam</button>`);
   lookWire(L); keysWire('prKeys');
+  // 🔑 Both clips from keyframes (Jordan 2026-11-29): the two clips joined, then redone all the way through from every 4th real frame, loose at the join
+  const wh = () => { $$('#prWh button').forEach(x => x.classList.toggle('on', (x.dataset.w==='1')===o.whole)); $('#prKeysW').hidden = o.whole; if($('#prGo')) $('#prGo').textContent = o.whole ? '🔑 Redo both clips from keyframes' : '🧵 Blend this seam'; $('#prLenL').textContent = o.whole ? 'How much is left free around the join' : 'How much is repainted at the join';
+    $('#prWhN').textContent = o.whole ? 'Both clips are joined, then MiniMax makes them again all the way through, about 3 s at a time, with every 4th real frame kept as a keyframe, their own words and pictures. Around the join no frames are kept, so it redraws how one clip turns into the next. It runs at the size of the picked options: pick their ⬆ upscaled ones for high res. Takes a few minutes per version.'
+      : 'The two clips go to the PC joined, and only the join is repainted: about a second of each clip\'s real motion is pinned on both sides, so the moves stay and the cut melts. Both clips get their blended stretch as a new option, picked (the old options stay). Their lengths don\'t change.'; };
+  wh(); $('#prWh').onclick = e => { const b = e.target.closest('[data-w]'); if(!b) return; o.whole = S.pairWhole = b.dataset.w==='1'; save(); wh(); };
+  $$('#prN button').forEach(b => b.onclick = () => { o.n = S.pairN = +b.dataset.n; save(); $$('#prN button').forEach(x => x.classList.toggle('on', x===b)); });
   const mn = () => { $('#prMN').textContent = o.m==='own' ? 'Repainted with the model, steps and LoRAs clip ' + (i + 1) + ' was made with.' : 'Repainted on ' + ((M.find(x => x.key===o.m) || {}).label || 'it') + ', with clip ' + (i + 1) + "'s LoRAs" + (o.m===pk0 ? ' (the same as 🧵 Blend the seams).' : '.'); }; mn();
   $$('#prLen button').forEach(b => b.onclick = () => { o.half = S.seamHalf = +b.dataset.v; save(); $$('#prLen button').forEach(x => x.classList.toggle('on', x===b)); });
   $('#prM').onchange = e => { o.m = S.pairM = e.target.value; save(); mn(); };
@@ -1607,19 +1616,21 @@ function pairSheet(){ const i = curI(), c = cur(), N = linkSides(i).N; if(!c || 
     if((r.pairs || []).some(z => z.state==='run' && z.bounds.some(b => b.clip===A.id || b.clip===B.id))){ toast('🧵 One of these clips is already being blended'); return; }
     if(r.seam && /^(A|B|wait)$/.test(r.seam.state)){ toast('🧵 Wait for the whole-reel seams to finish first'); return; }
     const la = endOf(A) - (A.in || 0), lb = endOf(B) - (B.in || 0), bounds = [{clip:A.id, take:A.pick, off:0, len:la}, {clip:B.id, take:B.pick, off:la, len:lb}];
-    const ids = await send($('#prGo'), async () => { const x = await E.seam({parts:[{take:A.pick, a:A.in || 0, b:endOf(A)}, {take:B.pick, a:B.in || 0, b:endOf(B)}], half:o.half, keys:S.seamKeys!==false, ...(o.m==='own' ? {own:true} : o.m && o.m!==pk0 ? {model:o.m} : {})}); return x && x.id ? {ids:[x.id]} : x; },
-      '🧵 Blending the seam on the PC (about a minute): both clips get the result as a new option', L);
-    if(!ids) return; r.pairs = (r.pairs || []).filter(z => z.state==='run').concat([{state:'run', id:ids[0], bounds}]); save(); refresh(); }; }
+    const ids = await send($('#prGo'), async () => { const out = []; let err = null;
+        for(let k = 0; k < o.n; k++){ const x = await E.seam({parts:[{take:A.pick, a:A.in || 0, b:endOf(A)}, {take:B.pick, a:B.in || 0, b:endOf(B)}], half:o.half, keys:S.seamKeys!==false, whole:o.whole, ...(o.m==='own' ? {own:true} : o.m && o.m!==pk0 ? {model:o.m} : {})}); if(x && x.id) out.push(x.id); else err = x; }
+        return out.length ? {ids:out} : err; },
+      o.whole ? '🔑 Redoing both clips from keyframes on the PC (a few minutes each): both clips get each version as a new option' : '🧵 Blending the seam on the PC (about a minute): both clips get the result as a new option', L);
+    if(!ids) return; r.pairs = (r.pairs || []).filter(z => z.state==='run').concat(ids.map(id => ({state:'run', id, bounds, whole:o.whole}))); save(); refresh(); }; }
 // the 🧵 / 🔁 jobs still running whose result comes back into clip c (shown as rendering cards under its options)
 function seamJobsOf(c){ const r = R(), out = [], has = b => (b || []).some(x => x.clip===c.id);
-  for(const z of (r && r.pairs) || []) if(z.state==='run' && has(z.bounds)) out.push({id:z.id, label:'🧵 Blending the seam'});
+  for(const z of (r && r.pairs) || []) if(z.state==='run' && has(z.bounds)) out.push({id:z.id, label:z.whole ? '🔑 Keyframe redo' : '🧵 Blending the seam'});
   const z = r && r.seam; if(z && (z.state==='A' || z.state==='B')) for(const j of z.jobs || []) if(j.round===z.state && !j.placed && has(j.bounds)) out.push({id:j.id, label:'🧵 Blending the seams'});
   const l = r && r.loopR; if(l && l.state==='run' && has(l.bounds)) out.push({id:l.id, label:'🔁 Looping the reel'});
   return out; }
 function pairTick(){ const r = R(); if(!r || !READY || !(r.pairs || []).length) return; let ch = false;
   for(const z of r.pairs){ if(z.state!=='run') continue;
     if(/failed|gone/.test(info(z.id).state)){ z.state = 'failed'; ch = true; toast("🧵 The seam didn't blend (the job failed). The clips keep what they had.", 6000); }
-    else if(doneOf(z.id)){ seamPlace(r, {id:z.id, bounds:z.bounds}); z.state = 'done'; ch = true; toast('🧵 Seam blended: both clips have the blended stretch picked (the old options stay)', 5000); } }
+    else if(doneOf(z.id)){ seamPlace(r, {id:z.id, bounds:z.bounds}, true); z.state = 'done'; ch = true; toast('🧵 Seam blended: both clips have the blended stretch picked (the old options stay)', 5000); } }
   if(ch){ save(); VSIG = ''; refresh(); } }
 setInterval(() => { if(!document.hidden && !RHOLD) pairTick(); }, 5000);
 document.addEventListener('click', e => { const b = e.target.closest('[data-act]'); if(!b) return; if(!READY){ toast('Still starting…'); return; }
