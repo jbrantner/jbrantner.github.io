@@ -142,6 +142,18 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     ok(await pc(true, 9999)==='http://main.test', 'with Main on and Render busy, Main takes the seam job');
     ok(await pc(true, 0)==='http://render.test', 'with both free, the clip\'s own PC keeps it');
     await eng.evaluate(() => { busySecs = window._bs; S.pcs = S.pcs.filter(p => p.url!=='http://main.test'); }); }
+  // ⇿ Insert that doesn't connect to the clip after (Jordan 2026-11-29): carries on from this clip, own clip, the clip after unlinked
+  { await page.evaluate(() => REEL.go(0)); await page.waitForTimeout(400);
+    const b = await page.evaluate(() => { const E = REEL.E(), cs = REEL.clips(); window.__ins = {fill:0, carry:0, of:E.fill, oc:E.carry}; E.fill = async o => { __ins.fill++; return __ins.of(o); }; E.carry = async o => { __ins.carry++; __ins.take = o.take; return __ins.oc(o); }; return {n:cs.length, c0:cs[0].pick, n1:cs[1].id, l1:cs[1].link}; });
+    await page.click('#nextBtn'); await page.waitForTimeout(300);
+    const seg = await page.evaluate(() => !!document.querySelector('#nxCon') && document.querySelector('#nxCon .on').dataset.c==='1');
+    await page.fill('#nxW', 'She stops at the window.'); await page.click('#nxCon [data-c="0"]'); const note = await page.evaluate(() => document.querySelector('#nxNote').textContent);
+    await page.click('#nxGo'); await page.waitForTimeout(2500);
+    const x = await page.evaluate(b => { const E = REEL.E(), cs = REEL.clips(), I = window.__ins; E.fill = I.of; E.carry = I.oc; const N = cs.find(c => c.id===b.n1);
+      return {n:cs.length, fill:I.fill, carry:I.carry, fromC0:I.take===b.c0, kind:cs[1].kind, newClip:cs[1].id!==b.n1, nextAt:cs.indexOf(N), nextLink:N.link}; }, b);
+    ok(seg, '⇿ Insert starts on 🔗 Lands on the next clip');
+    ok(x.n===b.n + 1 && x.carry===1 && x.fill===0 && x.fromC0 && x.kind==='next' && x.newClip && x.nextAt===2 && x.nextLink===false && /doesn't try to reach/.test(note), "⛓️‍💥 Doesn't connect: carries on from clip 1, own clip, the clip after unlinked (" + JSON.stringify(x) + ')');
+    await page.evaluate(b => { const r = REEL.R(), i = r.clips.findIndex(c => c.id===b.n1); r.clips.splice(1, 1); r.clips[i - 1].link = b.l1; REEL.refresh(); }, b); await page.waitForTimeout(300); }
   // 🔑 Both clips from keyframes (Jordan 2026-11-29): 2 versions, each one job that redoes the joined clips window by window
   await page.evaluate(() => REEL.go(0)); await page.waitForTimeout(400);
   const t0 = await page.evaluate(() => REEL.clips().map(c => c.takes.length));
