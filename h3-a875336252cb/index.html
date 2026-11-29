@@ -6922,6 +6922,7 @@ if(ENGINE){
   const LOOKS = ['model', 'turbo', 'aspect', 'mp', 'steps', 'maxPiece', 'where', 'h3', 'h3Style', 'quality', 'qstyle', 'qtext', 'boost', 'nsfw', 'negOn', 'neg', 'negScale'];
   const fresh = () => { const k = {}; LOOKS.forEach(x => { if(S.f[x]!==undefined) k[x] = S.f[x]; }); if(k.aspect==='pic' || k.aspect==='custom') k.aspect = S.reelAspect || '16:9'; S.f = Object.assign(F_DEF(), k, deckForm() || {}, {takes:1, shuffle:0}, S.reelFin ? {finU:false, finT:S.reelFin==='tri'} : {}, S.reelAt ? {finAt:S.reelAt} : {}); }; // Reel's own finish pick wins over H3 Deck's (Jordan 2026-11-22)
   const nOf = n => Math.max(1, Math.min(4, Math.round(+n || 1)));
+  const RSTY = {}, RSTY_MAX = 10; // 🎭 Restyle: {take id: {sk, dp}} the clip's skeleton / depth guide, made once per clip (this session); clips up to 10 s (split in ≤5 s parts joined by Motion Context)
   const before = () => new Set(S.takes.map(t => t.id)), newIds = b => S.takes.filter(t => !b.has(t.id)).map(t => t.id);
   // the render settings ✍ / ➕ / ↻ use (the take's own, then H3 Deck's bare-bones form on top), for ⇿ / ⏪ which copy a take instead
   function engSets(id){ const t = deckTake(id); try{ fresh(); if(t) useBase(t); drawBare(); const f = snapshot0(); return {model:f.model, turbo:f.turbo, steps:f.steps, fin:f.fin, boost:f.boost}; }catch(e){ console.warn(e); return null; } }
@@ -7069,6 +7070,8 @@ if(ENGINE){
     make:async o => { fresh(); firstOf(o); { const rf = (Array.isArray(o.refs) ? o.refs : []).filter(id => S.media[id]); if(rf.length){ S.f.ref = true; S.f.startPic = ''; S.f.imgs = rf.map(id => ({id, on:true, desc:'the place from the shot just before, with its lighting, and the people there in their clothes', keep:''})); } } S.f.prompt = whoWords(o.words, o.who); if(o.aspect){ S.f.aspect = o.aspect; S.reelAspect = o.aspect; } setLen(Math.max(1, Math.min(5, +o.secs || 5))); return go(o.n); },
     // ↻ more of a first clip: its own settings again
     again:async o => { const t = deckTake(o.take); if(!t) return {err:"That clip isn't here any more"}; fresh(); useBase(t); firstOf(o);
+      // 🎭 a restyled clip made again keeps following the same acting (its skeleton / depth guide)
+      if(t.restyle && t.ctl && S.media[t.ctl.vid]) Object.assign(S.f, {ctl:true, ctlVid:t.ctl.vid, ctlStr:t.ctl.str, ctlEnd:t.ctl.end, ctl2Vid:t.ctl2 && S.media[t.ctl2.vid] ? t.ctl2.vid : null}, t.ctl2 ? {ctl2Str:t.ctl2.str, ctl2End:t.ctl2.end} : {});
       if(o.words!=null && String(o.words).trim()) S.f.prompt = whoWords(o.words, o.who); if(o.secs) setLen(Math.max(1, Math.min(5, +o.secs))); return go(o.n); },
     // ➕ Next: carries on from a moment of a clip (its end, or where it's trimmed to); only the new part is made
     carry:async o => { const t = deckTake(o.take), fl = takeFile(t); if(!t || !fl) return {err:'That clip has no finished video yet'};
@@ -7153,6 +7156,23 @@ if(ENGINE){
       str:o.str != null ? +o.str : 0.5, prompt:keepOf(o, KEEP_ALL) + whoWords(o.words, o.who), descOff:DOFF, lines:engLines(), n:nOf(o.n), sets});
       const ids = newIds(b); return n && ids.length ? {ids} : {err:'Not sent'}; },
     // 🎨 Change a stretch of a clip (like inpainting over time): the frames around it are pinned, str = how much it changes
+    // 🎭 Restyle, keep the acting (Reel's ✂ Edit, Jordan 2026-11-29: "instilling the style onto a shot while retaining its acting choices"):
+    // instead of mixing the old video back in between passes (that ghosts two people over each other), a PC reads the clip's skeleton
+    // (DWPose: body, hands and face dots) and depth (Depth Anything V2) on every frame, and a fresh render follows them through the MiniMax H3
+    // Fun ControlNet while the new character's pictures and the words give the look. The guide is made once per clip and kept (RSTY).
+    // o.follow 0..1 = how closely it sticks to the acting (followSet: skeleton + a lighter depth that lets go earlier); o.depth false = skeleton only
+    restyle:async o => { const t = deckTake(o.take), fl = t && takeFile(t); if(!fl) return {err:'That clip has no finished video yet'};
+      const say = typeof o.say==='function' ? o.say : () => {}; let g = RSTY[t.id];
+      if(!g || !S.media[g.sk]){ if(GUIDE_BUSY) return {err:'Already reading a clip’s acting: one at a time'}; GUIDE_BUSY = true;
+        try{ const b = await (await fetch(viewUrl(t.pc, fl))).blob(); const s2 = m => say(String(m).replace(/^🎭\s*/, '')); s2.quiet = P => say(P && P.p > 0.02 ? 'Reading the acting on ' + P.pc + '… ' + Math.round(P.p * 100) + '%' : 'Reading the acting on ' + ((P && P.pc) || 'the PC') + '…');
+          g = await guideMake(new File([b], fl.filename, {type:'video/mp4'}), fl.filename, s2); RSTY[t.id] = g; save(); }
+        catch(e){ return {err:"Couldn't read the clip's acting: " + e.message}; } finally{ GUIDE_BUSY = false; GUIDE_PROG = null; } }
+      say('Sending the restyled render…'); const D = takeFrames(t) / FPS, r0 = t.w && t.h ? t.w / t.h : 16/9, asp = ASPECTS.slice().sort((a, b) => Math.abs(Math.log(a[1] / r0)) - Math.abs(Math.log(b[1] / r0)))[0][0];
+      fresh(); S.f.prompt = whoWords(o.words, o.who); S.f.aspect = asp; setLen(Math.max(1, Math.min(RSTY_MAX, Math.round(D * 100) / 100)));
+      const u = o.follow != null ? Math.max(0, Math.min(1, +o.follow)) : GUIDE_FOLLOW; Object.assign(S.f, {ctl:true, ctlVid:g.sk, ctl2Vid:o.depth!==false && g.dp && S.media[g.dp] ? g.dp : null, sm:false, fl:false, first:null}, followSet(u), {follow:u});
+      const m0 = S.reelModel; if(o.model) S.reelModel = o.model; let q; try{ q = await go(o.n); }finally{ S.reelModel = m0; Object.assign(S.f, {ctl:false, ctlVid:null, ctl2Vid:null}); save(); }
+      if(q && q.ids) q.ids.forEach(id => { const x = deckTake(id); if(x) x.restyle = {src:t.id, follow:u, depth:!!(x.ctl2)}; }); save(); return q; },
+    restyleReady:id => { const g = RSTY[id]; return !!(g && S.media[g.sk]); },
     redo:async o => { const b = before(); fresh(); const m0 = S.reelModel; if(o.model) S.reelModel = o.model; let pk; try{ pk = pickModel(); }finally{ S.reelModel = m0; } /* (Reel's ✂ Edit › 🎨 Change it Model pick, 2026-11-28: this send only) */ const n = await window.H3Redo({fin:pk && pk.v ? null : {at:+S.f.finAt || 0.5, u:false, t:pk ? pk.t : !!S.f.finT}, ...(pk ? {model:pk.model, turbo:false, van:!!pk.v} : {}), take:o.take, a:+o.a, b:+o.b, prompt:whoWords(o.words, o.who), descOff:DOFF, lines:engLines(), n:nOf(o.n), str:o.str != null ? +o.str : 1});
       const ids = newIds(b); return n && ids.length ? {ids} : {err:'Not sent'}; },
     // 🔑 Phase 2: a stretch of the joined reel made again between its refined keyframes (see H3KeyPass)

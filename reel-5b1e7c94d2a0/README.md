@@ -109,3 +109,11 @@ Every 15 s on screen Reel tells Render's helper (`/renderdeck/h3run/beat`) wheth
 takes, H3 Deck's Library) and holds. After 90 s the helper opens H3 Deck hidden (`?worker=1`); seeing Reel's copy is the newer one, it
 goes to `h3-a875336252cb/reelw/`, which loads Reel with this copy and H3 Deck from Render as its engine, and carries on. Back on the phone,
 the hidden copy saves and stops, and the phone takes its copy over (one reload, "🌙 Picked up where Render left off"). Test `tests/t_away.js`.
+
+## 🧬 Restyle, keep the acting (2026-11-29, a test)
+✂ Edit › 🧬 Restyle: a PC reads the clip's skeleton (DWPose: body, hands, face) and depth (Depth Anything V2 Large) once per clip
+(engine `restyle()`, H3 Deck's 🎭 Use as guide), then fresh renders follow them through the MiniMax H3 Fun ControlNet while the new
+characters' pictures and the words give the look. Nothing of the old video is pinned or blended in. How closely: Loose 0.35 / Balanced
+0.55 / Close 0.75 / Exact 0.9 (H3 Deck's 🎚 Follow); "Follow the depth too" off = skeleton only. Results land as options of the same clip.
+↻ the same again on a restyled option keeps the guide; ➕ Next from it doesn't.
+Test: `CLIP=<a ~5 s webm> NODE_PATH=$(npm root -g) node reel-5b1e7c94d2a0/tests/t_restyle.js`.
