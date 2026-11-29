@@ -16,7 +16,7 @@ const SCHEMA = {
   DWPreprocessor:{input:{required:{image:['IMAGE']}, optional:{detect_hand:[['enable', 'disable']], detect_body:[['enable', 'disable']], detect_face:[['enable', 'disable']], resolution:['INT', {default:512}], bbox_detector:[['yolox_l.onnx']], pose_estimator:[['dw-ll_ucoco_384_bs5.torchscript.pt']]}}},
   DepthAnythingV2Preprocessor:{input:{required:{image:['IMAGE']}, optional:{ckpt_name:[['depth_anything_v2_vitg.pth', 'depth_anything_v2_vitl.pth'], {default:'depth_anything_v2_vitl.pth'}], resolution:['INT', {default:512}]}}},
 };
-const OTHER = ['MiniMaxH3FunControlNetApply','ColorMatch','ConditioningSetTimestepRange','ConditioningCombine','MiniMaxH3ReferenceToVideo','NAGGuiderMiniMaxH3','CLIPTextEncode','MiniMaxH3MotionContextTrim','MiniMaxH3MotionContextSaveLatent','MiniMaxH3MotionContextLoadLatent','MiniMaxH3AddGuide','MMH3FitReferences','RenderDeckH3Join',
+const OTHER = ['MiniMaxH3FunControlNetApply','RepeatImageBatch','ColorMatch','ConditioningSetTimestepRange','ConditioningCombine','MiniMaxH3ReferenceToVideo','NAGGuiderMiniMaxH3','CLIPTextEncode','MiniMaxH3MotionContextTrim','MiniMaxH3MotionContextSaveLatent','MiniMaxH3MotionContextLoadLatent','MiniMaxH3AddGuide','MMH3FitReferences','RenderDeckH3Join',
   'LoadImage','LoadVideo','BasicGuider','BasicScheduler','KSamplerSelect','RandomNoise','SamplerCustomAdvanced','VAEDecodeTiled','VAEDecodeAudio','CreateVideo','SaveVideo','ConcatenateVideo','GetVideoComponents','ImageScale',
   'BboxDetectorSEGS','UltralyticsDetectorProvider','SplitSigmas','DisableNoise','SegsToCombinedMask','MaskToImage','PreviewImage','Video Slice','ImageFromBatch','TrimAudioDuration','VAEEncode','LTXVSeparateAVLatent','LTXVConcatAVLatent','ManualSigmas'];
 const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
@@ -131,5 +131,33 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   await page.click('#finBtn'); await page.waitForTimeout(400); await page.click('#fnGo'); await page.waitForTimeout(4000);
   const off = await eng.evaluate(b0 => { const t = H3.S.takes.find(x => !b0.includes(x.id) && x.up); return t ? {act:!!t.up.act, cn:Object.values(H3.upGraph(t, H3.PC[t.pc].oi, {}).g).filter(n => n.class_type==='MiniMaxH3FunControlNetApply').length} : null; }, before2);
   ok(off && !off.act && off.cn===0, 'switch off: an ordinary ✨ pass (' + JSON.stringify(off) + ')');
+  // ✨ All new (100%): picking it turns 🦴 on; even sent with it off, the pass follows the acting, from pure noise
+  await finish(); await page.evaluate(() => { const c = REEL.clips()[0]; c.pick = c.takes[0]; REEL.S().upAct = false; REEL.refresh(); }); await page.waitForTimeout(400);
+  await page.click('#finBtn'); await page.waitForTimeout(400);
+  ok(await page.evaluate(() => [...document.querySelectorAll('#fnLv button')].map(b => b.textContent).join(',')==='Light,Medium,Strong,Stronger,All new'), 'five strengths, up to Stronger and All new');
+  await page.click('#fnLv [data-v="1"]'); await page.waitForTimeout(200);
+  ok(await page.evaluate(() => document.querySelector('#fnAct').checked && !document.querySelector('#fnActB').hidden && /keeps nothing of the video/.test(document.querySelector('#fnLvN').textContent)), 'All new switches 🦴 Keep the acting on and says what it does');
+  const before3 = await eng.evaluate(() => H3.S.takes.map(t => t.id));
+  await page.evaluate(() => { REEL.S().upAct = false; }); await page.click('#fnGo'); await page.waitForTimeout(5000);
+  const an = await eng.evaluate(b0 => { const t = H3.S.takes.find(x => !b0.includes(x.id) && x.up); if(!t) return null; const g = Object.values(H3.upGraph(t, H3.PC[t.pc].oi, {}).g); return {den:t.up.den, act:!!t.up.act, cn:g.filter(n => n.class_type==='MiniMaxH3FunControlNetApply').length, sig:(g.find(n => n.class_type==='ManualSigmas') || {inputs:{}}).inputs.sigmas}; }, before3);
+  ok(an && an.act && an.cn >= 1 && /^1\.0000,/.test(an.sig || ''), 'All new: a 1.0 pass that still follows the acting (' + JSON.stringify(an) + ')');
+  // the ✨ Strong pass really starts at 0.9
+  const sg = await eng.evaluate(() => { const t = H3.S.takes.find(x => x.up); const u0 = t.up.den; t.up.den = 0.9; const g = Object.values(H3.upGraph(t, H3.PC[t.pc].oi, {}).g); t.up.den = u0; return (g.find(n => n.class_type==='ManualSigmas') || {inputs:{}}).inputs.sigmas; });
+  ok(/^0\.9000,/.test(sg || ''), 'Strong starts at 0.9 (' + sg + ')');
+  // ⛓ a restyle of the second clip carries on from the first clip's pick
+  await finish(); await page.evaluate(async () => { const E = REEL.E(), r = await E.make({words:'Mia sits down', who:['Lmia'], secs:5, n:1}); const c = REEL.addClip(1, {kind:'next', words:'Mia sits down', who:['Lmia']}); REEL.addTakes(c, r.ids, {}, c.words); });
+  await finish(); const two = await page.evaluate(() => ({n:REEL.clips().length, p0:REEL.clips()[0].pick, f0:REEL.E().info(REEL.clips()[0].pick).file}));
+  await page.evaluate(() => REEL.go(1)); await page.waitForTimeout(400);
+  await page.click('#editBtn'); await page.waitForTimeout(400); await page.click('#edM [data-m="restyle"]'); await page.waitForTimeout(300);
+  ok(await page.evaluate(() => document.querySelector('#edRsC').checked && !document.querySelector('#edRsP').checked), '⛓ Carry on is on by default, 📦 props picture off');
+  await page.fill('#edRsW', 'Pip sits down'); await page.dispatchEvent('#edRsW', 'input'); await page.click('#edRs [data-n="1"]');
+  n0 = graphs().length; await page.click('#edRsGo'); await page.waitForTimeout(5000);
+  g = graphs().slice(n0); const G1 = (g[0] || {}).g || {}, lv1 = nodes(G1, 'LoadVideo').map(n => n.inputs.file), pr1 = (nodes(G1, 'MiniMaxH3ReferenceToVideo')[0] || {inputs:{}}).inputs.prompt || '', rp = nodes(G1, 'RepeatImageBatch').map(n => n.inputs.amount);
+  ok(g.length >= 1 && two.n===2 && two.f0 && lv1.some(f => f.indexOf(two.f0.filename) >= 0), 'it loads the clip before\'s video to carry on from (' + JSON.stringify(lv1) + ')');
+  ok(nodes(G1, 'MiniMaxH3MotionContext').length >= 1 || /keeps carrying on/.test(pr1), 'the clip before\'s last frames are pinned and the words say it carries on (' + pr1.slice(0, 90) + ')');
+  ok(rp.length >= 1 && rp.every(a => a===23) && cn(g[0]).length >= 1, 'the acting is held over the 23 pinned frames, so it lines up with the frames after them (' + JSON.stringify(rp) + ')');
+  const ct = await eng.evaluate(p0 => { const t = H3.S.takes.find(x => x.restyle); return {ctx:t.restyle.ctx===p0, cont:!!t.cont}; }, two.p0);
+  ok(ct.ctx && ct.cont, 'the take remembers it carried on from clip 1 (' + JSON.stringify(ct) + ')');
+  ok(await eng.evaluate(() => !H3.S.f.ctl && !H3.S.f.fl && !H3.S.f.first), 'the form is back to a fresh one after');
   await br.close(); srv.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);
 })();

@@ -3444,8 +3444,14 @@ function pieceGraph(t, i, oi, names, X){ // X (🧵 seams in one job): {add, g, 
   const img = id => [add('LoadImage', {image:names[id]}), 0];
   if(t.ctl){ // 🦴 motion guide (a Mocap skeleton or depth clip): this piece's stretch of it steers every frame; the pictures still say who it is
     const patch = [add('ModelPatchLoader', {name:patchOf(oi)}), 0];
-    const guide = g => { const v = add('Video Slice', {video:[add('LoadVideo', {file:names[g.vid]}), 0], start_time:Math.max(0, (+g.off || 0) + pc.start - LEAD(pc) / FPS), duration:Math.round((L / FPS + 0.1) * 1000) / 1000, strict_duration:false});
-      const gm = S.media[g.vid] || {}, cv0 = [add('GetVideoComponents', {video:[v, 0]}), 0], cv = gm.inl ? inlRead(add, oi, cv0, gm.inl, gm) : cv0; if(!cv) return;
+    // (🧬 Restyle carrying on from the clip before, Jordan 2026-11-29) gm.off = where in its video the guide starts; a carry-on's first piece
+    // begins with the clip before's pinned frames, which come before the guide's start: its first frame is held over them (pad), so the
+    // acting lines up with the frames after them
+    const guide = g => { const gm = S.media[g.vid] || {}, s0 = (+g.off || 0) + (+gm.off || 0) + pc.start - LEAD(pc) / FPS, pad = gm.inl && s0 < 0 && oi.RepeatImageBatch && oi.ImageBatch && oi.ImageFromBatch ? Math.round(-s0 * FPS) : 0;
+      const v = add('Video Slice', {video:[add('LoadVideo', {file:names[g.vid]}), 0], start_time:Math.max(0, s0), duration:Math.round(((L - pad) / FPS + 0.1) * 1000) / 1000, strict_duration:false});
+      let cv0 = [add('GetVideoComponents', {video:[v, 0]}), 0];
+      if(pad){ const f0 = [add('ImageFromBatch', {image:cv0, batch_index:0, length:1}), 0]; cv0 = [add('ImageBatch', {image1:[add('RepeatImageBatch', {image:f0, amount:pad}), 0], image2:cv0}), 0]; }
+      const cv = gm.inl ? inlRead(add, oi, cv0, gm.inl, gm) : cv0; if(!cv) return;
       const on = m => [add('MiniMaxH3FunControlNetApply', {model:m, model_patch:patch, vae, strength:+g.str, start_percent:0, end_percent:+g.end, control_video:cv}), 0];
       ctlOn.push(on); model = on(model); };
     guide(t.ctl); if(t.ctl2) guide(t.ctl2); } // a second guide (e.g. depth under the skeleton) wraps the first: both steer every block
@@ -6964,10 +6970,10 @@ if(ENGINE){
   const rsTiming = (u, dp) => { const se = Math.round((0.3 + 0.2 * u) * 100) / 100; return dp ? {ctlEnd:se, ctl2Str:Math.max(0.5, Math.round((0.15 + 0.5 * u) * 20) / 20), ctl2End:0.75} : {ctlEnd:Math.min(0.55, se + 0.07)}; };
   // 🦴 a take's acting as two guide clips that are read inside the render job itself (inlRead): its own finished video from the PCs' shared
   // output, once as the skeleton, once as the depth. Kept per take so ↻ again and more options use the same ones
-  function rsGuide(t){ const fl = takeFile(t); if(!fl) throw new Error('no finished video yet'); let g = RSTY[t.id]; if(g && S.media[g.sk] && S.media[g.dp]) return g;
-    const D = takeFrames(t) / FPS, base = {kind:'vid', type:'video/mp4', remote:fileArg(fl), url:viewUrl(t.pc, fl), w:t.w, h:t.h, fps:FPS, sound:false, dur:D, thumb:'', from:'rough'};
+  function rsGuide(t, a){ const fl = takeFile(t); if(!fl) throw new Error('no finished video yet'); a = Math.max(0, Math.round((+a || 0) * 1000) / 1000); const k = a ? t.id + '@' + a : t.id; let g = RSTY[k]; if(g && S.media[g.sk] && S.media[g.dp]) return g;
+    const D = takeFrames(t) / FPS, base = {kind:'vid', type:'video/mp4', remote:fileArg(fl), url:viewUrl(t.pc, fl), w:t.w, h:t.h, fps:FPS, sound:false, dur:D, thumb:'', from:'rough', ...(a ? {off:a} : {})};
     const sk = uid('m'), dp = uid('m'); S.media[sk] = Object.assign({id:sk, name:'🦴 acting of ' + fl.filename, inl:'pose', mode:'pose'}, base); S.media[dp] = Object.assign({id:dp, name:'🦴 depth of ' + fl.filename, inl:'depth', mode:'depth'}, base);
-    g = RSTY[t.id] = {sk, dp}; save(); return g; }
+    g = RSTY[k] = {sk, dp}; save(); return g; }
   // 🦴 the guide settings for a ✨ pass that keeps the acting: o.act = {follow 0..1, depth}
   const actFor = a => { const u = Math.max(0, Math.min(1, a.follow != null ? +a.follow : GUIDE_FOLLOW)), dp = a.depth!==false, w = followSet(u), tm = rsTiming(u, dp);
     return {inl:true, dp, str:w.ctlStr, end:tm.ctlEnd, str2:tm.ctl2Str || w.ctl2Str, end2:tm.ctl2End || w.ctl2End, follow:u}; };
@@ -7188,7 +7194,7 @@ if(ENGINE){
         const on = !!ch && ch.w===src.w && ch.h===src.h, pv = !on && c.ctx && deckTake(c.ctx.take), pvf = pv && takeFile(pv), key = uid('k');
         // (Reel's ⬆ Upscale this option, Jordan 2026-11-24) nothing chained before it: carry on from the clip before's picked video itself
         const ctxc = on ? {dir:ch.dir, idx:ch.idx + 1, prev:ch.prev, pc:ch.pc} : {dir:'H3Deck/hqctx_' + uid('r'), idx:0, prev:pvf ? pv.id : '', pc:'', vid:pvf ? {f:pvf, at:+c.ctx.at || 0} : null};
-        const act = o.act ? actFor(o.act) : null; /* (🦴 read inside the ✨ job itself: nothing to wait for here) */
+        const act = o.act ? actFor(o.act) : +o.den >= 0.99 ? actFor({}) : null; /* (🦴 read inside the ✨ job itself: nothing to wait for here; ✨ All new (Jordan 2026-11-29: "100% Denoise redraw") keeps nothing of the video, so it always follows the acting) */
         let n = 0; const cw = String(c.words || '').trim() ? whoWords(c.words, c.who) : ''; /* (Reel's ⬆ Upscale this option with changed words, 2026-11-28) */
         try{ n = await window.H3Nudge({take:src.id, ...(cw ? {prompt:cw, descOff:DOFF} : {}), a:+c.a || 0, b:+c.b || takeFrames(src) / FPS, scale:1.5, den:+o.den || 0.9, clean:0, look:src.h3 && /^(2d|cartoon|anime)/i.test(src.h3.scene || '') ? 'anime' : 'live', unet:pk, van, str:o.lstr != null ? +o.lstr : 0.8, ctxc, keep:!!ctxc.prev && o.keep!==false, key, quiet:true, ...(act ? {act} : {}), ...(upSl.length ? {loras:lorasOf(src).filter(l => !upSl.some(x => x.name===l.name)).map(l => Object.assign({}, l)).concat(upSl)} : {})}); }catch(e){ console.warn(e); }
         const t = n && S.takes.find(x => x.redo && x.redo.key===key); ids.push(t ? t.id : null);
@@ -7211,13 +7217,23 @@ if(ENGINE){
     // (DWPose: body, hands and face dots) and depth (Depth Anything V2) on every frame, and a fresh render follows them through the MiniMax H3
     // Fun ControlNet while the new character's pictures and the words give the look. The guide is made once per clip and kept (RSTY).
     // o.follow 0..1 = how closely it sticks to the acting (followSet: skeleton + a lighter depth that lets go earlier); o.depth false = skeleton only
+    // (Jordan 2026-11-29: "Does the restyle use context to make sure it lines up with the previous segment? … a bottle looks completely
+    // different now") o.ctx = {take, at}: it carries on from the clip before's picked option at that moment, as ➕ Next does (its last frames
+    // pinned, Motion Context), rendered from o.a (this clip's start in its own video) at the clip's own size; o.refs = pictures shown as
+    // <Ref Image k> for the set and props (a frame of the original)
     restyle:async o => { const t = deckTake(o.take), fl = t && takeFile(t); if(!fl) return {err:'That clip has no finished video yet'};
-      const say = typeof o.say==='function' ? o.say : () => {}, g = rsGuide(t); /* (🦴 read inside the render job itself: the phone can lock) */
-      say('Sending the restyled render…'); const D = takeFrames(t) / FPS, r0 = t.w && t.h ? t.w / t.h : 16/9, asp = ASPECTS.slice().sort((a, b) => Math.abs(Math.log(a[1] / r0)) - Math.abs(Math.log(b[1] / r0)))[0][0];
-      fresh(); S.f.prompt = whoWords(o.words, o.who); S.f.aspect = asp; setLen(Math.max(1, Math.min(RSTY_MAX, Math.round(D * 100) / 100)));
-      const u = o.follow != null ? Math.max(0, Math.min(1, +o.follow)) : GUIDE_FOLLOW; Object.assign(S.f, {ctl:true, ctlVid:g.sk, ctl2Vid:o.depth!==false && g.dp && S.media[g.dp] ? g.dp : null, sm:false, fl:false, first:null}, followSet(u), {follow:u}, rsTiming(u, o.depth!==false && !!(g.dp && S.media[g.dp])));
-      const m0 = S.reelModel; if(o.model) S.reelModel = o.model; let q; try{ q = await go(o.n); }finally{ S.reelModel = m0; Object.assign(S.f, {ctl:false, ctlVid:null, ctl2Vid:null}); save(); }
-      if(q && q.ids) q.ids.forEach(id => { const x = deckTake(id); if(x) x.restyle = {src:t.id, follow:u, depth:!!(x.ctl2)}; }); save(); return q; },
+      const D0 = takeFrames(t) / FPS, a = Math.max(0, Math.min(D0 - 1, +o.a || 0)), say = typeof o.say==='function' ? o.say : () => {}, g = rsGuide(t, a); /* (🦴 read inside the render job itself: the phone can lock) */
+      say('Sending the restyled render…'); const D = D0 - a, r0 = t.w && t.h ? t.w / t.h : 16/9, asp = ASPECTS.slice().sort((x, y) => Math.abs(Math.log(x[1] / r0)) - Math.abs(Math.log(y[1] / r0)))[0][0];
+      const pv = o.ctx && deckTake(o.ctx.take), pf = pv && takeFile(pv), pd = pf ? takeFrames(pv) / FPS : 0, at = pf ? Math.max(0, Math.min(+o.ctx.at || pd, pd)) : 0, cx = pf && at * FPS >= CTX + HEAD + 1 && pv.w && pv.h && Math.abs(Math.log((pv.w / pv.h) / r0)) < 0.05;
+      fresh(); S.f.prompt = (cx ? REEL_LEAD : '') + whoWords(o.words, o.who); S.f.aspect = asp; setLen(Math.max(1, Math.min(RSTY_MAX, Math.round(D * 100) / 100)));
+      if(cx){ const id = uid('m'), near = Math.abs(at - pd) < 0.05; /* (drawn at the restyled clip's own size: the clip before's frames are resized to it) */
+        S.media[id] = {id, kind:'vid', name:'⛓ ' + fmtS(at) + ' into ' + pf.filename, type:'video/mp4', remote:fileArg(pf), url:viewUrl(pv.pc, pf), w:t.w, h:t.h, fps:FPS, sound:true, dur:pd,
+          cut:near ? 0 : Math.round(at * 1000) / 1000, carry:{src:pv.id, at, film:'', clip:'', key:uid('k'), own:true, guide:null, len:0}, thumb:''};
+        Object.assign(S.f, {fl:true, first:id, last:false, aspect:'pic', refLate:REF_LATE}); }
+      { const rf = (Array.isArray(o.refs) ? o.refs : []).filter(id => S.media[id]); if(rf.length){ S.f.ref = true; S.f.startPic = ''; S.f.imgs = (S.f.imgs || []).concat(rf.map(id => ({id, on:true, desc:'the place and the things in it (props, furniture, what is on the tables and in their hands) with their shapes and colours; the people are drawn from their own pictures and the words, not from this', keep:''}))); } }
+      const u = o.follow != null ? Math.max(0, Math.min(1, +o.follow)) : GUIDE_FOLLOW; Object.assign(S.f, {ctl:true, ctlVid:g.sk, ctl2Vid:o.depth!==false && g.dp && S.media[g.dp] ? g.dp : null, sm:false}, cx ? {} : {fl:false, first:null}, followSet(u), {follow:u}, rsTiming(u, o.depth!==false && !!(g.dp && S.media[g.dp])));
+      const m0 = S.reelModel; if(o.model) S.reelModel = o.model; let q; try{ q = await go(o.n); }finally{ S.reelModel = m0; Object.assign(S.f, {ctl:false, ctlVid:null, ctl2Vid:null, fl:false, first:null, ref:false}); save(); }
+      if(q && q.ids) q.ids.forEach(id => { const x = deckTake(id); if(x) x.restyle = {src:t.id, follow:u, depth:!!(x.ctl2), a, ctx:cx ? pv.id : null}; }); save(); return q && q.ids ? Object.assign({}, q, {a, ctx:!!cx}) : q; },
     restyleReady:id => { const g = RSTY[id]; return !!(g && S.media[g.sk]); },
     redo:async o => { const b = before(); fresh(); const m0 = S.reelModel; if(o.model) S.reelModel = o.model; let pk; try{ pk = pickModel(); }finally{ S.reelModel = m0; } /* (Reel's ✂ Edit › 🎨 Change it Model pick, 2026-11-28: this send only) */ const n = await window.H3Redo({fin:pk && pk.v ? null : {at:+S.f.finAt || 0.5, u:false, t:pk ? pk.t : !!S.f.finT}, ...(pk ? {model:pk.model, turbo:false, van:!!pk.v} : {}), take:o.take, a:+o.a, b:+o.b, prompt:whoWords(o.words, o.who), descOff:DOFF, lines:engLines(), n:nOf(o.n), str:o.str != null ? +o.str : 1});
       const ids = newIds(b); return n && ids.length ? {ids} : {err:'Not sent'}; },

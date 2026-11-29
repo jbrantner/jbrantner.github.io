@@ -120,3 +120,8 @@ Test: `CLIP=<a ~5 s webm> NODE_PATH=$(npm root -g) node reel-5b1e7c94d2a0/tests/
 🦴 Keep the acting (2026-11-29) in ⬆ Upscale / 🎬 Final pass: each clip's own skeleton (+ depth) is read once (engine rsGuide) and steers the
 ✨ pass through the H3 ControlNet (upGraph `u.act`, same window/padding as the pass), so a Strong pass can restyle while the acting stays.
 Uses Restyle's how-closely pick and depth switch (S.rsF, S.rsDepth); S.upAct turns it on.
+
+### Restyle carries on, Stronger and All new (2026-11-29)
+- 🧬 Restyle › ⛓ Carry on from the clip before (on by default): carries on from the clip before's pick where that clip ends (its last frames pinned, as ➕ Next), rendered from this clip's trim start; the acting guide's first frame is held over the pinned frames so it lines up. First clip / new-shot cut / unlinked = fresh.
+- 🧬 Restyle › 📦 Show it the original's set and props (off by default): a middle frame of the clip as a <Ref Image> for the place and props (can pull the old look back in).
+- ✨ strengths in 🎬 Final pass and ⬆ Upscale: Light 0.6, Medium 0.75, Strong 0.9, Stronger 0.95, All new 1.0. On H3's shift-12 schedule Strong is 4 of the 8 steps (it skips the layout steps); Stronger is 5; All new is all 8 from pure noise and always follows the acting (🦴 forced on).
