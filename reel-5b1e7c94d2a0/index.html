@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="reel-build" content="2026-11-29-14">
+<meta name="reel-build" content="2026-11-29-15">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#111217">
@@ -1594,16 +1594,19 @@ function seamText(){ const z = R() && R().seam; if(!z) return '';
   if(z.state==='wait') return '🧵 Waiting for every clip to finish, then the seams are blended.';
   if(z.state==='A' || z.state==='B'){ const js = z.jobs.filter(j => j.round===z.state && !j.dead), d = js.filter(j => doneOf(j.id)).length; return '🧵 Blending the seams' + (z.B && z.B.length ? ' (round ' + (z.state==='A' ? 1 : 2) + ' of 2)' : '') + ': ' + d + ' of ' + js.length + ' done.'; }
   if(z.state==='failed') return '🧵 The seams didn\'t blend: ' + (z.err || 'a job failed') + '. The clips keep what they had.';
-  return z.state==='done' ? '🧵 Seams blended' + (z.n ? ': ' + (z.n - (z.skip || 0)) + ' join' + (z.n - (z.skip || 0)===1 ? '' : 's') : '') + (z.skip ? ' (' + z.skip + ' failed twice and kept what they had)' : '') + '.' : ''; }
+  return z.state==='done' ? '🧵 Seams blended' + (z.n ? ': ' + (z.n - (z.skip || 0)) + ' join' + (z.n - (z.skip || 0)===1 ? '' : 's') : '') + (z.skip ? ' (' + z.skip + ' failed twice and kept what they had)' : '') + (z.bad ? '. ' + z.bad + ' clip' + (z.bad===1 ? '' : 's') + ' had no finished option, so the joins next to ' + (z.bad===1 ? 'it' : 'them') + ' were left' : '') + '.' : ''; }
 // runs of clips joined without a cut (each at least 2 clips)
 function seamGroups(){ const cs = clips(), gs = []; let g = []; cs.forEach((c, i) => { if(i && !isCut(c)) g.push(c); else { if(g.length > 1) gs.push(g); g = [c]; } }); if(g.length > 1) gs.push(g); return gs; }
 function seamStart(later){ const r = R(), gs = seamGroups(); if(!gs.length){ if(!later) toast('🧵 Every join is into a new shot, so there are no seams to blend'); return false; }
   if(r.seam && (r.seam.state==='A' || r.seam.state==='B')){ toast('🧵 The seams are already blending'); return false; }
-  r.seam = {state:'wait', half:S.seamHalf || 8, mode:seamMode(), jobs:[], B:null, err:''}; save(); seamTick(); return true; }
-async function seamSend(r, z, groups, round){ let n = 0;
+  // (Jordan 2026-11-29: "upscale with style application, blend seams with soft blend, all in 1 run") the seams are redrawn with the 🎬 Final
+  // pass's 🎨 style LoRAs too, so the blended stretches keep the upscale's look
+  r.seam = {state:'wait', half:S.seamHalf || 8, mode:seamMode(), sl:cl(slOn(upLook())), jobs:[], B:null, err:''}; save(); seamTick(); return true; }
+async function seamSend(r, z, groups, round){ let n = 0; if(z.sl && z.sl.length) slSend({sl:z.sl}); try{
   for(const gr of groups){ let off = 0; const bounds = gr.map(c => { const len = endOf(c) - inOf(c), b = {clip:c.id, take:c.pick, off, len}; off += len; return b; });
     const x = await E.seam({parts:gr.map(c => ({take:c.pick, a:inOf(c), b:endOf(c)})), half:z.half, ...modeArgs(z.mode || (z.keys===false ? 'all' : 'keys'))}).catch(e => ({err:e.message}));
-    if(x && x.id){ z.jobs.push({id:x.id, round, bounds}); n++; } else z.err = (x && x.err) || 'not sent'; }
+    if(x && x.id){ z.jobs.push({id:x.id, round, bounds}); n++; } else z.err = (x && x.err) || 'not sent'; } }
+  finally{ if(z.sl && z.sl.length) slSend(null); }
   return n; }
 // the joined video back into its clips: each clip picks its own stretch of it (the old option stays)
 // (any: 🔑 more versions of one pair job, Jordan 2026-11-29: the first one back is picked, the others still come in as options of both clips)
@@ -1620,8 +1623,12 @@ function seamPlace(r, j, any){ let n = 0;
 let SEAMB = false;
 async function seamTick(){ if(SEAMB || !E || !E.seam || !READY) return; const r = R(), z = r && r.seam; if(!z || z.state==='done' || z.state==='failed') return;
   SEAMB = true; try{
-    if(z.state==='wait'){ const gs = seamGroups(), cs = gs.flat();
-      if(cs.some(c => !c.pick || /failed|gone/.test(info(c.pick).state))){ z.state = 'failed'; z.err = 'a clip has no finished option'; save(); return; }
+    // (Jordan 2026-11-29, one 🎬 run overnight: upscale, then blend every seam) a clip whose ✨ option failed no longer stops every seam: the
+    // joins on either side of it are left as they are (z.bad) and the rest are blended
+    if(z.state==='wait'){ const bad = c => !c.pick || /failed|gone/.test(info(c.pick).state), gs = [];
+      for(const g of seamGroups()){ let cur = []; for(const c of g){ if(bad(c)){ if(cur.length > 1) gs.push(cur); cur = []; } else cur.push(c); } if(cur.length > 1) gs.push(cur); }
+      const cs = gs.flat(); z.bad = seamGroups().flat().filter(bad).length;
+      if(!gs.length){ z.state = 'failed'; z.err = 'no two clips next to each other have a finished option'; save(); return; }
       if(cs.some(c => !doneOf(c.pick))) return;
       // 🎯 graded (Jordan 2026-11-29: "test it on a whole run of upscaled clips … targeting seams one at a time", overnight): one seam per job, 2 clips
       // each, so a job is the same size as the two-clip blend that works: round 1 = joins 1-2, 3-4, 5-6…, round 2 = 2-3, 4-5… from round 1's results
