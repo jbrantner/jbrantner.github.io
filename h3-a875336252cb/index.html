@@ -6723,9 +6723,14 @@ window.H3Combine = async o => { const parts = [];
     parts.push({take:t.id, pc:t.pc, file:fileArg(fl), in:+q.in || 0, out:+q.out || 0, w:t.w, h:t.h, prompt:t.prompt}); }
   if(parts.length < 2){ toast('Pick at least two clips'); return 0; }
   const src = deckTake(parts[0].take), F = Math.round(parts.reduce((a, q) => a + (q.out - q.in), 0) * FPS);
-  const ok = u => { const p = pcOf(u); return p.online && p.oi && p.oi.ConcatenateVideo; };
+  // (2026-11-29, Jordan: "both Main and Render … divide and conquer") a PC switched off in ⚙ (Main while she games) or kept off by 🧪 test
+  // never gets it; of the ones that can, the least busy one that already sees every part's video (shared Dropbox output) takes it
+  const onOk = u => { const P = S.pcs.find(x => x.url===u), tp = testPc(); return !!P && P.on!==false && (!tp || u===tp); };
+  const ok = u => { const p = pcOf(u); return onOk(u) && p.online && p.oi && p.oi.ConcatenateVideo; };
   const ok2 = u => ok(u) && (!o.seam || !o.seam.unet || !!pcOf(u).oi.UNETLoader && combo(pcOf(u).oi, 'UNETLoader', 'unet_name').includes(o.seam.unet));
-  const pc = [src.pc].concat(S.pcs.map(p => p.url)).find(ok2) || [src.pc].concat(S.pcs.map(p => p.url)).find(ok); if(!pc){ toast("Can't reach a PC that can join videos"); return 0; }
+  const sees = async u => { for(const q of parts){ if(q.pc===u) continue; try{ if(!(await fetch(rawView(u, q.file), {method:'HEAD'})).ok) return false; }catch(e){ return false; } } return true; };
+  const cand = [...new Set([src.pc].concat(S.pcs.map(p => p.url)))], wl = u => (S.pcs.find(x => x.url===u) || {}).wild ? 1e7 : 0, c2 = cand.filter(ok2).sort((a, b) => (wl(a) + busySecs(a)) - (wl(b) + busySecs(b))); /* (a 🎲 Wildcards-only PC last) */
+  let pc = null; for(const u of c2){ if(u===src.pc || await sees(u)){ pc = u; break; } } pc = pc || c2[0] || cand.find(ok); if(!pc){ toast("Can't reach a PC that can join videos"); return 0; }
   const t = JSON.parse(JSON.stringify(src)); t.id = uid('t'); t.t = Date.now(); t.pc = pc;
   t.name = 'h3_' + new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '') + '_' + t.id.slice(-4); t.dir = 'H3Deck/' + t.name;
   Object.assign(t, {prompt:o.prompt || parts.map(q => q.prompt).filter(Boolean).join(' '), seconds:F / FPS, fl:false, first:null, lastOn:false, lastImg:null, cont:null, contFile:null, contCut:0, contSecs:0, carry:null, redo:null, lead:null, toFilm:null, from:null, pins:[], follow:[], imgs:[], vids:[], auds:[],
