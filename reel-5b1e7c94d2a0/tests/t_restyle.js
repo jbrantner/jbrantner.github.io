@@ -85,7 +85,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   let g = graphs().slice(n0); const cn = x => nodes(x.g, 'MiniMaxH3FunControlNetApply');
   ok(g.length===2 && g.every(x => cn(x).length===2), 'two options, each steered by skeleton + depth (' + g.map(x => cn(x).length) + ')');
   const st = g.length ? cn(g[0]).map(n => [n.inputs.strength, n.inputs.end_percent]) : [];
-  ok(st.length===2 && st.some(([s, e]) => s===1.05 && e===0.8) && st.some(([s, e]) => s===0.55 && e===0.65), 'Close = skeleton 1.05 to 80%, depth 0.55 to 65% (' + JSON.stringify(st) + ')');
+  ok(st.length===2 && st.some(([s, e]) => s===1.05 && e===0.45) && st.some(([s, e]) => s===0.55 && e===0.75), 'Close = skeleton 1.05 letting go at 45% (no eye-nose lines painted on), depth 0.55 to 75% (' + JSON.stringify(st) + ')');
   const pr = g.length ? (nodes(g[0].g, 'MiniMaxH3ReferenceToVideo')[0] || {inputs:{}}).inputs.prompt || '' : '';
   ok(/stylized 3D cartoon/.test(pr) && !/Mia/.test(pr), 'the new words go out, the old character does not (' + pr.slice(0, 160) + ')');
   ok(g.every(x => !nodes(x.g, 'MiniMaxH3MotionContext').length && !nodes(x.g, 'MiniMaxH3AddGuide').filter(n => n.inputs.image).length), 'nothing of the old video is pinned or mixed in');
