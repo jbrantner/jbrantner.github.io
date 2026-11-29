@@ -26,6 +26,8 @@ App: https://jbrantner.github.io/reel-5b1e7c94d2a0/ (add it to the home screen).
 - 👥 Who's in it: H3 Deck's 📚 Library characters. Tapping one puts the name in the words; any Library character named in the words
   is sent as `<Subject n>` with her pictures.
 
+- **🎨 Match colours** (Jordan 2026-11-29: "a color match for selected clips … based on one of the clips and have the rest mimic it"): the 🎨 chip on the viewport. Tap clips in or out, ★ the reference (the clip on screen to start). Each picked clip's picked option is graded on a PC toward the ★ clip's look (no model, nothing redrawn, same length/sound) and comes back as a new picked option with the same trim (meta.grade, same = source). How much: Light 0.5 / Medium 0.75 / Full 1; "Match the brightness too" off = colour only. Engine `H3Engine.grade` → `H3Combine` with `grade` (one part) → `gradeGraph`: the helper's `RenderDeckClipColorMatch` (one Lab mean+covariance MKL grade for the whole clip, read from the stretch on screen and the reference's middle ≤4 s, so no flicker), else KJNodes ColorMatch mkl frame by frame toward the reference's middle frame (the sheet warns). Queued like other jobs, moves to a free PC, 🌙 worker follows it. Test: tests/t_grade.js (CLIP).
+
 ## 📚 Library tab (Jordan 2026-11-20: "a library tab like Render Deck does")
 - 🎞 Reel / 📚 Library tabs under the header. The Library lists H3 Deck's 📚 Library characters plus ones made here (＋ New: name,
   what she looks like, 1–4 pictures). Tap one to put her in this reel (`reel.cast`); the reel's characters are picked in 👥 Who's in it

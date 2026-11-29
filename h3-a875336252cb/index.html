@@ -925,7 +925,7 @@ function vidThumb(blob){ return new Promise(ok => { const v = document.createEle
   v.onloadeddata = () => { v.currentTime = Math.min(0.5, (v.duration || 1) / 2); }; v.onseeked = done; v.onerror = () => ok(null); setTimeout(() => ok(null), 9000); v.src = URL.createObjectURL(blob); }); }
 
 // ---------- the PCs ----------
-const NEED = ['ColorMatch','ImageBlend','ModelAttentionBackend','H3AudioRefineSampler','HunyuanModelLoader','HunyuanDependenciesLoader','HunyuanFoleySampler','MelBandRoFormerModelLoader','MelBandRoFormerSampler','AudioMerge','AudioAdjustVolume','AudioConcat','MinimaxH3LatentUpscaler3D','RepeatImageBatch','RenderDeckUpscaleFit','ImageBlur','ManualSigmas','LTXVSeparateAVLatent','LTXVConcatAVLatent','VAEEncode','RenderDeckH3Join','UNETLoader','LoraLoaderModelOnly','CLIPLoader','VAELoader','MiniMaxH3ReferenceToVideo','ImageCrop','MiniMaxH3ImageToVideo','MiniMaxH3AddGuide','ConditioningSetTimestepRange','ConditioningCombine',
+const NEED = ['ColorMatch','ImageBlend','ModelAttentionBackend','H3AudioRefineSampler','HunyuanModelLoader','HunyuanDependenciesLoader','HunyuanFoleySampler','MelBandRoFormerModelLoader','MelBandRoFormerSampler','AudioMerge','AudioAdjustVolume','AudioConcat','MinimaxH3LatentUpscaler3D','RepeatImageBatch','RenderDeckUpscaleFit','ImageBlur','ManualSigmas','LTXVSeparateAVLatent','LTXVConcatAVLatent','VAEEncode','RenderDeckH3Join','RenderDeckClipColorMatch','UNETLoader','LoraLoaderModelOnly','CLIPLoader','VAELoader','MiniMaxH3ReferenceToVideo','ImageCrop','MiniMaxH3ImageToVideo','MiniMaxH3AddGuide','ConditioningSetTimestepRange','ConditioningCombine',
   'MiniMaxH3MotionContext','MiniMaxH3MotionContextTrim','MiniMaxH3MotionContextSaveLatent','MiniMaxH3MotionContextLoadLatent','MMH3FitReferences',
   'LoadImage','LoadVideo','LoadAudio','TrimAudioDuration','SplitSigmas','DisableNoise','BasicGuider','NAGGuiderMiniMaxH3','CLIPTextEncode','BasicScheduler','KSamplerSelect','RandomNoise','SamplerCustomAdvanced',
   'MiniMaxH3FunControlNetApply','DWPreprocessor','DepthAnythingV2Preprocessor','DepthAnythingPreprocessor','Zoe-DepthMapPreprocessor','MiDaS-DepthMapPreprocessor','EmptyImage','ModelPatchLoader','VAEDecodeTiled','VAEDecodeAudio','CreateVideo','SaveVideo','ConcatenateVideo','Video Slice','GetVideoComponents','ImageFromBatch','ImageBatch','BatchImagesNode','VHS_LoadVideo','ImageScale','SAM3_Detect','SAM3_TrackPreview','SAM3_VideoTrack','SAM3_TrackToMask','GrowMask','GrowMaskWithBlur','ReverseImageBatch','BatchCropFromMask','BatchUncrop','MaskToImage','ImageToMask','ImageCompositeMasked','CheckpointLoaderSimple','PreviewImage',
@@ -3383,8 +3383,8 @@ async function moveTake1(t, to, why){
   const from = t.pc, pids = t.pieces.map(x => x.pid), post = (u, o) => fetch(u + '/queue', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(o)});
   // ⛓ / 🧵 joins and seams move too (QA 2026-11-14: Main sat idle 20+ min while a 🧵 seams job waited behind another on Render), once
   // that PC sees every clip in it through Dropbox, and has the seams' model
-  if(t.combo){ const oi = (pcOf(to) || {}).oi || {}; if(!oi.ConcatenateVideo || (t.combo.seam && t.combo.seam.unet && !combo(oi, 'UNETLoader', 'unet_name').includes(t.combo.seam.unet))) return false;
-    for(const q of t.combo.parts){ const p = String(q.file || '').replace(/ \[output\]$/, ''), i = p.lastIndexOf('/'); if(!p) return false;
+  if(t.combo){ const oi = (pcOf(to) || {}).oi || {}; if((t.combo.grade ? !gradeOk(oi) : !oi.ConcatenateVideo) || (t.combo.seam && t.combo.seam.unet && !combo(oi, 'UNETLoader', 'unet_name').includes(t.combo.seam.unet))) return false;
+    for(const q of t.combo.parts.concat(t.combo.grade ? [t.combo.grade.ref] : [])){ const p = String(q.file || '').replace(/ \[output\]$/, ''), i = p.lastIndexOf('/'); if(!p) return false;
       const fl = {filename:p.slice(i + 1), subfolder:i > 0 ? p.slice(0, i) : '', type:'output'};
       try{ if(!(await fetch(rawView(to, fl), {method:'HEAD'})).ok) return false; }catch(e){ return false; } } }
   try{ await post(from, {delete:pids}); }catch(e){ return false; }
@@ -3773,6 +3773,25 @@ function batchOf(add, oi, a, b){ const req = ((oi.ImageBatch || {}).input || {})
 // ➕ a carry-on made from 🎞 Films (carry.own, Jordan 2026-11-06): its video is only the new part, its own clip right after the
 // clip it carries on from (not stitched onto it). Motion Context only needs the frames before the cut, which it still gets.
 const ownCarry = t => !!(t && t.cont && t.carry && t.carry.own);
+// 🎨 Colour match (Reel): the clip's frames graded toward the reference clip's look. With the Render Deck helper's RenderDeckClipColorMatch
+// it's ONE grade for the whole clip (worked out from its frames and the reference's, then the same on every frame), so it can't flicker and
+// light that changes in the clip still changes; without it, KJNodes ColorMatch (mkl) frame by frame toward the reference's middle frame.
+// Sound, length and size stay as they are, so it's the same clip with the same trim, only its colours moved.
+const GRADE_REF_MAX = 4;
+const gradeOk = oi => !!(oi && oi.LoadVideo && oi.GetVideoComponents && oi.CreateVideo && (oi.RenderDeckClipColorMatch || oi.ColorMatch));
+function gradeGraph(t, oi){
+  const g = {}; let n = 0; const add = (cls, inputs) => { const id = String(++n); g[id] = {class_type:cls, inputs, _meta:{title:cls}}; return id; };
+  const G = t.combo.grade, q = t.combo.parts[0], gc = add('GetVideoComponents', {video:[add('LoadVideo', {file:q.file}), 0]});
+  const rv = add('Video Slice', {video:[add('LoadVideo', {file:G.ref.file}), 0], start_time:Math.max(0, G.ref.a), duration:Math.max(0.1, G.ref.b - G.ref.a), strict_duration:false}), rc = add('GetVideoComponents', {video:[rv, 0]});
+  let im;
+  if(oi && oi.RenderDeckClipColorMatch){ const s0 = Math.round(G.a * FPS), s1 = G.b != null ? Math.round(G.b * FPS) : 0;
+    im = [add('RenderDeckClipColorMatch', {image:[gc, 0], image_ref:[rc, 0], strength:G.str, light:G.light, stat_start:s0, stat_count:s1 > s0 ? s1 - s0 : 0}), 0]; }
+  else { const mid = Math.max(0, Math.floor((G.ref.b - G.ref.a) * FPS / 2)); im = [add('ColorMatch', {image_ref:[add('ImageFromBatch', {image:[rc, 0], batch_index:mid, length:1}), 0], image_target:[gc, 0], method:'mkl', strength:G.str, multithread:true}), 0]; }
+  const v = add('CreateVideo', {images:im, audio:[gc, 1], fps:FPS});
+  const sv = add('SaveVideo', {video:[v, 0], filename_prefix:t.dir + '/' + t.name, format:'mp4', 'format.codec':'h264', 'format.codec.encoding':'re-encode', 'format.codec.encoding.crf':16});
+  g[sv]._meta = Object.assign({}, g[sv]._meta, {stg:'🎨 colour match', frac:[0, 1]});
+  return {g, save:sv};
+}
 function comboGraph(t){
   const g = {}; let n = 0; const add = (cls, inputs) => { const id = String(++n); g[id] = {class_type:cls, inputs, _meta:{title:cls}}; return id; };
   const vids = {};
@@ -4497,7 +4516,7 @@ async function sendPieces(t, from){
   for(const id of [...new Set(ids)]) names[id] = await upload(url, id);
   if(t.cont) t.contFile = names[t.cont];
   for(let i = from; i < t.pieces.length; i++){
-    const p = t.pieces[i], G = p.upl ? uplGraph(t, p, oi) : p.snd ? sndGraph(t, p, oi) : seamOne(t) ? seamGraph(t, oi, names) : t.combo ? comboGraph(t) : pieceGraph(t, i, oi, names);
+    const p = t.pieces[i], G = p.upl ? uplGraph(t, p, oi) : p.snd ? sndGraph(t, p, oi) : seamOne(t) ? seamGraph(t, oi, names) : t.combo && t.combo.grade ? gradeGraph(t, oi) : t.combo ? comboGraph(t) : pieceGraph(t, i, oi, names);
     p.est = estSecs(Object.assign({}, t, {pieces:[p]}), url); p.stg = stagesOf(G.g); p.stf = stageFracs(G.g); p.save = G.save; p.join = G.join || null; p.err = ''; p.file = null;
     p.pid = await queueGraph(url, G, !!p.upl); p.state = 'queued'; p.tq = Date.now(); save(); // 📤 an upload takes seconds: it goes to the front of the PC's line
   }
@@ -6339,7 +6358,7 @@ async function redoPc(t, src, fl, extra){
 // ✨👗 a copy of a take with some characters' own per-shot chips replaced (Reel: its attributes and clothing as they are now); [] = none
 function offOver(t, o){ if(!o) return; t.descOff = Object.assign({}, t.descOff || {}); for(const [n, d] of Object.entries(o)){ if(d && d.length) t.descOff[n] = d.slice(); else delete t.descOff[n]; } }
 // the take whose render settings a new clip copies: a ✨ / 🎯 pass (H3Nudge) runs on its own model, so go back to the take it was made from
-function setsOf(t){ for(let i = 0; i < 10 && t && t.redo && t.redo.nudge; i++){ const s = deckTake(t.redo.src); if(!s) break; t = s; } return t; }
+function setsOf(t){ for(let i = 0; i < 10 && t && ((t.redo && t.redo.nudge) || t.gradeOf); i++){ const s = deckTake(t.gradeOf || t.redo.src); if(!s) break; t = s; } return t; } // (🎨 a colour-matched copy: its source's settings)
 // 🎚 a copy of a take that had a PIKA / Ultima finish gets the vanilla ↔ finish split given now ({at, u}), not the one it was made with
 function finNow(t, f){ if(!t || !t.fin || !f) return; const at = Math.max(0.25, Math.min(0.875, Math.round(8 * (+f.at || +t.fin.at || 0.5)) / 8));
   t.fin = Object.assign({}, t.fin, {at}); if(f.u===true && FAM_ULT(true)) t.fin.u = true; else if(f.u===false) delete t.fin.u; if(f.t===true && FAM_TRI()) t.fin.t = true; else if(f.t===false) delete t.fin.t; if(t.fin.u) delete t.fin.t; }
@@ -6727,15 +6746,21 @@ window.H3SmoothClip = async o => { const src = deckTake(o.take), fl = takeFile(s
 window.H3Combine = async o => { const parts = [];
   for(const q of o.parts || []){ const t = deckTake(q.take), fl = takeFile(t); if(!t || !fl){ toast('A clip in it has no finished video yet'); return 0; }
     parts.push({take:t.id, pc:t.pc, file:fileArg(fl), in:+q.in || 0, out:+q.out || 0, w:t.w, h:t.h, prompt:t.prompt}); }
-  if(parts.length < 2){ toast('Pick at least two clips'); return 0; }
+  if(parts.length < (o.grade ? 1 : 2)){ toast('Pick at least two clips'); return 0; }
+  // 🎨 Colour match (Reel, Jordan 2026-11-29: "a color match for selected clips … based on one of the clips and have the rest mimic it"):
+  // one clip's video graded to look like the reference clip's on a PC, no model, nothing redrawn (see gradeGraph)
+  let gref = null; if(o.grade){ const rt = deckTake(o.grade.take), rf = takeFile(rt); if(!rf){ toast('The reference clip has no finished video yet'); return 0; }
+    const RD = takeFrames(rt) / FPS; let ra = Math.max(0, Math.min(RD - 0.1, +o.grade.a || 0)), rb = Math.max(ra + 0.1, Math.min(RD, o.grade.b != null ? +o.grade.b : RD));
+    if(rb - ra > GRADE_REF_MAX){ const m = (ra + rb) / 2; ra = m - GRADE_REF_MAX / 2; rb = m + GRADE_REF_MAX / 2; } // (its middle few seconds are plenty to read its look, and keep the PC's memory down)
+    gref = {take:rt.id, pc:rt.pc, file:fileArg(rf), a:Math.round(ra * 1000) / 1000, b:Math.round(rb * 1000) / 1000}; }
   const src = deckTake(parts[0].take), F = Math.round(parts.reduce((a, q) => a + (q.out - q.in), 0) * FPS);
   // (2026-11-29, Jordan: "both Main and Render … divide and conquer") a PC switched off in ⚙ (Main while she games) or kept off by 🧪 test
   // never gets it; of the ones that can, the least busy one that already sees every part's video (shared Dropbox output) takes it
   const onOk = u => { const P = S.pcs.find(x => x.url===u), tp = testPc(); return !!P && P.on!==false && (!tp || u===tp); };
-  const ok = u => { const p = pcOf(u); return onOk(u) && p.online && p.oi && p.oi.ConcatenateVideo; };
+  const ok = u => { const p = pcOf(u); return onOk(u) && p.online && p.oi && (o.grade ? gradeOk(p.oi) : p.oi.ConcatenateVideo); };
   const ok2 = u => ok(u) && (!o.seam || !o.seam.unet || !!pcOf(u).oi.UNETLoader && combo(pcOf(u).oi, 'UNETLoader', 'unet_name').includes(o.seam.unet));
-  const sees = async u => { for(const q of parts){ if(q.pc===u) continue; try{ if(!(await fetch(rawView(u, q.file), {method:'HEAD'})).ok) return false; }catch(e){ return false; } } return true; };
-  const cand = [...new Set([src.pc].concat(S.pcs.map(p => p.url)))], wl = u => (S.pcs.find(x => x.url===u) || {}).wild ? 1e7 : 0, c2 = cand.filter(ok2).sort((a, b) => (wl(a) + busySecs(a)) - (wl(b) + busySecs(b))); /* (a 🎲 Wildcards-only PC last) */
+  const sees = async u => { for(const q of parts.concat(gref ? [gref] : [])){ if(q.pc===u) continue; try{ if(!(await fetch(rawView(u, q.file), {method:'HEAD'})).ok) return false; }catch(e){ return false; } } return true; };
+  const cand = [...new Set([src.pc].concat(S.pcs.map(p => p.url)))], wl = u => (S.pcs.find(x => x.url===u) || {}).wild ? 1e7 : 0, gh = u => o.grade && !(pcOf(u).oi || {}).RenderDeckClipColorMatch ? 1e6 : 0, c2 = cand.filter(ok2).sort((a, b) => (wl(a) + gh(a) + busySecs(a)) - (wl(b) + gh(b) + busySecs(b))); /* (🎨 a PC with the helper's steady one-grade match first) */ /* (a 🎲 Wildcards-only PC last) */
   let pc = null; for(const u of c2){ if(u===src.pc || await sees(u)){ pc = u; break; } } pc = pc || c2[0] || cand.find(ok); if(!pc){ toast("Can't reach a PC that can join videos"); return 0; }
   const t = JSON.parse(JSON.stringify(src)); t.id = uid('t'); t.t = Date.now(); t.pc = pc;
   t.name = 'h3_' + new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '') + '_' + t.id.slice(-4); t.dir = 'H3Deck/' + t.name;
@@ -6746,6 +6771,8 @@ window.H3Combine = async o => { const parts = [];
   // (a ✨ High quality take's video is bigger than the size its take was rendered at: the joined take says the size it really is)
   if(src.up && src.up.crop && src.final && src.up.scale > 1){ const d = upDims(src); t.w = d.w; t.h = d.h; }
   if(o.set) Object.assign(t, o.set);
+  if(gref){ t.combo.grade = Object.assign({ref:gref}, {str:Math.max(0.05, Math.min(1, o.grade.str != null ? +o.grade.str : 1)), light:o.grade.light!==false, a:Math.max(0, +o.grade.sa || 0), b:o.grade.sb != null ? +o.grade.sb : null});
+    t.gradeOf = src.id; t.imgs = JSON.parse(JSON.stringify(src.imgs || [])); t.vids = JSON.parse(JSON.stringify(src.vids || [])); t.prompt = src.prompt; }
   if(o.seam){ // ⬆ Upscale track's 🧵 seams: the joins of the clips, in frames of the joined video, bridged one after another
     let acc = 0; const fr = []; parts.forEach((q, i) => { if(i) fr.push(Math.round(acc * FPS)); acc += q.out - q.in; });
     let root = src; while(root && root.redo && root.redo.src){ const r = deckTake(root.redo.src); if(!r) break; root = r; }
@@ -7186,6 +7213,14 @@ if(ENGINE){
       const sets = o.model && (o.parts || [])[0] ? engSetsM(o.parts[0].take, o.model) : null;
       const n = await window.H3Combine({parts:(o.parts || []).map(q => ({take:q.take, in:+q.a || 0, out:+q.b})), seam:Object.assign({rk:uid('k'), unet:pk, qw:o.qw || '', half:Math.max(2, Math.min(24, +o.half || BRIDGE_HALF)), keys:!!o.keys && !o.grade, whole:!!o.whole, grade:!!o.grade && !o.whole, soft:!!o.soft && !!o.grade && !o.whole}, sets ? {sets} : {})});
       const ids = newIds(b); return n && ids.length ? {id:ids[0]} : {err:'Not sent'}; },
+    // 🎨 Colour match (Reel, Jordan 2026-11-29): each of o.clips = [{take, a, b}] graded toward o.ref = {take, a, b} (the stretch on screen);
+    // o.str 0..1, o.light false = colour only. Each comes back as a new take (a copy of its clip's take, same length and sound) or null
+    grade:async o => { const ids = []; if(!o.ref || !deckTake(o.ref.take)) return {err:'Pick the reference clip first'};
+      for(const c of o.clips || []){ const src = deckTake(c.take); if(!src || !takeFile(src)){ ids.push(null); continue; } const b = before();
+        let n = 0; try{ n = await window.H3Combine({parts:[{take:src.id, in:0, out:takeFrames(src) / FPS}], grade:{take:o.ref.take, a:+o.ref.a || 0, b:o.ref.b != null ? +o.ref.b : null, sa:+c.a || 0, sb:c.b != null ? +c.b : null, str:o.str, light:o.light}}); }catch(e){ n = 0; }
+        const nw = n ? newIds(b) : []; ids.push(nw[0] || null); }
+      save(); return ids.some(Boolean) ? {ids} : {err:'Nothing could be sent. Are the PCs on?'}; },
+    gradeSteady:() => S.pcs.some(p => pcOf(p.url).online && (pcOf(p.url).oi || {}).RenderDeckClipColorMatch),
     final:async o => { const van = o.hm==='minimax', tri = o.hm==='triprism', pk = van ? vanUnet() : tri ? triUnet() : hqUnets().find(x => /prism_?pika/i.test(x)) || '', ids = []; let ch = null; /* (Jordan 2026-11-27) o.hm 'triprism' = TriPRISM does the ✨ pass, on PIKA's 8-step curve */ // (Jordan 2026-11-27: "hires with minimax") o.hm 'minimax' = vanilla H3 Reference does the ✨ pass
       if(van && !pk) return {err:'No PC lists the MiniMax H3 Reference model yet'}; if(tri && !pk) return {err:'No PC lists the TriPRISM model yet'};
       // 🎨 Reel's style LoRAs for the ✨ pass (2026-11-26), on top of the clip's own LoRAs (a same-named one takes the pass's strength)

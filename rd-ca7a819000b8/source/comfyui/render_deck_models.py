@@ -2758,6 +2758,79 @@ class RenderDeckCutoutColorMatch:
         return (torch.stack(out).to(image.dtype),)
 
 
+# ---------- 🎨 Reel: colour match a clip to another (Jordan 2026-11-29, "have it based on one of the clips and have the rest mimic it") ----------
+# One grade for the whole clip, not one per frame: the clip's colours (Lab, sampled over its frames) and the reference clip's are
+# each summed up as a mean and a 3x3 spread, and the one linear move that takes the first onto the second (Monge-Kantorovich, as
+# the 'mkl' match does for a single picture) is worked out once and put on every frame the same way. So nothing flickers, and light
+# that changes inside the clip (a lamp coming on) still changes. light False = colour only (a, b), the brightness is left alone.
+class RenderDeckClipColorMatch:
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {'required': {'image': ('IMAGE',), 'image_ref': ('IMAGE',), 'strength': ('FLOAT', {'default': 1.0, 'min': 0.0, 'max': 1.0, 'step': 0.05}),
+                             'light': ('BOOLEAN', {'default': True}),
+                             'stat_start': ('INT', {'default': 0, 'min': 0, 'max': 100000}), 'stat_count': ('INT', {'default': 0, 'min': 0, 'max': 100000})}}
+    RETURN_TYPES = ('IMAGE',)
+    FUNCTION = 'match'
+    CATEGORY = 'Render Deck'
+
+    @staticmethod
+    def _stats(frames, idx):
+        import torch
+        import torch.nn.functional as F
+        px = []
+        for i in idx:
+            a = frames[i][..., :3].float()
+            h, w = a.shape[:2]
+            k = max(1, int(round(max(h, w) / 256)))
+            if k > 1:
+                a = F.avg_pool2d(a.permute(2, 0, 1)[None], k)[0].permute(1, 2, 0)
+            px.append(RenderDeckCutoutColorMatch._lab(a.clamp(0, 1)).reshape(-1, 3))
+        x = torch.cat(px).double()
+        m = x.mean(0)
+        c = (x - m).T @ (x - m) / max(1, x.shape[0] - 1)
+        return m, c
+
+    @staticmethod
+    def _sqrt(c, floor):
+        import torch
+        e, v = torch.linalg.eigh(c)
+        e = e.clamp(min=floor)
+        return v @ torch.diag(e.sqrt()) @ v.T, v @ torch.diag(1 / e.sqrt()) @ v.T
+
+    def match(self, image, image_ref, strength, light=True, stat_start=0, stat_count=0):
+        import torch
+        n = image.shape[0]
+        if strength <= 0 or n == 0 or image_ref.shape[0] == 0:
+            return (image,)
+        a = min(max(0, stat_start), n - 1)
+        b = n if stat_count <= 0 else min(n, a + stat_count)
+        step = max(1, (b - a) // 40)
+        ms, cs = self._stats(image, range(a, b, step))
+        rstep = max(1, image_ref.shape[0] // 40)
+        mr, cr = self._stats(image_ref, range(0, image_ref.shape[0], rstep))
+        ch = [0, 1, 2] if light else [1, 2]
+        ms, mr = ms[ch], mr[ch]
+        cs, cr = cs[ch][:, ch], cr[ch][:, ch]
+        floor = 1e-2 * float(max(cs.diagonal().max(), cr.diagonal().max(), 1e-6))
+        s_h, s_ih = self._sqrt(cs, floor)
+        mid, _ = self._sqrt(s_h @ cr @ s_h, floor * floor)
+        A = (s_ih @ mid @ s_ih).float()
+        ms, mr = ms.float(), mr.float()
+        print('[Render Deck 🎨] clip colour match: %d frames, stats from %d-%d, ref %d frames, light %s, strength %.2f' % (n, a, b, image_ref.shape[0], light, strength))
+        out = torch.empty_like(image)
+        for i in range(n):
+            x = image[i][..., :3].float()
+            lab = RenderDeckCutoutColorMatch._lab(x)
+            moved = lab.clone()
+            moved[..., ch] = (lab[..., ch] - ms) @ A.T + mr
+            moved[..., 0] = moved[..., 0].clamp(0, 100)
+            y = RenderDeckCutoutColorMatch._rgb(moved)
+            y = (x + (y - x) * strength).clamp(0, 1)
+            out[i] = image[i]
+            out[i][..., :3] = y.to(image.dtype)
+        return (out,)
+
+
 # ---------- ⬆ Redraw upscale: colours held to the picture before it (Jordan 2026-10-27, "upscales wash out the colour") ----------
 # The tiles are redrawn by the base model with no LoRAs at a low CFG, so they drift to its flatter palette, each tile a little
 # differently. The wavelet colour fix (as in StableSR): split both pictures into fine detail and broad colour and shading,
@@ -3926,5 +3999,5 @@ class RenderDeckTouchUp:
         return (out,)
 
 
-NODE_CLASS_MAPPINGS = {'RenderDeckUpscaleFit': RenderDeckUpscaleFit, 'RenderDeckCutoutColorMatch': RenderDeckCutoutColorMatch, 'RenderDeckUpscaleColorFix': RenderDeckUpscaleColorFix, 'RenderDeckH3Join': RenderDeckH3Join, 'RenderDeckTouchUp': RenderDeckTouchUp}
-NODE_DISPLAY_NAME_MAPPINGS = {'RenderDeckUpscaleFit': 'Upscale 4x then fit to size, frame by frame (Render Deck)', 'RenderDeckCutoutColorMatch': 'Colour match on her cut-out (Render Deck)', 'RenderDeckUpscaleColorFix': 'Upscale colour fix (Render Deck)', 'RenderDeckH3Join': 'Join the H3 pieces (Render Deck)', 'RenderDeckTouchUp': 'Touch up: picture into eyes / colour a part (Render Deck)'}
+NODE_CLASS_MAPPINGS = {'RenderDeckUpscaleFit': RenderDeckUpscaleFit, 'RenderDeckClipColorMatch': RenderDeckClipColorMatch, 'RenderDeckCutoutColorMatch': RenderDeckCutoutColorMatch, 'RenderDeckUpscaleColorFix': RenderDeckUpscaleColorFix, 'RenderDeckH3Join': RenderDeckH3Join, 'RenderDeckTouchUp': RenderDeckTouchUp}
+NODE_DISPLAY_NAME_MAPPINGS = {'RenderDeckClipColorMatch': 'Colour match a clip to another clip, one grade (Render Deck)', 'RenderDeckUpscaleFit': 'Upscale 4x then fit to size, frame by frame (Render Deck)', 'RenderDeckCutoutColorMatch': 'Colour match on her cut-out (Render Deck)', 'RenderDeckUpscaleColorFix': 'Upscale colour fix (Render Deck)', 'RenderDeckH3Join': 'Join the H3 pieces (Render Deck)', 'RenderDeckTouchUp': 'Touch up: picture into eyes / colour a part (Render Deck)'}
