@@ -94,5 +94,15 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   ok(/Not linked/.test((await row()).b), 'a ✍ new shot starts unlinked');
   await page.click('#linkTg'); await page.waitForTimeout(300);
   ok(/Carries on/.test(await page.evaluate(() => REEL.redoPlan(1).how)), 'linking a ✍ new shot makes Redo carry on');
+  // 🧵 each seam's words are only the two clips around it, timed where they sit in the joined video (Jordan 2026-11-29: the Pilgrim blend
+  // dropped a second of the outside scene into the kitchen)
+  const sw = await eng.evaluate(() => [seamWords([{in:0, out:5, prompt:'[0s-2s] In the kitchen she stirs.\n[2s-] She tastes it.'}, {in:1, out:6, prompt:'[0s-1s] The scene keeps carrying on.\n[1s-] She sets the spoon down.'}, {in:0, out:5, prompt:'[0s-] She walks outside into the field.'}], 0), seamWords([{in:0, out:5, prompt:'a'}, {in:0, out:5, prompt:'b'}, {in:0, out:5, prompt:'[0s-] She walks outside.'}], 1)]);
+  ok(!/outside/.test(sw[0]) && /\[5s-10s\] She sets the spoon down/.test(sw[0]) && /\[2s-5s\] She tastes it/.test(sw[0]) && !/\[0s-1s\] The scene/.test(sw[0]), 'seam 1 gets clips 1 and 2 only, retimed (' + JSON.stringify(sw[0]) + ')');
+  ok(/\[10s-15s\] She walks outside/.test(sw[1]) && /^b/.test(sw[1]), 'seam 2 gets clips 2 and 3 (' + JSON.stringify(sw[1]) + ')');
+  // 🔑 Keep every 4th frame: the seam job pins more frames inside the repainted stretch than Repaint it all
+  const gd = async keys => { const n0 = graphs().length; await page.evaluate(async k => { const cs = REEL.clips(); await REEL.E().seam({parts:cs.slice(0, 2).map(c => ({take:c.pick, a:0, b:REEL.info(c.pick).secs})), half:8, keys:k}); }, keys); await page.waitForTimeout(2500);
+    const g = graphs().slice(n0); return g.length ? nodes(g[0].g, 'MiniMaxH3AddGuide').filter(n => n.inputs.image).length : -1; };
+  const gOff = await gd(false), gOn = await gd(true);
+  ok(gOff > 0 && gOn >= gOff + 2, '🔑 keys pin every 4th frame inside the blend (' + gOff + ' → ' + gOn + ' guides)');
   await br.close(); srv.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);
 })();

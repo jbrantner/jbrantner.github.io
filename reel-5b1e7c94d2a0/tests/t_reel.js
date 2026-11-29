@@ -338,6 +338,9 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     const last = {}; r.jobs.forEach(j => last[j.round] = j);
     ok(r.state==='done' && r.cs.every((c, i) => !inG.has(b0.cs[i].id) || (c.seam && r.jobs.some(j => j.id===c.pick) && Math.abs((c.out - c.in) - ((b0.cs[i].out != null ? Math.min(b0.cs[i].out, b0.cs[i].d) : b0.cs[i].d) - b0.cs[i].in)) < 0.05)) && (!zB.B || zB.state==='B'),
       '🧵 when the jobs are done each clip picks its own stretch of the blended video, same length as before (round 2 for the joins between jobs) (' + JSON.stringify({zB:{state:zB.state}, r}) + ')');
+    // ⚠ (Jordan 2026-11-29): clips blended in one job don't say they may jump from each other
+    const jm = await page.evaluate(() => { const cs = REEL.clips(); return cs.map((c, i) => i && cs[i - 1].pick===c.pick && document.querySelector('#wheel .wi[data-i="' + i + '"] .jmp') ? i + 1 : 0).filter(Boolean); });
+    ok(!jm.length, '🧵 no ⚠ between clips blended together (' + JSON.stringify(jm) + ')');
     await page.click('[data-close]').catch(() => {});
     await page.evaluate(b => { REEL.clips().forEach((c, i) => { c.pick = b[i].pick; c.in = b[i].in; c.out = b[i].out; }); REEL.R().seam = null; REEL.refresh(); }, b0.cs); await page.waitForTimeout(300); }
   // 🔁 Loop the whole reel (Jordan 2026-11-25): H3 Deck's 🔁 Loop the whole track: the LAST clip then the FIRST joined on a PC with the
