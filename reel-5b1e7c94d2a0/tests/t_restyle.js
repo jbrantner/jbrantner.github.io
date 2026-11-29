@@ -48,7 +48,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     if(p==='/renderdeck/h3export'){ if(rt.request().method()==='POST'){ exps.push(Object.assign(JSON.parse(rt.request().postData()), {_host:u.origin})); return J({id:'ex1', state:'working'}); } return J({id:'ex1', state:'done', done:10, total:10, file:{filename:'reel_ex1.mp4', subfolder:'H3Film/reel', type:'output'}}); }
     if(p==='/view') return rt.fulfill({status:200, contentType:'video/webm', headers:{'Access-Control-Allow-Origin':'*'}, body:fs.readFileSync(CLIP)});
     if(p==='/upload/image') return J({name:'up_' + Date.now() + '.png', subfolder:'h3deck', type:'input'});
-    if(p==='/prompt' && /DWPreprocessor/.test(rt.request().postData() || '')){ const g = JSON.parse(rt.request().postData()).prompt; guides.push(g); return J({prompt_id:'guide' + guides.length}); }
+    if(p==='/prompt' && /DWPreprocessor/.test(rt.request().postData() || '') && !/SamplerCustomAdvanced/.test(rt.request().postData() || '')){ const g = JSON.parse(rt.request().postData()).prompt; guides.push(g); return J({prompt_id:'guide' + guides.length}); }
     if(p.startsWith('/history/guide')){ const id = p.slice(9), g = guides[+id.slice(5) - 1], out = {}; Object.entries(g).filter(([, n]) => n.class_type==='SaveVideo').forEach(([k, n]) => { out[k] = {videos:[{filename:n.inputs.filename_prefix.split('/').pop() + '.mp4', subfolder:'H3Deck/guides', type:'output'}]}; }); return J({[id]:{status:{completed:true, status_str:'success'}, outputs:out}}); }
     if(p==='/prompt'){ const pid = 'p' + (sent.length + 1); sent.push({pid, g:JSON.parse(rt.request().postData()).prompt}); return J({prompt_id:pid}); }
     if(p.startsWith('/history')) return J({});
@@ -79,9 +79,9 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   await page.click('#edRsF [data-v="0.75"]'); await page.click('#edRs [data-n="2"]');
   if(process.env.SHOT) await page.screenshot({path:process.env.SHOT, fullPage:true});
   let n0 = graphs().length; await page.click('#edRsGo'); await page.waitForTimeout(6000);
-  ok(guides.length===1, 'one skeleton + depth read on the PC (' + guides.length + ')');
-  const G = guides[0] || {}, dw = Object.values(G).find(n => n.class_type==='DWPreprocessor'), da = Object.values(G).find(n => n.class_type==='DepthAnythingV2Preprocessor');
-  ok(dw && dw.inputs.detect_face==='enable' && dw.inputs.detect_hand==='enable' && da && da.inputs.ckpt_name==='depth_anything_v2_vitl.pth', 'DWPose with hands + face, Depth Anything V2 Large (not Giant)');
+  ok(guides.length===0, 'no separate reading job: nothing for the phone to wait on (' + guides.length + ')');
+  { const G0 = (graphs().slice(n0)[0] || {}).g || {}, dw = Object.values(G0).find(n => n.class_type==='DWPreprocessor'), da = Object.values(G0).find(n => n.class_type==='DepthAnythingV2Preprocessor'), lv = Object.values(G0).filter(n => n.class_type==='LoadVideo').map(n => n.inputs.file);
+    ok(dw && dw.inputs.detect_face==='enable' && dw.inputs.detect_hand==='enable' && da && da.inputs.ckpt_name==='depth_anything_v2_vitl.pth' && lv.some(f => /\[output\]$/.test(f)), 'the render job itself reads the clip (from the PCs\' output): DWPose with hands + face, Depth Anything V2 Large (' + JSON.stringify(lv) + ')'); }
   let g = graphs().slice(n0); const cn = x => nodes(x.g, 'MiniMaxH3FunControlNetApply');
   ok(g.length===2 && g.every(x => cn(x).length===2), 'two options, each steered by skeleton + depth (' + g.map(x => cn(x).length) + ')');
   const st = g.length ? cn(g[0]).map(n => [n.inputs.strength, n.inputs.end_percent]) : [];
@@ -99,7 +99,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   await page.click('#editBtn'); await page.waitForTimeout(400); await page.click('#edM [data-m="restyle"]');
   await page.fill('#edRsW', 'Pip dances in the kitchen'); await page.dispatchEvent('#edRsW', 'input'); await page.click('#edRsD'); await page.click('#edRs [data-n="1"]');
   n0 = graphs().length; await page.click('#edRsGo'); await page.waitForTimeout(4000);
-  g = graphs().slice(n0); ok(guides.length===1 && g.length===1 && cn(g[0]).length===1, 'second restyle: guide reused, skeleton only (' + guides.length + ', ' + (g[0] ? cn(g[0]).length : -1) + ')');
+  g = graphs().slice(n0); ok(guides.length===0 && g.length===1 && cn(g[0]).length===1 && !nodes(g[0].g, 'DepthAnythingV2Preprocessor').length, 'second restyle: skeleton only (' + guides.length + ', ' + (g[0] ? cn(g[0]).length : -1) + ')');
   // ↻ again from a restyled option keeps following the acting
   await finish(); const rid = await eng.evaluate(() => H3.S.takes.find(t => t.restyle).id);
   n0 = graphs().length; await page.evaluate(async id => { await REEL.E().again({take:id, n:1}); }, rid); await page.waitForTimeout(3000);
@@ -120,12 +120,11 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   const before = await eng.evaluate(() => H3.S.takes.map(t => t.id));
   await page.click('#fnGo'); await page.waitForTimeout(6000);
   // (the fake PC has no latent upscaler, so the ✨ graph is built here the way the deck builds it, with the guide clips' names)
-  const upG = await eng.evaluate(b0 => { const t = H3.S.takes.find(x => !b0.includes(x.id) && x.up); if(!t) return null; const a = t.up.act || {}, names = {}; if(a.sk) names[a.sk] = 'h3deck/sk.mp4'; if(a.dp) names[a.dp] = 'h3deck/dp.mp4';
-    const g = Object.values(H3.upGraph(t, H3.PC[t.pc].oi, names).g), C = c => g.filter(n => n.class_type===c);
-    return {act:!!t.up.act, cn:C('MiniMaxH3FunControlNetApply').map(n => [n.inputs.strength, n.inputs.end_percent]), lv:C('LoadVideo').map(n => n.inputs.file), win:C('ImageFromBatch').length}; }, before);
-  ok(guides.length===gd0 && upG && upG.act, 'the ✨ pass keeps the acting, its guide reused (' + (guides.length - gd0) + ' new reads)');
+  const upG = await eng.evaluate(b0 => { const t = H3.S.takes.find(x => !b0.includes(x.id) && x.up); if(!t) return null; const g = Object.values(H3.upGraph(t, H3.PC[t.pc].oi, {}).g), C = c => g.filter(n => n.class_type===c);
+    return {act:!!t.up.act, dw:C('DWPreprocessor').length, da:C('DepthAnythingV2Preprocessor').length, cn:C('MiniMaxH3FunControlNetApply').map(n => [n.inputs.strength, n.inputs.end_percent]), lv:C('LoadVideo').map(n => n.inputs.file), win:C('ImageFromBatch').length}; }, before);
+  ok(guides.length===gd0 && upG && upG.act, 'the ✨ pass keeps the acting, read inside its own job (' + (guides.length - gd0) + ' separate reads)');
   if(upG){ ok(upG.cn.length===2 && upG.cn.some(([s0, e]) => s0===1.05 && e===0.45) && upG.cn.some(([s0, e]) => s0===0.55 && e===0.75), 'skeleton lets go at 45%, depth to 75% (' + JSON.stringify(upG.cn) + ')');
-    ok(upG.lv.includes('h3deck/sk.mp4') && upG.lv.includes('h3deck/dp.mp4') && upG.win >= 3, 'both guide clips go in, cut to the clip\'s window (' + JSON.stringify(upG) + ')'); }
+    ok(upG.dw===1 && upG.da===1 && upG.lv.length===1, 'skeleton + depth read from the same frames the pass redraws (' + JSON.stringify(upG) + ')'); }
   // switched off, a pass has no guide
   await finish(); await page.evaluate(() => { const c = REEL.clips()[0]; c.pick = c.takes[0]; REEL.S().upAct = false; REEL.refresh(); }); await page.waitForTimeout(400);
   const before2 = await eng.evaluate(() => H3.S.takes.map(t => t.id));
