@@ -131,6 +131,17 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
       E.info = oi; E.seam = os; r.clips = JSON.parse(snap); r.seam = null; REEL.refresh(); return {nc, gs, A:A.map(j => j.n), re:re.length, B:B.map(j => j.n), grade:sent.every(j => j.grade), state:z.state, skip:z.skip, n:z.n}; });
     ok(x.nc >= 3 && x.A.every(n => n===2) && x.B.every(n => n===2) && x.A.length + x.B.length===x.nc - 1 && x.grade, '🎯 whole reel: one seam per job, two rounds (' + JSON.stringify(x) + ')');
     ok(x.re===1 && x.state==='done' && x.skip===1, 'a seam that fails twice is skipped, the rest finish (' + JSON.stringify(x) + ')'); }
+  // 🖥 (2026-11-29, Jordan: "both Main and Render … divide and conquer") a seam job never goes to a PC switched off in ⚙; with both on, the
+  // least busy one that already sees the clips' videos takes it
+  { const pc = async (mainOn, busyR) => { await eng.evaluate(([on, b]) => { if(!S.pcs.some(p => p.url==='http://main.test')) S.pcs.push({name:'Main', url:'http://main.test', on:true, speed:1});
+        S.pcs.find(p => p.url==='http://main.test').on = on; Object.assign(pcOf('http://main.test'), pcOf(S.pcs[0].url), {queue:{queue_running:[], queue_pending:[]}});
+        window._bs = window._bs || busySecs; busySecs = u => u===S.pcs[0].url ? b : 0; }, [mainOn, busyR]);
+      const id = await page.evaluate(async () => { const cs = REEL.clips(), x = await REEL.E().seam({parts:cs.slice(0, 2).map(c => ({take:c.pick, a:0, b:REEL.info(c.pick).secs})), half:8, grade:true}); return x.id; });
+      return eng.evaluate(id => { const t = deckTake(id), u = t && t.pc; S.takes = S.takes.filter(x => x.id!==id); return u; }, id); };
+    ok(await pc(false, 9999)==='http://render.test', 'a seam job stays off Main while Main is switched off, even with Render busy');
+    ok(await pc(true, 9999)==='http://main.test', 'with Main on and Render busy, Main takes the seam job');
+    ok(await pc(true, 0)==='http://render.test', 'with both free, the clip\'s own PC keeps it');
+    await eng.evaluate(() => { busySecs = window._bs; S.pcs = S.pcs.filter(p => p.url!=='http://main.test'); }); }
   // 🔑 Both clips from keyframes (Jordan 2026-11-29): 2 versions, each one job that redoes the joined clips window by window
   await page.evaluate(() => REEL.go(0)); await page.waitForTimeout(400);
   const t0 = await page.evaluate(() => REEL.clips().map(c => c.takes.length));
