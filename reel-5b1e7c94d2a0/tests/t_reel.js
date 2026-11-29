@@ -432,6 +432,8 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   ok(await p2.evaluate(() => H3.S.takes.some(t => t.id==='tDeck') && !H3.S.takes.some(t => /<Subject 1> sits/.test(t.prompt || ''))), "H3 Deck opens with its own takes, not Reel's");
   // ⚖ side by side (Jordan 2026-11-20: "make sure what the new app does is what H3 deck does prompt wise"): the same shot from Reel and from
   // H3 Deck itself must send the same job to the PC, apart from seeds and file names
+  // 🫥 Reel never adds the nude line by itself (Jordan 2026-11-29), so H3 Deck's side has its 🫥 chip switched off for the same job
+  const deckNoNude = () => p2.evaluate(() => { const S = H3.S; S.f.descOff = S.f.descOff || {}; S.cast.forEach(c => { const d = S.f.descOff[c.n] || []; if(!d.includes('nude')) S.f.descOff[c.n] = d.concat('nude'); }); });
   const engF = () => page.frames().find(f => /engine=1/.test(f.url()));
   await page.evaluate(() => { REEL.R().attrs = {}; REEL.R().fit = {}; });
   const s0 = sent.length;
@@ -441,7 +443,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   const rt = await engF().evaluate(id => { const t = H3.S.takes.find(x => x.id===id) || {}; return {seconds:t.seconds, w:t.w, h:t.h, h3:t.h3, neg:t.neg}; }, rid);
   const s1 = sent.length;
   await p2.evaluate(sec => { const S = H3.S, L = S.lib.find(x => x.id==='Lmia'); const c = H3.libToCast(L); S.f.prompt = '<Subject ' + c.n + '> waves at the camera'; S.f.seconds = sec; S.f.takes = 1; }, rt.seconds || 5);
-  await p2.click('#goBtn'); await p2.waitForTimeout(3000);
+  await deckNoNude(); await p2.click('#goBtn'); await p2.waitForTimeout(3000);
   const dg = sent.slice(s1).find(x => x.g && Object.values(x.g).some(n => /Sampler/.test(n.class_type)));
   const norm = g => { const o = {}; for(const [id, n] of Object.entries(g || {})){ const i = {}; for(const [k, v] of Object.entries(n.inputs || {})) if(!/seed|filename_prefix|^image$|^file$|^video$|^audio$/.test(k)) i[k] = v; o[id] = n.class_type + ' ' + JSON.stringify(i); } return o; };
   const A = norm(rg && rg.g), B = norm(dg && dg.g), diff = [...new Set(Object.keys(A).concat(Object.keys(B)))].filter(k => A[k]!==B[k]);
@@ -511,7 +513,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   await p2.evaluate(sec => { const S = H3.S, P = H3.libToCast(S.lib.find(x => x.id==='Lpip')), M = H3.libToCast(S.lib.find(x => x.id==='Lmia'));
     P.art = '3d'; M.attrs = ['Lfrk']; M.fitHere = true; S.f.look = {src:'c', n:P.n, pics:[], redo:{}, use:true};
     S.f.prompt = '<Subject ' + P.n + '> hugs <Subject ' + M.n + '>'; S.f.seconds = sec; S.f.takes = 1; }, rt2.seconds || 5);
-  await p2.click('#goBtn'); await p2.waitForTimeout(3000);
+  await deckNoNude(); await p2.click('#goBtn'); await p2.waitForTimeout(3000);
   const dg2 = sent.slice(s3).find(x => x.g && Object.values(x.g).some(n => /Sampler/.test(n.class_type)));
   const A2 = norm(rg2 && rg2.g), B2 = norm(dg2 && dg2.g), diff2 = [...new Set(Object.keys(A2).concat(Object.keys(B2)))].filter(k => A2[k]!==B2[k]);
   if(diff2.length) diff2.slice(0, 12).forEach(k => console.log('  DIFF node ' + k + '\n    Reel:    ' + (A2[k] || '(none)').slice(0, 1500) + '\n    H3 Deck: ' + (B2[k] || '(none)').slice(0, 1500)));
@@ -529,7 +531,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     const s5 = sent.length;
     await p2.evaluate(sec => { const S = H3.S; S.cast = []; S.f.look = {src:'', n:0, pics:[], redo:{}, use:true}; S.f.descOff = {}; const c = H3.libToCast(S.lib.find(x => x.id==='Lmia')); S.lines = S.lines || {}; const k = Math.max(0, +S.lineNo || 0, ...Object.keys(S.lines).map(Number)) + 1; S.lineNo = k;
       S.lines[k] = {n:c.n, text:'Hi Pip, did you bring it?', how:'softly', vo:false}; S.f.prompt = '<Subject ' + c.n + '> waves at the camera. <Dialogue ' + k + '>'; S.f.seconds = sec; S.f.takes = 1; }, rt4.seconds || 5);
-    await p2.click('#goBtn'); await p2.waitForTimeout(3000);
+    await deckNoNude(); await p2.click('#goBtn'); await p2.waitForTimeout(3000);
     const dg4 = sent.slice(s5).find(x => x.g && Object.values(x.g).some(n => /Sampler/.test(n.class_type)));
     const A4 = norm(rg4 && rg4.g), B4 = norm(dg4 && dg4.g), diff4 = [...new Set(Object.keys(A4).concat(Object.keys(B4)))].filter(k => A4[k]!==B4[k]);
     if(diff4.length) diff4.slice(0, 12).forEach(k => console.log('  DIFF node ' + k + '\n    Reel:    ' + (A4[k] || '(none)').slice(0, 1500) + '\n    H3 Deck: ' + (B4[k] || '(none)').slice(0, 1500)));
