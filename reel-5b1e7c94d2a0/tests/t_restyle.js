@@ -107,5 +107,30 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   // an ordinary ➕ Next from it does not
   await finish(); n0 = graphs().length; await page.evaluate(async id => { await REEL.E().carry({take:id, at:REEL.E().info(id).secs, words:'Pip bows', who:['Lpip'], secs:3, n:1}); }, rid); await page.waitForTimeout(3000);
   g = graphs().slice(n0); ok(g.length===1 && !cn(g[0]).length, '➕ Next from a restyle has no guide');
+  // 🦴 Keep the acting in 🎬 Final pass: the ✨ pass of each clip follows its own skeleton + depth (read once per clip)
+  await finish(); await page.evaluate(() => { const c = REEL.clips()[0]; c.pick = c.takes[0]; REEL.refresh(); }); await page.waitForTimeout(400);
+  const ACT = x => x.g && nodes(x.g, 'MiniMaxH3FunControlNetApply').length && nodes(x.g, 'ManualSigmas').length && !nodes(x.g, 'MiniMaxH3MotionContextLoadLatent').length;
+  n0 = sent.length; const gd0 = guides.length;
+  await page.click('#finBtn'); await page.waitForTimeout(400);
+  ok(await page.evaluate(() => !!document.querySelector('#fnAct') && document.querySelector('#fnActB').hidden), 'Final pass has a 🦴 Keep the acting switch, off by default');
+  await page.click('#fnAct'); await page.waitForTimeout(200);
+  ok(await page.evaluate(() => !document.querySelector('#fnActD').checked), 'it remembers depth was off from the last restyle'); await page.click('#fnActD');
+  ok(await page.evaluate(() => !document.querySelector('#fnActB').hidden && document.querySelector('#fnActF .on').dataset.v==='0.75'), 'switched on, it shows Restyle\'s how-closely pick (Close, from before)');
+  if(process.env.SHOT2) await page.screenshot({path:process.env.SHOT2, fullPage:true});
+  const before = await eng.evaluate(() => H3.S.takes.map(t => t.id));
+  await page.click('#fnGo'); await page.waitForTimeout(6000);
+  // (the fake PC has no latent upscaler, so the ✨ graph is built here the way the deck builds it, with the guide clips' names)
+  const upG = await eng.evaluate(b0 => { const t = H3.S.takes.find(x => !b0.includes(x.id) && x.up); if(!t) return null; const a = t.up.act || {}, names = {}; if(a.sk) names[a.sk] = 'h3deck/sk.mp4'; if(a.dp) names[a.dp] = 'h3deck/dp.mp4';
+    const g = Object.values(H3.upGraph(t, H3.PC[t.pc].oi, names).g), C = c => g.filter(n => n.class_type===c);
+    return {act:!!t.up.act, cn:C('MiniMaxH3FunControlNetApply').map(n => [n.inputs.strength, n.inputs.end_percent]), lv:C('LoadVideo').map(n => n.inputs.file), win:C('ImageFromBatch').length}; }, before);
+  ok(guides.length===gd0 && upG && upG.act, 'the ✨ pass keeps the acting, its guide reused (' + (guides.length - gd0) + ' new reads)');
+  if(upG){ ok(upG.cn.length===2 && upG.cn.some(([s0, e]) => s0===1.05 && e===0.45) && upG.cn.some(([s0, e]) => s0===0.55 && e===0.75), 'skeleton lets go at 45%, depth to 75% (' + JSON.stringify(upG.cn) + ')');
+    ok(upG.lv.includes('h3deck/sk.mp4') && upG.lv.includes('h3deck/dp.mp4') && upG.win >= 3, 'both guide clips go in, cut to the clip\'s window (' + JSON.stringify(upG) + ')'); }
+  // switched off, a pass has no guide
+  await finish(); await page.evaluate(() => { const c = REEL.clips()[0]; c.pick = c.takes[0]; REEL.S().upAct = false; REEL.refresh(); }); await page.waitForTimeout(400);
+  const before2 = await eng.evaluate(() => H3.S.takes.map(t => t.id));
+  await page.click('#finBtn'); await page.waitForTimeout(400); await page.click('#fnGo'); await page.waitForTimeout(4000);
+  const off = await eng.evaluate(b0 => { const t = H3.S.takes.find(x => !b0.includes(x.id) && x.up); return t ? {act:!!t.up.act, cn:Object.values(H3.upGraph(t, H3.PC[t.pc].oi, {}).g).filter(n => n.class_type==='MiniMaxH3FunControlNetApply').length} : null; }, before2);
+  ok(off && !off.act && off.cn===0, 'switch off: an ordinary ✨ pass (' + JSON.stringify(off) + ')');
   await br.close(); srv.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);
 })();

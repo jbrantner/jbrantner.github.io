@@ -117,3 +117,6 @@ characters' pictures and the words give the look. Nothing of the old video is pi
 0.55 / Close 0.75 / Exact 0.9 (H3 Deck's 🎚 Follow); "Follow the depth too" off = skeleton only. Results land as options of the same clip.
 ↻ the same again on a restyled option keeps the guide; ➕ Next from it doesn't.
 Test: `CLIP=<a ~5 s webm> NODE_PATH=$(npm root -g) node reel-5b1e7c94d2a0/tests/t_restyle.js`.
+🦴 Keep the acting (2026-11-29) in ⬆ Upscale / 🎬 Final pass: each clip's own skeleton (+ depth) is read once (engine rsGuide) and steers the
+✨ pass through the H3 ControlNet (upGraph `u.act`, same window/padding as the pass), so a Strong pass can restyle while the acting stays.
+Uses Restyle's how-closely pick and depth switch (S.rsF, S.rsDepth); S.upAct turns it on.

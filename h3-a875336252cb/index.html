@@ -4133,6 +4133,17 @@ function upGraph(t, oi, names){
   // ✨ the take's boost rides along (Jordan 2026-11-18: "should we also include the Lora's?"): the pass redraws skin and detail, so the
   // realism/detail ones stay; Cinematic stays out (the grade is already set)
   for(const l of uls) model = [add('LoraLoaderModelOnly', {model, lora_name:l.name, strength_model:+l.str || 1}), 0];
+  // 🦴 Keep the acting (Reel, Jordan 2026-11-29: "use this as the upscale process itself"): the clip's own skeleton (+ depth) read on a PC
+  // steers the ✨ redraw through the MiniMax H3 Fun ControlNet, the same frames the pass reads (same window, padding and held first frames),
+  // so a strong pass can restyle while the movement and expressions stay; the skeleton lets go early (no eye-nose lines painted on)
+  if(u.act && names && names[u.act.sk] && oi.MiniMaxH3FunControlNetApply && patchOf(oi)){ const patch = [add('ModelPatchLoader', {name:patchOf(oi)}), 0];
+    const gv = vid => { const gc2 = add('GetVideoComponents', {video:[add('LoadVideo', {file:names[vid]}), 0]});
+      const W = w => !w.pad || !oi.RepeatImageBatch ? [add('ImageFromBatch', {image:[gc2, 0], batch_index:w.s0, length:w.L}), 0]
+        : batchOf(add, oi, [add('ImageFromBatch', {image:[gc2, 0], batch_index:w.s0, length:w.L - w.pad}), 0], [add('RepeatImageBatch', {image:[add('ImageFromBatch', {image:[gc2, 0], batch_index:w.F - 1, length:1}), 0], amount:w.pad}), 0]);
+      const g0 = part ? W(part) : crop ? W(crop) : [add('ImageFromBatch', {image:[gc2, 0], batch_index:0, length:regenLen(t)}), 0];
+      return pre && oi.RepeatImageBatch ? batchOf(add, oi, [add('RepeatImageBatch', {image:[add('ImageFromBatch', {image:g0, batch_index:0, length:1}), 0], amount:pre}), 0], g0) : g0; };
+    const on = (vid, st, en) => { model = [add('MiniMaxH3FunControlNetApply', {model, model_patch:patch, vae, strength:+st, start_percent:0, end_percent:+en, control_video:gv(vid)}), 0]; };
+    on(u.act.sk, u.act.str, u.act.end); if(u.act.dp && names[u.act.dp]) on(u.act.dp, u.act.str2, u.act.end2); }
   const clip = [add('CLIPLoader', {clip_name:clipOf(oi), type:'minimax', device:'default'}), 0];
   // MiniMax snaps lengths up to its 17k+5 frame grid; a joined take usually isn't on it, so it is cut down to the grid first
   const lw = uls.map(l => (l.words || '').trim()).filter(Boolean).filter(w => !(u.prompt || t.prompt || '').includes(w)).join(', ');
@@ -4283,6 +4294,7 @@ async function tickUpscale(t){
       if(fl && Date.now() - (t.t0r || t.t || 0) < 15 * 60000){ let seen = true; try{ seen = (await fetch(rawView(t.pc, fl), {method:'HEAD'})).ok; }catch(e){} if(!seen) return; } }
     try{ await fetch(t.pc + '/free', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({unload_models:true, free_memory:true})}); }catch(e){}
     try{ const names = {}; if(regenRefsOn(t, p.oi)) for(const r of facesOn(t) ? t.up.faces.flatMap(f => faceRefs(t, f.n)) : upRefSet(t, p.oi)) if(!names[r.id]) names[r.id] = await upload(t.pc, r.id);
+      if(t.up && t.up.act){ if(!(p.oi.MiniMaxH3FunControlNetApply && patchOf(p.oi))) throw new Error("can't follow the acting guide (no MiniMax H3 ControlNet here)"); for(const id of [t.up.act.sk, t.up.act.dp]) if(id && S.media[id] && !names[id]) names[id] = await upload(t.pc, id); }
       const G = upGraph(t, p.oi, names); t.upSave = G.save; t.upPid = await queueGraph(t.pc, G); t.tu = Date.now(); t.upStage = 'queued'; }catch(e){ t.upErr = e.message; upDone(t); }
     return; }
   let h = null; try{ h = (await getJ(t.pc + '/history/' + t.upPid))[t.upPid]; }catch(e){ return; }
@@ -6668,7 +6680,7 @@ window.H3Nudge = async o => { const src = deckTake(o.take), fl = takeFile(src);
     t.name = 'h3_' + new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '') + '_' + t.id.slice(-4); t.dir = 'H3Deck/' + t.name;
     const text = (o.prompt || '').trim() || src.prompt;
     Object.assign(t, {prompt:text, seconds:F / FPS, carry:null, combo:null, lead:null, toFilm:null, sm:null, upImgs:[], final:null, joinPid:null, joinErr:'', joinSave:null, upPid:null, upErr:'', smoothed:fl, state:'working', reviewed:false, t0r:Date.now(),
-      up:Object.assign({scale:big ? +o.scale : 1, rep:o.rep || 'light', den:o.den ? +o.den : 0, clean:o.clean ? +o.clean : 0, look:o.look==='anime' ? 'anime' : 'live', str:o.str != null ? +o.str : 0.8, ...(Array.isArray(o.only) ? {only:o.only.map(Number), passes:Math.max(1, Math.min(4, Math.round(+o.passes || 1)))} : {}), unet:o.unet || '', ...(o.van ? {van:true} : {}), ...(o.keep ? {keep:true} : {}), qw:String(o.qw || '').trim(), refs:o.faces && o.faces.length ? true : Array.isArray(o.only) ? o.only.length > 0 : o.refs != null ? !!o.refs : upRefs(src).length > 0, prompt:text}, o.faces && o.faces.length && !big ? Object.assign({faces:o.faces.map(f => f.obj != null ? {n:+f.n, obj:+f.obj} : {n:+f.n, x:+f.x, y:+f.y}), find:o.find || '', zoom:!!o.zoom}, o.trk ? {trk:faceAB(src, o.trk.a, o.trk.b)} : {}) : {}, big ? {crop:{s0, L, pad, F}} : {part}, chn ? {chain:chn} : {}), upStage:'start',
+      up:Object.assign({scale:big ? +o.scale : 1, rep:o.rep || 'light', den:o.den ? +o.den : 0, clean:o.clean ? +o.clean : 0, look:o.look==='anime' ? 'anime' : 'live', str:o.str != null ? +o.str : 0.8, ...(Array.isArray(o.only) ? {only:o.only.map(Number), passes:Math.max(1, Math.min(4, Math.round(+o.passes || 1)))} : {}), unet:o.unet || '', ...(o.van ? {van:true} : {}), ...(o.keep ? {keep:true} : {}), ...(o.act && o.act.sk ? {act:Object.assign({}, o.act)} : {}), qw:String(o.qw || '').trim(), refs:o.faces && o.faces.length ? true : Array.isArray(o.only) ? o.only.length > 0 : o.refs != null ? !!o.refs : upRefs(src).length > 0, prompt:text}, o.faces && o.faces.length && !big ? Object.assign({faces:o.faces.map(f => f.obj != null ? {n:+f.n, obj:+f.obj} : {n:+f.n, x:+f.x, y:+f.y}), find:o.find || '', zoom:!!o.zoom}, o.trk ? {trk:faceAB(src, o.trk.a, o.trk.b)} : {}) : {}, big ? {crop:{s0, L, pad, F}} : {part}, chn ? {chain:chn} : {}), upStage:'start',
       redo:{src:src.id, root:src.redo ? src.redo.root : src.id, file:fileArg(fl), sound:src.sound!==false, film:o.film || '', clip:o.clip || '', key, wi:o.wi != null ? +o.wi : null, nudge:true, qp:!!o.qp, big, cin:(part.a - s0) / FPS, cout:(part.b - s0) / FPS, a:part.a, b:part.b, s0, L, F, Fout:big ? L : F},
       pieces:[{start:0, gen:big ? L : F, deliv:big ? L : F, ctx:0, prompt:text, state:'done', file:null}]});
     if(big) t.seconds = L / FPS; if(sd){ t.w = sd.w; t.h = sd.h; }
@@ -6941,6 +6953,16 @@ if(ENGINE){
   // ink when the skeleton held to 65% of the steps; for 🧬 Restyle it now lets go by 37-48% (Loose→Exact) so the last steps redraw faces
   // freely, and the depth (no lines in it) holds the shape longer instead: at least 0.5 to 75%. Skeleton only: it may hold a little longer (≤55%)
   const rsTiming = (u, dp) => { const se = Math.round((0.3 + 0.2 * u) * 100) / 100; return dp ? {ctlEnd:se, ctl2Str:Math.max(0.5, Math.round((0.15 + 0.5 * u) * 20) / 20), ctl2End:0.75} : {ctlEnd:Math.min(0.55, se + 0.07)}; };
+  // the skeleton (+ depth) of a take's own video, read once per take on a PC (H3 Deck's 🎭 Use as guide); waits its turn if another is being read
+  async function rsGuide(t, say){ say = say || (() => {}); const fl = takeFile(t); if(!fl) throw new Error('no finished video yet'); let g = RSTY[t.id]; if(g && S.media[g.sk]) return g;
+    for(let i = 0; GUIDE_BUSY && i < 1800; i++){ if(i % 5===0) say('Waiting for another clip’s acting read…'); await new Promise(r => setTimeout(r, 1000)); }
+    g = RSTY[t.id]; if(g && S.media[g.sk]) return g; GUIDE_BUSY = true;
+    try{ const b = await (await fetch(viewUrl(t.pc, fl))).blob(); const s2 = m => say(String(m).replace(/^🎭\s*/, '')); s2.quiet = P => say(P && P.p > 0.02 ? 'Reading the acting on ' + P.pc + '… ' + Math.round(P.p * 100) + '%' : 'Reading the acting on ' + ((P && P.pc) || 'the PC') + '…');
+      g = await guideMake(new File([b], fl.filename, {type:'video/mp4'}), fl.filename, s2); RSTY[t.id] = g; save(); return g; }
+    finally{ GUIDE_BUSY = false; GUIDE_PROG = null; } }
+  // 🦴 the guide settings for a ✨ pass that keeps the acting: o.act = {follow 0..1, depth}
+  const actFor = (g, a) => { const u = Math.max(0, Math.min(1, a.follow != null ? +a.follow : GUIDE_FOLLOW)), dp = a.depth!==false && g.dp && S.media[g.dp] ? g.dp : null, w = followSet(u), tm = rsTiming(u, !!dp);
+    return {sk:g.sk, dp, str:w.ctlStr, end:tm.ctlEnd, str2:tm.ctl2Str || w.ctl2Str, end2:tm.ctl2End || w.ctl2End, follow:u}; };
   const RSTY = {}, RSTY_MAX = 10; // 🎭 Restyle: {take id: {sk, dp}} the clip's skeleton / depth guide, made once per clip (this session); clips up to 10 s (split in ≤5 s parts joined by Motion Context)
   const before = () => new Set(S.takes.map(t => t.id)), newIds = b => S.takes.filter(t => !b.has(t.id)).map(t => t.id);
   // the render settings ✍ / ➕ / ↻ use (the take's own, then H3 Deck's bare-bones form on top), for ⇿ / ⏪ which copy a take instead
@@ -7158,8 +7180,9 @@ if(ENGINE){
         const on = !!ch && ch.w===src.w && ch.h===src.h, pv = !on && c.ctx && deckTake(c.ctx.take), pvf = pv && takeFile(pv), key = uid('k');
         // (Reel's ⬆ Upscale this option, Jordan 2026-11-24) nothing chained before it: carry on from the clip before's picked video itself
         const ctxc = on ? {dir:ch.dir, idx:ch.idx + 1, prev:ch.prev, pc:ch.pc} : {dir:'H3Deck/hqctx_' + uid('r'), idx:0, prev:pvf ? pv.id : '', pc:'', vid:pvf ? {f:pvf, at:+c.ctx.at || 0} : null};
+        let act = null; if(o.act){ try{ act = actFor(await rsGuide(src, o.say), o.act); }catch(e){ console.warn(e); if(o.say) o.say("Couldn't read clip " + (ids.length + 1) + "'s acting: " + e.message); ids.push(null); ch = null; continue; } }
         let n = 0; const cw = String(c.words || '').trim() ? whoWords(c.words, c.who) : ''; /* (Reel's ⬆ Upscale this option with changed words, 2026-11-28) */
-        try{ n = await window.H3Nudge({take:src.id, ...(cw ? {prompt:cw, descOff:DOFF} : {}), a:+c.a || 0, b:+c.b || takeFrames(src) / FPS, scale:1.5, den:+o.den || 0.9, clean:0, look:src.h3 && /^(2d|cartoon|anime)/i.test(src.h3.scene || '') ? 'anime' : 'live', unet:pk, van, str:o.lstr != null ? +o.lstr : 0.8, ctxc, keep:!!ctxc.prev && o.keep!==false, key, quiet:true, ...(upSl.length ? {loras:lorasOf(src).filter(l => !upSl.some(x => x.name===l.name)).map(l => Object.assign({}, l)).concat(upSl)} : {})}); }catch(e){ console.warn(e); }
+        try{ n = await window.H3Nudge({take:src.id, ...(cw ? {prompt:cw, descOff:DOFF} : {}), a:+c.a || 0, b:+c.b || takeFrames(src) / FPS, scale:1.5, den:+o.den || 0.9, clean:0, look:src.h3 && /^(2d|cartoon|anime)/i.test(src.h3.scene || '') ? 'anime' : 'live', unet:pk, van, str:o.lstr != null ? +o.lstr : 0.8, ctxc, keep:!!ctxc.prev && o.keep!==false, key, quiet:true, ...(act ? {act} : {}), ...(upSl.length ? {loras:lorasOf(src).filter(l => !upSl.some(x => x.name===l.name)).map(l => Object.assign({}, l)).concat(upSl)} : {})}); }catch(e){ console.warn(e); }
         const t = n && S.takes.find(x => x.redo && x.redo.key===key); ids.push(t ? t.id : null);
         ch = t ? {dir:ctxc.dir, idx:ctxc.idx, prev:t.id, pc:t.pc, w:src.w, h:src.h} : null; }
       save(); return ids.some(Boolean) ? {ids} : {err:'Nothing could be sent. Are the PCs on?'}; },
@@ -7181,11 +7204,8 @@ if(ENGINE){
     // Fun ControlNet while the new character's pictures and the words give the look. The guide is made once per clip and kept (RSTY).
     // o.follow 0..1 = how closely it sticks to the acting (followSet: skeleton + a lighter depth that lets go earlier); o.depth false = skeleton only
     restyle:async o => { const t = deckTake(o.take), fl = t && takeFile(t); if(!fl) return {err:'That clip has no finished video yet'};
-      const say = typeof o.say==='function' ? o.say : () => {}; let g = RSTY[t.id];
-      if(!g || !S.media[g.sk]){ if(GUIDE_BUSY) return {err:'Already reading a clip’s acting: one at a time'}; GUIDE_BUSY = true;
-        try{ const b = await (await fetch(viewUrl(t.pc, fl))).blob(); const s2 = m => say(String(m).replace(/^🎭\s*/, '')); s2.quiet = P => say(P && P.p > 0.02 ? 'Reading the acting on ' + P.pc + '… ' + Math.round(P.p * 100) + '%' : 'Reading the acting on ' + ((P && P.pc) || 'the PC') + '…');
-          g = await guideMake(new File([b], fl.filename, {type:'video/mp4'}), fl.filename, s2); RSTY[t.id] = g; save(); }
-        catch(e){ return {err:"Couldn't read the clip's acting: " + e.message}; } finally{ GUIDE_BUSY = false; GUIDE_PROG = null; } }
+      const say = typeof o.say==='function' ? o.say : () => {}; let g;
+      try{ g = await rsGuide(t, say); }catch(e){ return {err:"Couldn't read the clip's acting: " + e.message}; }
       say('Sending the restyled render…'); const D = takeFrames(t) / FPS, r0 = t.w && t.h ? t.w / t.h : 16/9, asp = ASPECTS.slice().sort((a, b) => Math.abs(Math.log(a[1] / r0)) - Math.abs(Math.log(b[1] / r0)))[0][0];
       fresh(); S.f.prompt = whoWords(o.words, o.who); S.f.aspect = asp; setLen(Math.max(1, Math.min(RSTY_MAX, Math.round(D * 100) / 100)));
       const u = o.follow != null ? Math.max(0, Math.min(1, +o.follow)) : GUIDE_FOLLOW; Object.assign(S.f, {ctl:true, ctlVid:g.sk, ctl2Vid:o.depth!==false && g.dp && S.media[g.dp] ? g.dp : null, sm:false, fl:false, first:null}, followSet(u), {follow:u}, rsTiming(u, o.depth!==false && !!(g.dp && S.media[g.dp])));
