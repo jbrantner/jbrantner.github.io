@@ -53,6 +53,11 @@ Linked: ↻ Redo carries on from the clip before (motion context, first frame, l
 first made as a carry-on is made fresh from its words, people and look), and ⬆ / 🎬 Final pass / 🧵 seams / ⚠ treat the join as a cut.
 Test: `tests/t_link.js`.
 
+🧵 seam fixes (2026-11-29, Pilgrim part 1): each seam's words are now only the two clips around it, retimed into the joined video (engine
+`seamWords`; before, every clip's words ran together with their own [0s-…] times, so a join picked up another clip's scene). Blended clips
+point at each other (no false ⚠). 🔑 Keep every 4th frame (default on, `S.seamKeys`, engine `seam.keys`) pins every 4th frame of the repainted
+stretch except the ones closer than 4 frames to the join.
+
 ## 🔗 Re-link (Jordan 2026-11-25, her drawings)
 After re-rolling a middle clip and picking an option, **🔗 Re-link to the clips around it** (under the options, or the link in a "may jump"
 warning) makes that option again at a strength (Light 0.35 / Medium 0.5 / Strong 0.65): one window = the clip before's last 22 frames
