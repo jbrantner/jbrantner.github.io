@@ -3800,12 +3800,15 @@ function seamGraph(t, oi, names){
   // kept as a keyframe except within `half` frames of a join, where MiniMax redraws the turn from one clip into the next. The words are all the
   // clips' own, retimed to where they sit in the joined video; the pictures are the first clip's. Runs at the joined video's size.
   if(t.combo.seam.whole){ const joins = t.combo.seam.frames || [], words = seamWords(t.combo.parts, -1) || t.prompt, C = WHOLE_NEW; let a = 1, k = 0;
-    while(a < F - 2 && k < 12){ const P = redoPlan(F, a, a + C, BRIDGE_CTX);
+    const wins = []; // (Jordan 2026-11-29: "Is this stuck on 20/20?"): ComfyUI counts steps per sampler, so each window's samplers say which part they are
+    while(a < F - 2 && k < 12){ const P = redoPlan(F, a, a + C, BRIDGE_CTX), n0 = n;
       for(let o = P.a - P.s0 + 4; o < P.b - P.s0; o += 4){ const f = P.s0 + o; if(f < F - 2 && joins.every(j => Math.abs(f - j) >= hf) && !P.pins.some(q => q[0]===o)) P.pins.push([o, f]); }
       const next = P.b; P.F = P.Fout = F + 240;
       const qw = String(t.combo.seam.qw || '').trim(), pp = {start:P.s0 / FPS, gen:P.L, deliv:P.L, ctx:0, prompt:bridgeWords(words, P) + (qw ? ' ' + qw : ''), state:'new'};
       const w = Object.assign({}, t, qw && t.h3 ? {h3:Object.assign({}, t.h3, {quality:false, qstyle:''})} : {}, {seed:(+t.seed || 42) + k, combo:null, redo:Object.assign({sound:true}, P), pieces:[pp], sm:null, lead:null, cont:null, ctl:null, ctl2:null, fl:false, pins:[], follow:[], vids:[], auds:[]});
-      im = pieceGraph(w, 0, oi, names, {add, g, im, au}).ims; k++; if(P.toEnd || next <= a) break; a = next; } }
+      im = pieceGraph(w, 0, oi, names, {add, g, im, au}).ims; wins.push(Object.keys(g).filter(id => +id > n0 && g[id].class_type==='SamplerCustomAdvanced')); k++; if(P.toEnd || next <= a) break; a = next; }
+    wins.forEach((sa, i) => sa.forEach((id, j) => { const two = sa.length===2, lab = (two ? (j ? finLab(String((Object.values(g).filter(x => x.class_type==='UNETLoader').map(x => x.inputs.unet_name).find(u => ULT(u) || TRI(u) || /pika/i.test(u))) || '')) + ' · ' : 'first model · ') : '') + 'part ' + (i + 1) + '/' + wins.length;
+      const a0 = 0.95 * i / wins.length, w0 = 0.95 / wins.length; g[id]._meta = Object.assign({}, g[id]._meta, {stg:lab, frac:[a0 + (two && j ? w0 / 2 : 0), a0 + (two && !j ? w0 / 2 : w0)]}); })); }
   else (t.combo.seam.frames || []).forEach((sf, k) => { const P = redoPlan(F, sf - hf, sf + hf, BRIDGE_CTX);
     // 🔑 keyframes (Reel, Jordan 2026-11-29: "take every other frame as a keyframe, or every 4 frames … minimax will be able to fill in the
     // gaps"): every 4th frame of the repainted stretch (MiniMax's latent grid) stays pinned too, except the ones closer than 4 frames to the join,
@@ -3970,7 +3973,7 @@ const stagesOf = g => { const o = {}, sa = Object.keys(g || {}).filter(k => g[k]
   if(sa.length===2 && sa.some(k => g[(g[k].inputs.noise || [])[0]] && g[g[k].inputs.noise[0]].class_type==='DisableNoise')) { const u = Object.values(g).some(n => n.class_type==='UNETLoader' && ULT(n.inputs.unet_name)), tr = Object.values(g).some(n => n.class_type==='UNETLoader' && TRI(n.inputs.unet_name)); sa.forEach((k, i) => { o[k] = i ? (u ? 'Ultima' : tr ? 'TriPRISM' : 'PIKA') : 'first model'; }); }
   for(const k of Object.keys(g || {})) if(/^VAEDecode/.test(g[k].class_type)) o[k] = 'decoding'; return o; };
 const stepLine = (p, L, short) => { if(!L.max) return 'loading'; const st = (p.stg || {})[L.pn];
-  if(short) return (st==='PIKA' || st==='Ultima' || st==='TriPRISM' ? st + ' ' : /^(PIKA|Ultima|TriPRISM) · /.test(st || '') ? st.split(' ')[0] + ' ' : st==='decoding' ? '⇣ ' : '') + L.v + '/' + L.max;
+  if(short) return ((/part \d+\/\d+/.exec(st || '') || [''])[0].replace(/^part/, 'Part') + ((/part \d+\/\d+/.test(st || '')) ? ' · ' : '')) + (st==='PIKA' || st==='Ultima' || st==='TriPRISM' ? st + ' ' : /^(PIKA|Ultima|TriPRISM) · /.test(st || '') ? st.split(' ')[0] + ' ' : st==='decoding' ? '⇣ ' : '') + L.v + '/' + L.max;
   return st==='decoding' ? 'decoding ' + L.v + ' of ' + L.max : (st ? st + ' · ' : '') + 'step ' + L.v + ' of ' + L.max; };
 const finAble = key => !/prism|pika|singularity|ultima/i.test(key || '');
 const finSplit = (t, steps) => Math.max(1, Math.min(steps - 1, Math.round(steps * (+t.fin.at || 0.5))));
@@ -5294,7 +5297,7 @@ function timeLeft(t){
       if(L && L.max && L.v){ est = (L.pt - L.ps) / 1000 / L.v * (L.max - L.v) + 25; } left += est; }
     return left < 60 ? 'under a minute' : 'about ' + Math.round(left / 60) + ' min left'; }
   let left = 0; for(const p of t.pieces){ if(p.state==='queued') left += p.est || 0; else if(p.state==='running'){ const L = LIVE[p.pid] || {};
-    if(L.max && L.v){ const r = (L.pt - L.ps) / 1000 / L.v; left += r * (L.max - L.v) + 25; } else left += (p.est || 0) * 0.9; } }
+    if(L.max && L.v){ const r = (L.pt - L.ps) / 1000 / L.v, fr = p.stf && p.stf[L.pn]; left += r * (L.max - L.v) + 25 + (fr && fr[1] > fr[0] ? r * L.max * (0.95 - fr[1]) / (fr[1] - fr[0]) : 0); } else left += (p.est || 0) * 0.9; } } // (🔑 keyframe redo: the parts still to come count too)
   const ahead = Math.max(0, busySecs(t.pc) - t.pieces.filter(p => p.state==='queued' || p.state==='running').reduce((s, p) => s + (p.est || 0), 0));
   left += t.pieces.some(p => p.state==='running') ? 0 : ahead; if(left < 60) return 'under a minute';
   return 'about ' + Math.round(left / 60) + ' min left';
