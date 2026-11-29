@@ -3383,7 +3383,7 @@ async function wildSweep(force){
 const RESCUE_MS = 4 * 60e3; let RESCUING = false;
 async function rescueDown(){ if(RESCUING || MOVING || S.pcs.length < 2) return 0; RESCUING = true; let moved = 0;
   try{ let L = {}; try{ L = JSON.parse(localStorage.getItem(DOWNK) || '{}'); }catch(e){}
-    for(const t of S.takes){ if(t.state!=='working' || t.upStage || MOVE_NOW.has(t.id) || !t.pc || !(t.pieces || []).length) continue;
+    for(const t of S.takes){ if(t.state!=='working' || t.upStage || isCut(t) || MOVE_NOW.has(t.id) || !t.pc || !(t.pieces || []).length) continue;
       const since = L[t.pc]; if(!since || Date.now() - since < RESCUE_MS || pcOf(t.pc).online || t.pieces.some(x => x.state==='done')) continue;
       const to = S.pcs.filter(p => p.url!==t.pc && p.on!==false && pcOf(p.url).online && !((!t.combo || t.combo.seam) ? canRun(p.url, t) : wildBlock(p.url, t))).map(p => p.url).sort((a, b) => busySecs(a) - busySecs(b))[0];
       if(!to || (t.combo && !(await comboOn(t, to)))) continue; const from = t.pc;
@@ -4343,14 +4343,16 @@ async function tickUpscale(t){
   let h = null; try{ h = (await getJ(t.pc + '/history/' + t.upPid))[t.upPid]; }catch(e){ return; }
   if(h && h.status && h.status.completed){ const o = (h.outputs || {})[t.upSave] || {}, f = (o.images || o.videos || o.gifs || [])[0];
     if(f) t.final = {filename:f.filename, subfolder:f.subfolder || '', type:'output'}; else t.upErr = 'the regenerate gave nothing back'; upDone(t); }
-  else if(h && h.status && h.status.status_str==='error'){ const e = (h.status.messages || []).find(x => x[0]==='execution_error');
+  else if(h && h.status && h.status.status_str==='error'){ const e = (h.status.messages || []).find(x => x[0]==='execution_error'), cut = !e && (h.status.messages || []).some(x => x[0]==='execution_interrupted');
+    if(cut){ Object.assign(t, {cut:1, upErr:CUT_ERR(t.pc), upStage:'done', state:'done'}); delete t.waitPrev; return; } // ✋ stopped in ComfyUI (its ✕, ☰ or the queue): a cancel, not sent again
     if(!e && upAgain(t)) return; t.upErr = (e || [0, {}])[1].exception_message || 'the regenerate was stopped on ' + pcName(t.pc);
     // (🔍 zoom can't crop a face that isn't there: BatchCropFromMask stops on a stretch with no face for over ~2 s)
     if(facesOn(t) && /zero-size array|no identity/i.test(t.upErr)) t.upErr = "🎭 that face number isn't in the clip for long enough at the start (or at all) to zoom in on it. Check the number in the scan";
     upDone(t); }
   else if(!h){ const q = p.queue || {}, inQ = [...(q.queue_running || []), ...(q.queue_pending || [])];
     if(inQ.some(x => x[1]===t.upPid)) t.upStage = (q.queue_running || []).some(x => x[1]===t.upPid) ? 'running' : 'queued';
-    else if(Date.now() - (t.tu || 0) > 60000){ if(upAgain(t)) return; t.upErr = 'the regenerate left the queue (ComfyUI restarted or it was cancelled)'; upDone(t); } }
+    else if(Date.now() - (t.tu || 0) > 60000){ if(await leftByHand(t.pc, t.tu || 0)){ Object.assign(t, {cut:1, upErr:CUT_ERR(t.pc, 1), upStage:'done', state:'done'}); delete t.waitPrev; return; }
+      if(upAgain(t)) return; t.upErr = 'the regenerate left the queue (ComfyUI restarted)'; upDone(t); } }
 }
 // ↻ a ✨ / ⬆ regenerate that dropped out of the PC's line without an error of its own (a restart, a crash, a stop from somewhere else) goes
 // again by itself, twice at most (Jordan 2026-11-16: Take 3's regenerate left the queue when she restarted Render and the take kept the
@@ -4548,6 +4550,21 @@ async function sendPieces(t, from){
 // ↻ a piece that vanished from a PC's line or was stopped there (not by a cancel here, not a real error) is sent again by itself,
 // 45 s later, at most twice (Jordan 2026-11-14: "Main keeps failing"; 2026-11-13: "restarting part if it fails rather than waiting for me")
 const SELF_TRIES = 2, SELF_WAIT = 45000;
+// ✋ (Jordan 2026-11-29, Reel: "if I cancel a job it doesn't retry … it only retries if it fails") a job stopped in ComfyUI itself (its ✕ on the
+// running job, ☰ / the queue's ✕ on a waiting one, Cancel / Clear queue) is a cancel, the same as Reel's own ✕: it isn't sent again by itself,
+// moved to the other PC or retried by a seam run. ComfyUI marks a stopped running job "interrupted"; a waiting job taken out of the line just
+// goes, like one lost in a restart, so: if ComfyUI still remembers a job sent to it before this one, it hasn't restarted since, and this one
+// was taken out by hand. A restart or crash (its history starts empty, or the PC was seen off) is still a failure and goes again
+const CUT_ERR = (url, q) => 'Cancelled on ' + pcName(url) + (q ? ' (taken out of its queue)' : ' (stopped in ComfyUI)');
+async function leftByHand(url, since){ const p = pcOf(url); if(!since || (p.downAt || 0) >= since - 5000) return false;
+  const refs = []; for(const t of S.takes){ if(t.pc!==url) continue;
+    for(const x of t.pieces || []) if(x.pid && x.state==='done' && (x.tq || 0) && x.tq < since) refs.push([x.tq, x.pid]);
+    if(t.upPid && t.upStage==='done' && !t.upErr && (t.tu || 0) && t.tu < since) refs.push([t.tu, t.upPid]); }
+  refs.sort((a, b) => b[0] - a[0]); const seen = new Set();
+  for(const [, pid] of refs){ if(seen.has(pid)) continue; seen.add(pid); if(seen.size > 4) break;
+    let h = null; try{ h = await getJ(url + '/history/' + pid, null, 6000); }catch(e){ return false; } if(h && h[pid]) return true; }
+  return false; }
+const isCut = t => !!t && (!!t.cut || /^Cancelled/.test(t.upErr || '') || /^Cancelled/.test(t.joinErr || '') || (t.pieces || []).some(p => /^Cancelled/.test(p.err || '')));
 // one tab follows the takes: two open copies on one phone would each move, retry or give up on the same takes
 const TAB = Math.random().toString(36).slice(2);
 function lead(){ if(WORKER) return true; try{ const LK = ENGINE ? 'h3reel_lead' : 'h3lead', o = JSON.parse(localStorage.getItem(LK) || 'null'), now = Date.now();
@@ -4557,6 +4574,7 @@ async function tick(){
   clearTimeout(tickT); if(HOLD){ tickT = setTimeout(tick, 2000); return; }
   if(!lead()){ tickT = setTimeout(tick, 4000); return; } // another tab of H3 Deck on this phone is following the takes
   try{
+    for(const t of S.takes) if(t.state==='failed' && t.selfAt && isCut(t)) t.selfAt = 0; // ✋ a cancel is never sent again by itself
     for(const t of S.takes) if(t.state==='failed' && t.selfAt && Date.now() >= t.selfAt && pcOf(t.pc).online){ t.selfAt = 0; t.selfTries = (t.selfTries || 0) + 1;
       if(await retryTake(t)) toast('↻ ' + pcName(t.pc) + ' lost a take, so it was sent again by itself (try ' + t.selfTries + ' of ' + SELF_TRIES + ')', 5000); }
     for(const t of S.takes) if(t.k4 && (t.k4.state==='wait' || t.k4.state==='working')) await tickFin(t);
@@ -4572,14 +4590,15 @@ async function tick(){
           if(f){ pc.file = {filename:f.filename, subfolder:f.subfolder || '', type:'output'}; pc.state = 'done'; pc.t1 = Date.now(); } else { pc.state = 'failed'; pc.err = 'nothing came back'; }
           const jo = pc.join && (h.outputs || {})[pc.join], jf = jo && (jo.images || jo.videos || [])[0]; if(jf) t.final = {filename:jf.filename, subfolder:jf.subfolder || '', type:'output'}; }
         else if(h && h.status && h.status.status_str==='error'){ const e = (h.status.messages || []).find(x => x[0]==='execution_error'), cut = (h.status.messages || []).some(x => x[0]==='execution_interrupted');
-          pc.state = 'failed'; pc.err = e ? e[1].exception_message : cut ? 'something stopped it on ' + pcName(t.pc) + ' (a cancel reached it)' : 'ComfyUI hit an error'; pc.lost = !e; }
+          pc.state = 'failed'; pc.err = e ? e[1].exception_message : cut ? CUT_ERR(t.pc) : 'ComfyUI hit an error'; pc.lost = !e && !cut; if(cut && !e) t.cut = 1; }
         else if(!h){ const q = p.queue || {}, inQ = [...(q.queue_running || []), ...(q.queue_pending || [])];
           const at = inQ.findIndex(x => x[1]===pc.pid);
           if(at < 0 && Date.now() - (pc.tq || 0) > 20000){ let h2 = null; try{ h2 = (await getJ(t.pc + '/history/' + pc.pid))[pc.pid]; }catch(e){} if(h2) continue; // (it finished between the two looks)
             let q2 = null; try{ q2 = await getJ(t.pc + '/queue', null, 6000); }catch(e){ continue; } // (a fresh look: the saved one can be old after a network drop)
             p.queue = q2; if([...(q2.queue_running || []), ...(q2.queue_pending || [])].some(x => x[1]===pc.pid)) continue;
             const f = await probeFile(t, t.pieces.indexOf(pc));
-            if(f){ pc.file = f; pc.state = 'done'; pc.t1 = Date.now(); } else { pc.state = 'failed'; pc.lost = true; pc.err = 'It left ' + pcName(t.pc) + "'s queue (ComfyUI restarted or it was cancelled)"; } }
+            if(f){ pc.file = f; pc.state = 'done'; pc.t1 = Date.now(); } else if(await leftByHand(t.pc, pc.tq || 0)){ pc.state = 'failed'; pc.err = CUT_ERR(t.pc, 1); t.cut = 1; }
+            else { pc.state = 'failed'; pc.lost = true; pc.err = 'It left ' + pcName(t.pc) + "'s queue (ComfyUI restarted)"; } }
           else if(at >= 0){ pc.state = (q.queue_running || []).some(x => x[1]===pc.pid) ? 'running' : 'queued'; } }
       }
       if(t.pieces.some(x => x.state==='failed')){ t.state = 'failed'; const bad = t.pieces.findIndex(x => x.state==='failed');
@@ -4595,7 +4614,8 @@ async function tick(){
         else { let h = null; try{ h = (await getJ(t.pc + '/history/' + t.joinPid))[t.joinPid]; }catch(e){}
           if(h && h.status && h.status.completed){ const o = (h.outputs || {})[t.joinSave] || {}, f = (o.images || o.videos || o.gifs || [])[0]; if(f) t.final = {filename:f.filename, subfolder:f.subfolder || '', type:'output'}; else t.joinErr = 'joining gave nothing back'; t.state = 'done'; }
           else if(h && h.status && h.status.status_str==='error'){ t.state = 'done'; t.joinErr = ((h.status.messages || []).find(x => x[0]==='execution_error') || [0, {}])[1].exception_message || 'joining failed'; }
-          else if(!h && Date.now() - (t.tj || 0) > 60000 && !((p.queue || {}).queue_pending || []).concat((p.queue || {}).queue_running || []).some(x => x[1]===t.joinPid)){ t.joinPid = null; } }
+          else if(!h && Date.now() - (t.tj || 0) > 60000 && !((p.queue || {}).queue_pending || []).concat((p.queue || {}).queue_running || []).some(x => x[1]===t.joinPid)){
+            if(await leftByHand(t.pc, t.tj || 0)){ t.state = 'done'; t.cut = 1; t.joinErr = CUT_ERR(t.pc, 1); } else t.joinPid = null; } }
         if(t.state==='done' && t.final && !t.bridged && !t.upStage && bridgeSeams(t).length){ t.bridged = true; t.t1 = Date.now(); notify(t); const tt = t; setTimeout(() => bridgeNext(tt), 0); }
         else if(t.state==='done' && t.up && t.final && !t.upStage){ t.smoothed = t.final; t.state = 'working'; t.upStage = 'start'; tickSoon(300); } // ⬆ then upscale it
         else if(t.state==='done'){ t.t1 = Date.now(); notify(t); finStart(t); }
@@ -4668,13 +4688,13 @@ async function cancelTake(t){
   if(t.upStage && t.upStage!=='done'){ // cancelling the ⬆ upscale keeps the smoothed clip
     try{ await fetch(t.pc + '/queue', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({delete:[t.upPid].filter(Boolean)})}); }catch(e){}
     if(t.upStage==='running'){ try{ await fetch(t.pc + '/interrupt', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({prompt_id:t.upPid})}); }catch(e){} }
-    t.upErr = 'Cancelled'; t.upStage = 'done'; t.state = 'done'; save(); drawTakes(); return; }
+    t.upErr = 'Cancelled'; t.upStage = 'done'; t.state = 'done'; t.cut = 1; save(); drawTakes(); return; }
   // a piece shared with other takes (the same beginning) keeps rendering for them
   const mine = p => !S.takes.some(o => o!==t && o.state==='working' && o.pieces.some(x => x.pid===p.pid && (x.state==='queued' || x.state==='running')));
   const pids = t.pieces.filter(p => p.pid && (p.state==='queued' || p.state==='running') && mine(p)).map(p => p.pid).concat(t.joinPid && t.state==='working' ? [t.joinPid] : []).concat(t.upPid && t.upStage && t.upStage!=='done' ? [t.upPid] : []);
   try{ await fetch(t.pc + '/queue', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({delete:pids})}); }catch(e){}
   const run = t.pieces.find(p => p.state==='running' && mine(p)); if(run){ try{ await fetch(t.pc + '/interrupt', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({prompt_id:run.pid})}); }catch(e){} }
-  t.pieces.forEach(p => { if(p.state==='queued' || p.state==='running'){ p.state = 'failed'; p.err = 'Cancelled'; } }); t.state = 'failed'; t.selfAt = 0; save(); drawTakes();
+  t.pieces.forEach(p => { if(p.state==='queued' || p.state==='running'){ p.state = 'failed'; p.err = 'Cancelled'; } }); t.state = 'failed'; t.selfAt = 0; t.cut = 1; save(); drawTakes();
 }
 // 🎲 takes from a piece (Jordan 2026-11-03: "if we like video 1/3 but want versions of 2/3"): new takes keep pieces 1..i of this
 // one (their files stay where they are) and make piece i+1 onwards again, each carrying on from the saved ending of piece i. The
@@ -4727,7 +4747,7 @@ async function redoFrom(t, i, newSeed){
 // for me to hit restart the parts that failed"): its PC's memory is freed first (the seams failed on Main for want of RAM), then the
 // failed piece and the ones after it go again, or a failed ✨ regenerate step starts over. False when its PC can't be reached
 // (nothing is sent, so the try isn't used up)
-async function retryTake(t){ if(!t) return false; const p = pcOf(t.pc); if(!p.online) return false; t.selfAt = 0;
+async function retryTake(t){ if(!t) return false; const p = pcOf(t.pc); if(!p.online) return false; t.selfAt = 0; delete t.cut; // (↻ by hand: from here it can fail and be sent again like any other)
   try{ await fetch(t.pc + '/free', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({unload_models:true, free_memory:true})}); }catch(e){}
   let i = (t.pieces || []).findIndex(x => x.state==='failed'); if(i < 0 && t.state==='failed') i = Math.max(0, (t.pieces || []).findIndex(x => x.state!=='done'));
   t.retries = (t.retries || 0) + 1;
@@ -4909,7 +4929,7 @@ function pieceSheet(t, i){
 // fetched from the other PC's copy of it. A PC counts as off after a failed ping (and, until the first ping, if it was off last
 // time); a video or picture that fails to load from one PC tries the next. Same as Films (film/index.html).
 const DOWNK = 'h3down', downOf = url => { const p = pcOf(url); if(p.down != null) return p.down; try{ const t = (JSON.parse(localStorage.getItem(DOWNK) || '{}'))[url]; return !!t && Date.now() - t < 6 * 3600e3; }catch(e){ return false; } };
-function markDown(url, down){ const p = pcOf(url), was = downOf(url); p.down = down; try{ const L = JSON.parse(localStorage.getItem(DOWNK) || '{}'); if(down) L[url] = L[url] || Date.now(); else delete L[url]; localStorage.setItem(DOWNK, JSON.stringify(L)); }catch(e){}
+function markDown(url, down){ const p = pcOf(url), was = downOf(url); p.down = down; if(down) p.downAt = Date.now(); try{ const L = JSON.parse(localStorage.getItem(DOWNK) || '{}'); if(down) L[url] = L[url] || Date.now(); else delete L[url]; localStorage.setItem(DOWNK, JSON.stringify(L)); }catch(e){}
   if(down && !was) reroute(url); }
 const liveOf = (url, f) => { if(!url || !f || (f.type || 'output')!=='output' || !downOf(url)) return url; const o = S.pcs.map(p => p.url).filter(u => u && u!==url && !downOf(u)); return o.find(u => pcOf(u).online) || o[0] || url; };
 // (rawView = that PC itself: asking "can this PC see the file yet?" must not be answered by the other one)
@@ -4993,7 +5013,8 @@ function openPcs(){ openSheet(`<h3>🖥 PCs <button class="btn" data-close>✕</
     const x = ev.target.closest('[data-qx]'); if(x){ const [i, id, r, mine] = x.dataset.qx.split('|'), p = S.pcs[+i];
       if(!confirm((r==='1' ? 'Stop the job ' + p.name + ' is working on' : 'Take this job out of ' + p.name + "'s line") + '?' + (mine==='1' ? ' Its take stops there.' : " It wasn't sent from H3 Deck."))) return;
       try{ await fetch(p.url + (r==='1' ? '/interrupt' : '/queue'), {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(r==='1' ? {prompt_id:id} : {delete:[id]})}); toast(r==='1' ? 'Stopped' : 'Taken out of the line');
-        S.takes.forEach(t => t.pieces.forEach(x => { if(x.pid===id && (x.state==='queued' || x.state==='running')){ x.state = 'failed'; x.err = 'Cancelled'; t.state = 'failed'; t.selfAt = 0; } })); save(); }catch(e){ toast("Couldn't reach " + p.name); }
+        S.takes.forEach(t => { t.pieces.forEach(x => { if(x.pid===id && (x.state==='queued' || x.state==='running')){ x.state = 'failed'; x.err = 'Cancelled'; t.state = 'failed'; t.selfAt = 0; t.cut = 1; } });
+          if(t.upPid===id && t.upStage && t.upStage!=='done') Object.assign(t, {upErr:'Cancelled', upStage:'done', state:'done', cut:1}); }); save(); }catch(e){ toast("Couldn't reach " + p.name); }
       await ping(p.url); drawPcSheet(); tickSoon(500); return; }
     const qc = ev.target.closest('[data-qclear]'); if(qc){ const p = S.pcs[+qc.dataset.qclear], w = ((pcOf(p.url).queue || {}).queue_pending || []).length;
       if(!confirm('Clear the ' + w + ' waiting jobs in ' + p.name + "'s line? Whatever it is making right now keeps going.")) return;
@@ -5346,7 +5367,7 @@ function stateLine0(t){
   if(t.state==='done') return t.final ? (n > 1 ? n + ' pieces joined' : 'Done') : 'Done, not joined' + (t.joinErr ? ': ' + t.joinErr : '');
   if(t.state==='working' && t.upStage){ const L = LIVE[t.upPid] || {}, qq = pcOf(t.pc).queue || {}, at = [...(qq.queue_running || []), ...(qq.queue_pending || [])].findIndex(x => x[1]===t.upPid);
     return '⬆ Regenerating at ' + upSize(t) + (at > 0 ? ' once the ' + at + ' job' + (at > 1 ? 's' : '') + ' ahead finish' : L.max ? ' · ' + L.v + ' of ' + L.max : t.upStage==='running' ? '' : ' · starting'); }
-  if(t.state==='failed'){ const b = t.pieces.find(p => p.state==='failed'); return (b && b.err==='Cancelled') ? 'Cancelled' : 'Stopped at piece ' + (t.pieces.indexOf(b) + 1) + (b && b.err ? ': ' + b.err : '') + (t.selfAt ? ' · sending it again by itself in ' + Math.max(1, Math.round((t.selfAt - Date.now()) / 1000)) + ' s' : ''); }
+  if(t.state==='failed'){ const b = t.pieces.find(p => p.state==='failed'); return (b && /^Cancelled/.test(b.err || '')) ? b.err : 'Stopped at piece ' + (t.pieces.indexOf(b) + 1) + (b && b.err ? ': ' + b.err : '') + (t.selfAt ? ' · sending it again by itself in ' + Math.max(1, Math.round((t.selfAt - Date.now()) / 1000)) + ' s' : ''); }
   if(t.joinPid){ const qq = pcOf(t.pc).queue || {}, at = [...(qq.queue_running || []), ...(qq.queue_pending || [])].findIndex(x => x[1]===t.joinPid);
     return at > 0 ? 'Joining the ' + n + ' pieces once the ' + (at > 1 ? at + ' renders' : 'render') + ' ahead of it finish' : 'Joining the ' + n + ' pieces'; }
   if(run){ const L = LIVE[run.pid] || {}; return (n > 1 ? 'Piece ' + (t.pieces.indexOf(run) + 1) + ' of ' + n + ' · ' : '') + stepLine(run, L); }
@@ -7164,7 +7185,7 @@ if(ENGINE){
       // failed with why, so ↻ Try again re-sends it, instead of sitting at 100% for ever
       const noVid = !fl && t.state==='done', err = t.state==='failed' || noVid ? ((t.pieces || []).map(p => p.err).find(Boolean) || t.upErr || t.joinErr || (noVid ? 'it finished on ' + pcName(t.pc) + ' but no video came back' : 'stopped')) : '';
       return {state:fl && t.state!=='working' ? 'done' : t.state==='failed' || noVid ? 'failed' : 'working', url:fl ? viewUrl(t.pc, fl) : '', secs:fl ? takeFrames(t) / FPS : +t.seconds || 0,
-        w:t.w, h:t.h, big:!!(t.up && +t.up.scale > 1), px:(() => { try{ const d = t.up && +t.up.scale > 1 ? upDims(t) : t; return (d.w || 0) * (d.h || 0); }catch(e){ return (t.w || 0) * (t.h || 0); } })(), pcUrl:t.pc || '', file:fl ? {filename:fl.filename, subfolder:fl.subfolder || '', type:fl.type || 'output'} : null, pct:Math.round(progress(t) * 100), left:timeLeft(t), step:(() => { try{ return H3.stepOf(t); }catch(e){ return ''; } })(), pc:pcName(t.pc), words:t.prompt || '', err}; },
+        w:t.w, h:t.h, big:!!(t.up && +t.up.scale > 1), px:(() => { try{ const d = t.up && +t.up.scale > 1 ? upDims(t) : t; return (d.w || 0) * (d.h || 0); }catch(e){ return (t.w || 0) * (t.h || 0); } })(), pcUrl:t.pc || '', file:fl ? {filename:fl.filename, subfolder:fl.subfolder || '', type:fl.type || 'output'} : null, pct:Math.round(progress(t) * 100), left:timeLeft(t), step:(() => { try{ return H3.stepOf(t); }catch(e){ return ''; } })(), pc:pcName(t.pc), words:t.prompt || '', err, cut:(t.state==='failed' || noVid) && isCut(t)}; },
     retry:async id => { const t = deckTake(id); if(!t) return false; try{ return !!(await retryTake(t)); }catch(e){ return false; } },
     // ✍ a new clip from words (and Library characters)
     // 🖼 (Jordan 2026-11-22: "In reels let's have a way to set the first frame") a picture Reel already cut to the clip's shape
@@ -7306,7 +7327,7 @@ if(ENGINE){
     refresh:() => pingAll().then(() => { tickSoon(0); engineLibPull().catch(() => 0); }),
   };
 }
-window.H3 = {loraTimed, twOf, stageFracs, FAM_ULT, ULT, FAM_PIKA, stagesOf, stepLine, swapPlan, SWAP_ONE, finPlan, k4Go, finOf, PIKA_STEPS, loraChSheet, loraChips, loraOut, openLoraLib, LORARE, snapshot0, fastGraph, kitchenOk, pickPc, syncFilm, filmKeyNow, setTab, WK, wildJob, wildBlock, wildPcs, wildSweep, setWild, soundSheet, voText, voModel, voAudio, VO_MAX, sndMissing, sndAny, sndGraph, sndChunks, sndTalks, SND_MAX, rawLoopOn, rawLoopGo, rawLoopForm, rawLoopWords, finOf, swapLoraAny, swapText, swapPeople, SWAP_MAX, sceneSnap, sceneOn, drawCut, cutSet, wildLoras, wLoraSheet, subjPick, wildFolderTap, wActText, wStandRoll, wildCast, loopScore, findLoop, loopApply, loopWhole, shiftTimed, wChoose, wildTexts, wildWords, wildLoopGo, wildLoopTick, wildRoll, wildMark, wildSheet, wildOpt, wildNew, drawWild, wildLine, wcats, attrsOf, castOf, clipPaintGraph, clipPaint, maskClean, viewUrl, downOf, startPics, startPic, refShape, pieceSeed, MOVE_ON, sameRun, movableUp, moveUp, estSecs, sendPieces, queueGraph, actShow, QWORDS, backupBody, castK, mvSync, qwToggle, drawQWords, rebalance, rescueDown, moveTake, movable, cutSheet, cutLine, cutPut, lineOut, lineSheet, actSheet, poseChSheet, poseChOut, pmarkOut, actPrep, actSkelOf, actSkelGraph, actNeeds, actOut, actBook, lineOf, autoWho, autoSync, lineLabel, lineSubs, ckLines, shotRefs, rmImg, undoNow:() => undoCheck(true), undo:h3Undo, redo:h3Redo, UNDO:() => UNDOS, REDO:() => REDOS, ckSet, sentWords, shufOn, shufSeed, addMedia, mediaUrl, poseCode, poseScanGraph, posePic, posesOf, poseGive, posePickSheet, poseLibHtml, POSE_COL, libNew, openLib, drawLib, libOf, castTake, shuffleWords, Q_STYLES, ckNames, ckOut, ckBack, ckParse, ckKind, ckUrl, drawCk, CK, pikaOf, canRun, keepOut, KEEP_OUT, NAG, nagOn, QUALITY, h3Peek, useAgain, touchTake, descTags, descKey, descChips, chipOn, goFilm, faceScanGraph, faceAB, FACE_SCAN, drawRenders, clearFailed, isFailed, outDir, filesToDrop, h3WipeCount, h3Wipe, modelList, drawCast, castName, faceRefs, facesOn, regenMissing, lorasOf, BOOST, boostLoras, allLoras, isBoost, progress, stepOf:t => { // ⏱ a short step count for a rendering clip on the timeline (Jordan 2026-11-08: "1/8 … as well as the loading bar")
+window.H3 = {loraTimed, twOf, stageFracs, FAM_ULT, ULT, FAM_PIKA, stagesOf, stepLine, swapPlan, SWAP_ONE, finPlan, k4Go, finOf, PIKA_STEPS, loraChSheet, loraChips, loraOut, openLoraLib, LORARE, snapshot0, fastGraph, kitchenOk, pickPc, syncFilm, filmKeyNow, setTab, WK, wildJob, wildBlock, wildPcs, wildSweep, setWild, soundSheet, voText, voModel, voAudio, VO_MAX, sndMissing, sndAny, sndGraph, sndChunks, sndTalks, SND_MAX, rawLoopOn, rawLoopGo, rawLoopForm, rawLoopWords, finOf, swapLoraAny, swapText, swapPeople, SWAP_MAX, sceneSnap, sceneOn, drawCut, cutSet, wildLoras, wLoraSheet, subjPick, wildFolderTap, wActText, wStandRoll, wildCast, loopScore, findLoop, loopApply, loopWhole, shiftTimed, wChoose, wildTexts, wildWords, wildLoopGo, wildLoopTick, wildRoll, wildMark, wildSheet, wildOpt, wildNew, drawWild, wildLine, wcats, attrsOf, castOf, clipPaintGraph, clipPaint, maskClean, viewUrl, downOf, startPics, startPic, refShape, pieceSeed, MOVE_ON, sameRun, movableUp, moveUp, estSecs, sendPieces, queueGraph, actShow, QWORDS, backupBody, castK, mvSync, qwToggle, drawQWords, rebalance, rescueDown, leftByHand, isCut, moveTake, movable, cutSheet, cutLine, cutPut, lineOut, lineSheet, actSheet, poseChSheet, poseChOut, pmarkOut, actPrep, actSkelOf, actSkelGraph, actNeeds, actOut, actBook, lineOf, autoWho, autoSync, lineLabel, lineSubs, ckLines, shotRefs, rmImg, undoNow:() => undoCheck(true), undo:h3Undo, redo:h3Redo, UNDO:() => UNDOS, REDO:() => REDOS, ckSet, sentWords, shufOn, shufSeed, addMedia, mediaUrl, poseCode, poseScanGraph, posePic, posesOf, poseGive, posePickSheet, poseLibHtml, POSE_COL, libNew, openLib, drawLib, libOf, castTake, shuffleWords, Q_STYLES, ckNames, ckOut, ckBack, ckParse, ckKind, ckUrl, drawCk, CK, pikaOf, canRun, keepOut, KEEP_OUT, NAG, nagOn, QUALITY, h3Peek, useAgain, touchTake, descTags, descKey, descChips, chipOn, goFilm, faceScanGraph, faceAB, FACE_SCAN, drawRenders, clearFailed, isFailed, outDir, filesToDrop, h3WipeCount, h3Wipe, modelList, drawCast, castName, faceRefs, facesOn, regenMissing, lorasOf, BOOST, boostLoras, allLoras, isBoost, progress, stepOf:t => { // ⏱ a short step count for a rendering clip on the timeline (Jordan 2026-11-08: "1/8 … as well as the loading bar")
     if(!t || t.state!=='working') return ''; if(t.upStage){ const L = LIVE[t.upPid] || {}; return L.max ? '⬆ ' + L.v + '/' + L.max : '⬆'; }
     const n = t.pieces.length, run = t.pieces.find(p => p.state==='running'); if(t.joinPid) return 'joining';
     if(run){ const L = LIVE[run.pid] || {}; return (n > 1 ? (t.pieces.indexOf(run) + 1) + '/' + n + ' · ' : '') + stepLine(run, L, true); }

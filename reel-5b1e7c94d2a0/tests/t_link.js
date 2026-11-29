@@ -132,6 +132,18 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
       E.setStyle = oss; REEL.S().upSl = up0; E.info = oi; E.seam = os; r.clips = JSON.parse(snap); r.seam = null; REEL.S().seamMode = 'grade'; REEL.refresh(); return {ss, nc, gs, A:A.map(j => j.n), re:re.length, B:B.map(j => j.n), grade:sent.every(j => j.grade), state:z.state, skip:z.skip, n:z.n}; });
     ok(x.nc >= 3 && x.A.every(n => n===2) && x.B.every(n => n===2) && x.A.length + x.B.length===x.nc - 1 && x.grade && x.ss.some(a => a && a.includes('glow.safetensors')) && x.ss[x.ss.length - 1]===null, '🎯 whole reel: soft, one seam per job, two rounds, with the Final pass style LoRA (' + JSON.stringify(x) + ')');
     ok(x.re===1 && x.state==='done' && x.skip===1, 'a seam that fails twice is skipped, the rest finish (' + JSON.stringify(x) + ')'); }
+  // ✋ (Jordan 2026-11-29: "if I cancel a job it doesn't retry") a seam job she cancelled herself is not sent again: that join is skipped, the rest go on
+  { const x = await page.evaluate(async () => { const r = REEL.R(), snap = JSON.stringify(r.clips), E = REEL.E(), oi = E.info, os = E.seam, st = {}, sent = []; let k = 0;
+      while(r.clips.length < 5){ const c = JSON.parse(JSON.stringify(r.clips[r.clips.length - 1])); c.id = 'cl' + r.clips.length; c.kind = 'next'; r.clips.push(c); } r.clips.forEach((c, i) => { if(i) c.link = true; }); const T = () => new Promise(q => setTimeout(q, 300)); E.seam = async o => { const id = 'sj' + (++k); sent.push({id, n:o.parts.length, grade:!!o.grade && !!o.soft}); st[id] = 'working'; return {id}; };
+      E.info = q => st[q] ? {state:st[q], secs:12, cut:st[q]==='failed' && q==='sj1'} : oi(q); REEL.S().seamMode = 'soft'; r.seam = null; REEL.refresh();
+      const ss = [], oss = E.setStyle, up0 = REEL.S().upSl; E.setStyle = a => ss.push(a ? a.map(l => l.name) : null); REEL.S().upSl = [{name:'glow.safetensors', str:0.8}];
+      const nc = r.clips.length, gs = REEL.seamGroups().map(g => g.length); REEL.seamStart(); await T(); await REEL.seamTick();
+      const A = sent.slice(), f1 = A[0].id; st[f1] = 'failed'; A.slice(1).forEach(j => st[j.id] = 'done'); REEL.refresh(); await T(); await REEL.seamTick();
+      const re = [];
+      const B = sent.slice(A.length + re.length); B.forEach(j => st[j.id] = 'done'); REEL.refresh(); await T(); await REEL.seamTick();
+      const z = JSON.parse(JSON.stringify(r.seam)), txt = REEL.seamText ? REEL.seamText() : '';
+      E.setStyle = oss; REEL.S().upSl = up0; E.info = oi; E.seam = os; r.clips = JSON.parse(snap); r.seam = null; REEL.S().seamMode = 'grade'; REEL.refresh(); return {ss, nc, gs, A:A.map(j => j.n), re:re.length, B:B.map(j => j.n), grade:sent.every(j => j.grade), state:z.state, skip:z.skip, n:z.n}; });
+    ok(x.re===0 && x.state==='done' && x.skip===1, '✋ a cancelled seam job is not sent again, its join is skipped (' + JSON.stringify(x) + ')'); }
   // 🖥 (2026-11-29, Jordan: "both Main and Render … divide and conquer") a seam job never goes to a PC switched off in ⚙; with both on, the
   // least busy one that already sees the clips' videos takes it
   { const pc = async (mainOn, busyR) => { await eng.evaluate(([on, b]) => { if(!S.pcs.some(p => p.url==='http://main.test')) S.pcs.push({name:'Main', url:'http://main.test', on:true, speed:1});

@@ -47,10 +47,8 @@ const OTHER = ['MiniMaxH3ReferenceToVideo','MiniMaxH3MotionContextTrim','MiniMax
   ok(/sending it again by itself in \d+ s/.test(t.line), 'the card says it will be sent again by itself');
   await page.evaluate(() => { H3.S.takes[0].selfAt = Date.now() - 1; }); await tick(); t = await T();
   ok(t.state==='working' && t.pid==='M2' && t.tries===1 && PCS[M].line.includes('M2'), 'it is sent again to Main (try 1, ' + t.pid + ')');
-  // 2. something on Main stops it (an interrupt from somewhere else): ComfyUI keeps an interrupted history entry
-  PCS[M].line = []; PCS[M].hist.M2 = {status:{status_str:'error', completed:false, messages:[['execution_start', {}], ['execution_interrupted', {}]]}, outputs:{}};
-  await tick(); t = await T();
-  ok(t.state==='failed' && /something stopped it on Main/.test(t.err) && t.selfAt > 0, 'an interrupt says so and also goes again by itself (' + t.err + ')');
+  // 2. it vanishes again with no history (a restart): try 2
+  PCS[M].line = []; await old(); await tick(); t = await T(); ok(t.state==='failed' && /left Main/.test(t.err) && t.selfAt > 0, 'lost again, waits to go again');
   await page.evaluate(() => { H3.S.takes[0].selfAt = Date.now() - 1; }); await tick(); t = await T();
   ok(t.state==='working' && t.pid==='M3' && t.tries===2, 'try 2 sent (' + t.pid + ')');
   // 3. after two tries it waits for her
@@ -64,6 +62,22 @@ const OTHER = ['MiniMaxH3ReferenceToVideo','MiniMaxH3MotionContextTrim','MiniMax
   await page.evaluate(() => H3.retryTake(H3.S.takes[0])); t = await T(); ok(t.state==='working', 'sent again by hand');
   await page.evaluate(() => H3.cancelTake(H3.S.takes[0])); PCS[M].line = []; await tick(); t = await T();
   ok(t.state==='failed' && t.err==='Cancelled' && !t.selfAt, 'a cancel stays cancelled');
+  // 5b. ✋ (Jordan 2026-11-29: "if I cancel a job it doesn't retry") stopped in ComfyUI itself (✕ on the running job, ☰): interrupted = a cancel
+  await page.evaluate(() => { H3.S.takes[0].selfTries = 0; return H3.retryTake(H3.S.takes[0]); }); t = await T(); ok(t.state==='working', 'sent again by hand (' + t.pid + ')');
+  PCS[M].line = []; PCS[M].hist[t.pid] = {status:{status_str:'error', completed:false, messages:[['execution_start', {}], ['execution_interrupted', {}]]}, outputs:{}};
+  await tick(); t = await T(); const cut1 = await page.evaluate(() => H3.isCut(H3.S.takes[0]));
+  ok(t.state==='failed' && /Cancelled on Main \(stopped in ComfyUI\)/.test(t.err) && !t.selfAt && cut1, '✋ stopped in ComfyUI counts as her cancel, not sent again (' + t.err + ')');
+  await page.evaluate(() => { H3.S.takes[0].selfAt = Date.now() - 1; }); await tick(); t = await T(); ok(t.state==='failed', '…even if a retry time was left on it');
+  // 5c. ✋ taken out of ComfyUI's queue while ComfyUI still remembers an earlier job (no restart): a cancel
+  await page.evaluate(() => H3.retryTake(H3.S.takes[0])); t = await T(); ok(t.state==='working' && !(await page.evaluate(() => H3.isCut(H3.S.takes[0]))), 'sent again by hand clears the cancel (' + t.pid + ')');
+  await page.evaluate(() => { const o = JSON.parse(JSON.stringify(H3.S.takes[0])); o.id = 'tOld'; o.state = 'done'; o.pieces.forEach(p => { p.state = 'done'; p.pid = 'Mold'; p.tq = Date.now() - 600e3; p.file = {filename:'x.mp4', subfolder:'', type:'output'}; }); H3.S.takes.push(o); });
+  PCS[M].hist.Mold = {status:{status_str:'success', completed:true, messages:[]}, outputs:{}};
+  PCS[M].line = []; await old(); await tick(); t = await T();
+  ok(t.state==='failed' && /Cancelled on Main \(taken out of its queue\)/.test(t.err) && !t.selfAt, '✋ taken out of the queue (ComfyUI did not restart) is a cancel (' + t.err + ')');
+  // 5d. the same vanish after a restart (the earlier job is gone from history) is still a failure and goes again
+  await page.evaluate(() => H3.retryTake(H3.S.takes[0])); delete PCS[M].hist.Mold; PCS[M].line = []; await old(); await tick(); t = await T();
+  ok(t.state==='failed' && /left Main/.test(t.err) && t.selfAt > 0, 'after a restart it still goes again by itself');
+  await page.evaluate(() => { H3.S.takes = H3.S.takes.filter(t => t.id!=='tOld'); });
   // 6. a second tab of H3 Deck on the same phone doesn't follow the takes while the first one does
   const p2 = await page.context().newPage(); await p2.route(M + '/**', rt => rt.fulfill({status:200, contentType:'application/json', headers:{'Access-Control-Allow-Origin':'*'}, body:'{}'}));
   const lead1 = await page.evaluate(() => JSON.parse(localStorage.getItem('h3lead')).id);
