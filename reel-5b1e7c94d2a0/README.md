@@ -46,6 +46,13 @@ Reel's own save is `h3reel` (reels → clips → takes, picks, in/out) and `h3re
 
 Test: `CLIP=<a ~5 s video> NODE_PATH=$(npm root -g) node reel-5b1e7c94d2a0/tests/t_reel.js` (from the repo root).
 
+## 🔗 Link / ⛓️‍💥 unlink a clip (Jordan 2026-11-29)
+Under the wheel, clip 2 onwards shows **🔗 Linked to clip N** or **⛓️‍💥 Not linked to clip N**; tap to switch (also in ↻ Redo's sheet).
+`c.link` true/false overrides the clip's kind (✍ new shot, 📤 upload, 🎬 angle start unlinked; ➕ Next / ⇿ / 🪄 start linked) via `isCut`.
+Linked: ↻ Redo carries on from the clip before (motion context, first frame, last frame as a picture). Unlinked: ↻ Redo is free (a clip
+first made as a carry-on is made fresh from its words, people and look), and ⬆ / 🎬 Final pass / 🧵 seams / ⚠ treat the join as a cut.
+Test: `tests/t_link.js`.
+
 ## 🔗 Re-link (Jordan 2026-11-25, her drawings)
 After re-rolling a middle clip and picking an option, **🔗 Re-link to the clips around it** (under the options, or the link in a "may jump"
 warning) makes that option again at a strength (Light 0.35 / Medium 0.5 / Strong 0.65): one window = the clip before's last 22 frames
