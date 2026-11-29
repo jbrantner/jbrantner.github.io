@@ -1,384 +1,405 @@
 'use strict';
-/* Paycheck: a budget that runs on one number you type, your bank balance.
-   From it, your bills, your paydays and your cushion, it shows what you can spend until payday, with every bill covered
-   for the next four paydays. No logging purchases, no moving money between pots. Every amount is in cents. */
-const APP_VERSION = 1;
+/* Paycheck (v2, Jordan 2026-11-29): two tabs and a keypad, nothing else.
+   Money: your bank balance (typed) minus this pay period's bills that haven't come out yet = what's left until payday,
+   sorted into your own categories. Bills: grouped by payday. Bills never take money themselves: the date says whether
+   one should be out of the bank already, and the bank update lets you say "not yet". Every amount is in cents. */
+const APP_VERSION = 2;
 const KEY = 'paycheck';
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const AHEAD = 4;
 
 /* ---------- money and dates ---------- */
 const toC = v => { const n = parseFloat(String(v).replace(/[^0-9.]/g, '')); return isFinite(n) && n > 0 ? Math.round(n * 100) : 0; };
 const dollars = c => (Math.max(0, c) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const m = c => '$' + dollars(c);
-const mWhole = c => '$' + Math.floor(Math.max(0, c) / 100).toLocaleString();
 const mSplit = c => { const s = dollars(c), i = s.lastIndexOf('.'); return `$${s.slice(0, i)}<span class="c">${s.slice(i)}</span>`; };
+const showCents = c => c % 100 ? m(c) : '$' + (c / 100).toLocaleString();
 const isoOf = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 const today = () => isoOf(new Date());
 const isoAdd = (d, n) => { const x = new Date(d + 'T12:00'); x.setDate(x.getDate() + n); return isoOf(x); };
 const days = (a, b) => Math.round((new Date(b + 'T12:00') - new Date(a + 'T12:00')) / 864e5);
 const dayTxt = d => new Date(d + 'T12:00').toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 const wkTxt = d => new Date(d + 'T12:00').toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
-const ymOf = d => d.slice(0, 7);
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 const ISO = /^\d{4}-\d\d-\d\d$/;
 
 /* ---------- saved data ---------- */
-// bank: what you typed last (cents) · pay: next payday, how often, usual paycheck · adv: pay advance owed + step down
-// bills: monthly {id,name,amt,due,goal,until} · once: one-time {id,name,amt,date} · cleared: {'YYYY-MM': {billId: principal|true}}
-// goals: things you're paying back {id,name,owed,start,apr} · cushion: kept in the bank, never spending money
-const blank = () => ({ v: 1, bank: null, bankAt: null, typed: null, spends: [], last: null, pay: null, adv: null, bills: [], once: [], cleared: {}, goals: [], cushion: 0, cushionGoal: 100000 });
+// bank: last typed balance, less spends since · pay: {next, every} · bills: monthly {id,name,amt,due,from,until} · once: {id,name,amt,date}
+// cats: your categories {id,name,amt} · out: {'billId@date': true|false} when you said a bill did or didn't come out
+// landed: the payday whose paycheck already landed early · spends: [{id,t,amt,cat,took}] · favorites: [{id,name,cents}]
+// Older fields (goals, adv, cleared, cushion, ...) ride along untouched so a backup never loses anything.
+const blank = () => ({ v: 1, bank: null, bankAt: null, pay: null, bills: [], once: [], cats: [], out: {}, landed: null, spends: [], favorites: [] });
 function fix(s) {
-  const b = blank(), c = n => Math.max(0, Math.round(Number(n) || 0));
-  if (!s || typeof s !== 'object') return b;
+  const c = n => Math.max(0, Math.round(Number(n) || 0));
+  if (!s || typeof s !== 'object') return blank();
+  const b = Object.assign({}, s, blank());
   b.bank = s.bank == null ? null : c(s.bank); b.bankAt = typeof s.bankAt === 'string' ? s.bankAt : null;
-  b.typed = s.typed == null ? b.bank : c(s.typed);
-  b.spends = (Array.isArray(s.spends) ? s.spends : []).filter(x => x && x.amt > 0).slice(-300).map(x => ({ id: String(x.id || uid()), t: Number(x.t) || Date.now(), amt: c(x.amt), cat: String(x.cat || '').slice(0, 30) }));
-  b.last = s.last && typeof s.last === 'object' ? { at: String(s.last.at || ''), spent: c(s.last.spent), days: c(s.last.days) } : null;
-  if (s.pay && ISO.test(s.pay.next)) b.pay = { next: s.pay.next, every: +s.pay.every === 7 ? 7 : 14, amt: c(s.pay.amt) };
-  if (s.adv && c(s.adv.owed)) b.adv = { owed: c(s.adv.owed), step: c(s.adv.step) || 10000 };
-  b.goals = (Array.isArray(s.goals) ? s.goals : []).filter(g => g && g.id).map(g => ({ id: String(g.id), name: String(g.name || 'Goal').slice(0, 40), owed: c(g.owed), start: Math.max(c(g.start), c(g.owed)), apr: Math.min(100, Math.max(0, Number(g.apr) || 0)) }));
-  b.bills = (Array.isArray(s.bills) ? s.bills : []).filter(x => x && x.id).map(x => ({ id: String(x.id), name: String(x.name || 'Bill').slice(0, 40), amt: c(x.amt), due: x.due >= 1 && x.due <= 31 ? Math.round(x.due) : 1, goal: x.goal && b.goals.some(g => g.id === x.goal) ? String(x.goal) : null, until: /^\d{4}-\d\d$/.test(x.until) ? x.until : null, from: /^\d{4}-\d\d$/.test(x.from) ? x.from : null }));
-  b.once = (Array.isArray(s.once) ? s.once : []).filter(x => x && x.id && ISO.test(x.date)).map(x => ({ id: String(x.id), name: String(x.name || 'Bill').slice(0, 40), amt: c(x.amt), date: x.date, done: !!x.done }));
-  b.cleared = s.cleared && typeof s.cleared === 'object' ? s.cleared : {};
-  b.cushion = c(s.cushion); b.cushionGoal = s.cushionGoal == null ? 100000 : c(s.cushionGoal);
+  if (s.pay && ISO.test(s.pay.next)) b.pay = Object.assign({}, s.pay, { next: s.pay.next, every: +s.pay.every === 7 ? 7 : 14 });
+  b.bills = (Array.isArray(s.bills) ? s.bills : []).filter(x => x && x.id).map(x => Object.assign({}, x, { id: String(x.id), name: String(x.name || 'Bill').slice(0, 40), amt: c(x.amt), due: x.due >= 1 && x.due <= 31 ? Math.round(x.due) : 1, until: /^\d{4}-\d\d$/.test(x.until) ? x.until : null, from: /^\d{4}-\d\d$/.test(x.from) ? x.from : null }));
+  b.once = (Array.isArray(s.once) ? s.once : []).filter(x => x && x.id && ISO.test(x.date)).map(x => ({ id: String(x.id), name: String(x.name || 'Bill').slice(0, 40), amt: c(x.amt), date: x.date }));
+  // first time on v2: the old cushion becomes a category, so that money stays put
+  b.cats = Array.isArray(s.cats) ? s.cats.filter(x => x && x.id).map(x => ({ id: String(x.id), name: String(x.name || 'Category').slice(0, 30), amt: c(x.amt) }))
+    : c(s.cushion) ? [{ id: uid(), name: 'Cushion', amt: c(s.cushion) }] : [];
+  b.out = s.out && typeof s.out === 'object' ? s.out : {};
+  b.landed = ISO.test(s.landed) ? s.landed : null;
+  b.spends = (Array.isArray(s.spends) ? s.spends : []).filter(x => x && x.amt > 0).slice(-300).map(x => ({ id: String(x.id || uid()), t: Number(x.t) || Date.now(), amt: c(x.amt), cat: String(x.cat || ''), took: c(x.took) }));
+  b.favorites = (Array.isArray(s.favorites) ? s.favorites : []).filter(f => f && f.cents > 0).slice(0, 3).map(f => ({ id: String(f.id || uid()), name: String(f.name || '').slice(0, 24), cents: c(f.cents) }));
   return b;
 }
 function load() { try { const s = JSON.parse(localStorage.getItem(KEY)); if (s && s.v === 1) return fix(s); } catch (e) {} return blank(); }
 let state = load();
 function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) { toast("Couldn't save on this phone"); } }
 
-/* ---------- bills on the calendar ---------- */
-const clearedIn = mk => state.cleared[mk] || (state.cleared[mk] = {});
-const isCleared = (b, mk) => !!(state.cleared[mk] || {})[b.id];
+/* ---------- pay periods and bills on the calendar ---------- */
+// A pay period runs from a payday to the day before the next. Payday itself starts the new one.
+function calEnd() { const P = state.pay; if (!P) return null; let n = P.next; const t = today(); while (n <= t) n = isoAdd(n, P.every); return n; }
+function period() {
+  const end = calEnd(); if (!end) return null;
+  const ev = state.pay.every, early = state.landed === end;   // a paycheck that landed early moves you into the next period now
+  return { start: isoAdd(end, -ev), end: early ? isoAdd(end, ev) : end, payday: end, early, every: ev };
+}
 const activeIn = (b, mk) => (!b.until || mk <= b.until) && (!b.from || mk >= b.from);
-const billsMonth = (mk = today().slice(0, 7)) => state.bills.filter(b => activeIn(b, mk)).reduce((a, b) => a + b.amt, 0);
-const nextMk = () => { const d = new Date(); return isoOf(new Date(d.getFullYear(), d.getMonth() + 1, 1)).slice(0, 7); };
-// Every bill not out yet from `from` up to (not including) `to`. One still owed from earlier this month counts today.
-function events(from, to) {
+function occ(from, to) {   // every bill dated from `from` up to (not including) `to`
   const out = [], f = new Date(from + 'T12:00');
-  for (let k = 0; k < 5; k++) {
-    const y = f.getFullYear(), mo = f.getMonth() + k, mk = isoOf(new Date(y, mo, 1)).slice(0, 7), last = new Date(y, mo + 1, 0).getDate();
+  for (let k = 0; k < 3; k++) {
+    const y = f.getFullYear(), mo = f.getMonth() + k, last = new Date(y, mo + 1, 0).getDate();
     for (const b of state.bills) {
-      if (!b.amt || isCleared(b, mk) || !activeIn(b, mk)) continue;
-      let d = isoOf(new Date(y, mo, Math.min(b.due, last)));
-      if (d < from) { if (k > 0) continue; d = from; }
-      if (d < to) out.push({ d, due: isoOf(new Date(y, mo, Math.min(b.due, last))), amt: b.amt, name: b.name, id: b.id, mk, kind: 'bill' });
+      const d = isoOf(new Date(y, mo, Math.min(b.due, last)));
+      if (b.amt && d >= from && d < to && activeIn(b, d.slice(0, 7))) out.push({ key: b.id + '@' + d, id: b.id, kind: 'bill', name: b.name, amt: b.amt, d });
     }
   }
-  for (const o of state.once) if (!o.done && o.amt) { const d = o.date < from ? from : o.date; if (d < to) out.push({ d, due: o.date, amt: o.amt, name: o.name, id: o.id, kind: 'once' }); }
+  for (const o of state.once) if (o.amt && o.date >= from && o.date < to) out.push({ key: o.id + '@' + o.date, id: o.id, kind: 'once', name: o.name, amt: o.amt, d: o.date });
   return out.sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : a.name.localeCompare(b.name));
 }
+// Out of the bank already? What you said wins; otherwise a bill dated before today is out and one dated today or later isn't.
+const isOut = o => o.key in state.out ? !!state.out[o.key] : o.d < today();
 
-/* ---------- the plan ---------- */
-// Walk the next four paydays: each paycheck lands (less the advance paid back, plus what's borrowed again), every bill
-// goes out on its day, and each later pay period spends the same steady amount, a paycheck less half a month's bills (a
-// normal month has two paychecks, so a third is a bonus). What you can spend now is the lowest the bank gets on the way.
-function paydays() {   // the next payday (today, if one has come and you haven't said it landed) and the four after it
-  const P = state.pay; if (!P) return null;
-  const t = today(), out = [P.next < t ? t : P.next]; let n = P.next;
-  while (out.length <= AHEAD) { n = isoAdd(n, P.every); if (n > out[out.length - 1]) out.push(n); }
-  return out;
+/* ---------- what's left ---------- */
+function money() {
+  const P = period(); if (!P || state.bank == null) return null;
+  const coming = occ(P.start, P.end).filter(o => !isOut(o)), comingAmt = coming.reduce((a, o) => a + o.amt, 0);
+  const left = Math.max(0, state.bank - comingAmt), sorted = state.cats.reduce((a, x) => a + x.amt, 0);
+  return { P, coming, comingAmt, left, short: Math.max(0, comingAmt - state.bank), sorted, free: Math.max(0, left - sorted) };
 }
-function plan() {
-  const P = state.pay; if (!P || !P.amt || state.bank == null) return null;
-  const t = today(), pays = paydays();
-  let owed = state.adv ? state.adv.owed : 0; const step = state.adv ? state.adv.step : 0;
-  const inc = pays.slice(0, AHEAD).map(d => { const borrow = Math.max(0, owed - step), amt = Math.max(0, P.amt - owed + borrow), back = owed; owed = borrow; return { d, amt, back, borrow }; });
-  const ev = events(t, pays[AHEAD]), avg = inc.reduce((a, x) => a + x.amt, 0) / AHEAD;
-  const steady = Math.max(0, Math.floor((avg - billsMonth(nextMk()) / (P.every === 7 ? 4 : 2)) / 100) * 100);
-  const sp = todaySpends().reduce((a, x) => a + x.amt, 0), start = state.bank - state.cushion + sp;   // today's spending comes off today's number, dollar for dollar
-  const lowWith = (now, per) => {   // the lowest the bank gets if you spend `now` before payday and `per` each pay period after
-    let bal = start - now, low = bal, i = 0;
-    const walk = upto => { while (i < ev.length && ev[i].d < upto) { bal -= ev[i++].amt; low = Math.min(low, bal); } };
-    for (let k = 0; k < AHEAD; k++) { walk(pays[k]); bal += inc[k].amt - per; low = Math.min(low, bal); }
-    walk(pays[AHEAD]); return low;
-  };
-  const dleft = Math.max(1, days(t, pays[0])), share = s => Math.floor(s * Math.min(P.every, dleft) / P.every);
-  let per = steady, left, short = 0;
-  if (lowWith(0, steady) >= 0) left = lowWith(0, steady);   // a full share every payday: whatever's left over is yours now
-  else if (lowWith(0, 0) < 0) { per = 0; left = 0; short = -lowWith(0, 0); }   // the bills alone need more than is coming
-  else {   // tight: spread what there is evenly, the same each pay period and a fair share now
-    let lo = 0, hi = steady; while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (lowWith(share(mid), mid) >= 0) lo = mid; else hi = mid; }
-    per = Math.floor(lo / 100) * 100; left = share(per); short = steady - per;
-  }
-  left = Math.max(0, left - sp);
-  const periods = pays.slice(0, AHEAD).map((d, k) => ({ pay: d, inc: inc[k], bills: ev.filter(x => x.d >= d && x.d < pays[k + 1]), next: pays[k + 1] }));
-  const before = ev.filter(x => x.d < pays[0]);
-  return { pay: pays[0], left, steady: per, normal: steady, perDay: Math.floor(left / dleft), dleft, payToday: pays[0] === t, before, beforeAmt: before.reduce((a, x) => a + x.amt, 0), periods, through: isoAdd(pays[AHEAD], -1), short, tight: per < steady, held: Math.max(0, start - sp - left) };
+// Categories never hold more than is left: if what's left drops below them, the last ones give it back first.
+function fitCats() {
+  const Z = money(); if (!Z) return false;
+  let over = Z.sorted - Z.left, changed = false;
+  for (let i = state.cats.length - 1; i >= 0 && over > 0; i--) { const t = Math.min(state.cats[i].amt, over); if (t) { state.cats[i].amt -= t; over -= t; changed = true; } }
+  return changed;
 }
-// More than a normal pay period's spending sitting here: offer to keep the extra as cushion.
-function extraForCushion(Z) {
-  if (!Z || !state.pay) return 0;
-  const normal = Z.steady * Math.min(state.pay.every, Z.dleft) / state.pay.every, x = Math.floor((Z.left - normal) / 2500) * 2500;
-  return x >= 2500 ? x : 0;
-}
-
-/* ---------- payback goals ---------- */
-const monthInt = g => Math.round(g.owed * g.apr / 1200);
-function goalBills(g) { return state.bills.filter(b => b.goal === g.id); }
-function payoffMonths(g) {   // month by month, each linked bill only in its own months
-  if (!g.owed) return 0; const L = goalBills(g); if (!L.length) return null;
-  const d = new Date(); let o = g.owed, n = 0;
-  while (o > 0 && n < 600) { const mk = isoOf(new Date(d.getFullYear(), d.getMonth() + n + 1, 1)).slice(0, 7), pay = L.filter(b => activeIn(b, mk)).reduce((a, b) => a + b.amt, 0), i = Math.round(o * g.apr / 1200);
-    if (pay <= i && n > 24) return null; o = Math.max(0, o + i - pay); n++; }
-  return n >= 600 ? null : n;
-}
-const goalPayNow = g => goalBills(g).filter(b => activeIn(b, today().slice(0, 7))).reduce((a, b) => a + b.amt, 0);
-const monthOut = n => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() + n); return d.toLocaleDateString(undefined, { month: 'short', year: 'numeric' }); };
+const catOf = id => state.cats.find(x => x.id === id);
 
 /* ---------- screens ---------- */
 let tab = 'home';
 function render() {
+  if (fitCats()) save();
   $('dateLabel').textContent = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
   if (tab === 'bills') { $('homeList').innerHTML = billsTop(); $('townList').innerHTML = billsAll(); }
-  else { $('homeList').innerHTML = heroCard(); $('townList').innerHTML = todayList() + comingUp() + goalsHTML(); }
+  else { $('homeList').innerHTML = heroCard(); $('townList').innerHTML = catsHTML() + spentList(); }
 }
 function heroCard() {
-  if (!state.pay || !state.pay.amt) return `<div class="vl-hero pp-panel mh-have"><div class="mh-cu"><span class="vl-k">Let's set up</span><span class="vl-sub">Add your payday and usual paycheck in Settings, then your bills. Or bring them in from the simple app.</span></div><div class="pc-row"><button class="big" data-go="settings">Open Settings</button><button data-act="fromsimple">Bring in from the simple app</button></div></div>`;
-  if (state.bank == null) return `<div class="vl-hero pp-panel mh-have"><div class="mh-cu"><span class="vl-k">What's in your bank?</span><span class="vl-sub">That's the only thing you ever type here. Check your bank app and tap below.</span></div><div class="pc-row"><button class="big" data-act="bank">Type my bank balance</button></div></div>`;
-  const Z = plan(), x = extraForCushion(Z), ago = state.bankAt ? Math.floor((Date.now() - new Date(state.bankAt)) / 36e5) : 0;
+  if (!state.pay) return `<div class="vl-hero pp-panel mh-have"><div class="mh-cu"><span class="vl-k">Let's set up</span><span class="vl-sub">Add your next payday in Settings, then your bills in the Bills tab.</span></div><div class="pc-row"><button class="big" data-go="settings">Open Settings</button></div></div>`;
+  if (state.bank == null) return `<div class="vl-hero pp-panel mh-have"><div class="mh-cu"><span class="vl-k">What's in your bank?</span><span class="vl-sub">Check your bank app and type what you see. This tab takes out the bills still coming before payday.</span></div><div class="pc-row"><button class="big" data-act="bank">Type my bank balance</button></div></div>`;
+  const Z = money(), ago = state.bankAt ? Math.floor((Date.now() - new Date(state.bankAt)) / 36e5) : 0;
   const agoTxt = ago < 1 ? 'just now' : ago < 24 ? `${ago} hour${ago === 1 ? '' : 's'} ago` : `${Math.floor(ago / 24)} day${ago < 48 ? '' : 's'} ago`;
-  const fill = state.bank > 0 ? Math.min(1, Z.left / Math.max(1, state.bank)) : 0;
-  const L = state.last;
-  return `<div class="vl-hero pp-panel mh-have"><div class="mh-cu"><span class="vl-k">You can spend <small>until ${Z.payToday ? 'your next payday' : wkTxt(Z.pay)}</small></span>`
+  const fill = state.bank > 0 ? Math.min(1, Z.left / state.bank) : 0;
+  return `<div class="vl-hero pp-panel mh-have"><div class="mh-cu"><span class="vl-k">Left until payday <small>${wkTxt(Z.P.end)}</small></span>`
     + `<span class="vl-total num">${mSplit(Z.left)}</span><span class="mh-bar" aria-hidden="true"><i style="width:${(fill * 100).toFixed(1)}%"></i></span>`
-    + `<span class="pc-day">About <b>${mWhole(Z.perDay)} a day</b> for ${Z.dleft} day${Z.dleft === 1 ? '' : 's'}</span>`
-    + `<div class="pc-mini"><div>In your bank<b class="num">${mWhole(state.bank)}</b></div><div>Saved for bills<b class="num">${mWhole(Z.held)}</b></div><div>Cushion<b class="num">${mWhole(state.cushion)}</b></div></div>`
-    + `<span class="vl-sub">${Z.tight ? Z.steady ? `Every bill is covered through ${dayTxt(Z.through)} ✓ Money is snug, so this spreads it evenly: about <b>${mWhole(Z.steady)}</b> each payday too. Overtime lifts it. Update your bank when your paycheck lands.` : `Your bills need about ${mWhole(Z.short)} more than is coming before ${dayTxt(Z.through)}. Overtime or a skipped extra covers it. Update your bank when money lands.` : `Every bill is covered through ${dayTxt(Z.through)} ✓ Then about <b>${mWhole(Z.steady)}</b> to spend each payday.`}</span>`
-    + todayLine(Z)
-    + (L && L.days ? `<span class="pc-since">Since your last update: about <b>${mWhole(L.spent)}</b> spent${L.days > 1 ? ` (${mWhole(L.spent / L.days)} a day)` : ''}.</span>` : '')
+    + `<div class="pc-mini pc-mini2"><div>In your bank<b class="num">${m(state.bank)}</b></div><div>Bills still coming<b class="num">${m(Z.comingAmt)}</b></div></div>`
+    + (Z.short ? `<span class="pc-old">Bills still coming need ${m(Z.short)} more than your bank has. Nothing here is safe to spend yet.</span>` : '')
+    + (Z.P.early ? `<span class="pc-since">Your ${dayTxt(Z.P.payday)} paycheck is in, so this runs to ${dayTxt(Z.P.end)}.</span>` : '')
     + `<span class="${ago >= 48 ? 'pc-old' : 'pc-since'}">Bank updated ${agoTxt}${ago >= 48 ? '. Update it so this stays right' : ''}</span>`
-    + `</div><div class="pc-row"><button class="big" data-act="bank">Update bank balance</button><button data-act="paydays">See paydays</button>${x ? `<button data-act="keep" data-v="${x}">Keep ${mWhole(x)} as cushion</button>` : ''}</div></div>`;
+    + `</div><div class="pc-row"><button class="big" data-act="bank">Update bank balance</button></div></div>`;
 }
-function comingUp() {
-  const Z = plan(); if (!Z) return '';
-  let h = `<div class="pp-sec pp-sec-home"><h3 class="pp-h2">Before ${Z.payToday ? 'next payday' : dayTxt(Z.pay)}</h3><span><b class="num">${m(Z.beforeAmt)}</b></span></div><div class="pp-panel pc-list">`;
-  h += Z.before.length ? Z.before.map(x => `<div class="pc-li"><span class="grow"><b>${esc(x.name)}</b><small>${x.due < today() ? 'was due ' + dayTxt(x.due) + ', not out yet' : x.due === today() ? 'due today' : 'due ' + wkTxt(x.due)}</small></span><span class="num">${m(x.amt)}</span></div>`).join('')
-    : `<div class="pc-li"><span class="grow">No bills before payday ✓</span></div>`;
-  const nx = Z.periods[0];
-  h += `</div><div class="pp-sec pp-sec-home"><h3 class="pp-h2">Payday ${dayTxt(nx.pay)}</h3><span>about <b class="num">${m(nx.inc.amt)}</b> lands</span></div><div class="pp-panel pc-list">`
-    + (nx.bills.length ? nx.bills.map(x => `<div class="pc-li"><span class="grow"><b>${esc(x.name)}</b><small>${wkTxt(x.d)}</small></span><span class="num">${m(x.amt)}</span></div>`).join('') : `<div class="pc-li"><span class="grow">No bills that pay period</span></div>`)
-    + `<div class="pc-tot"><span>Bills until ${dayTxt(nx.next)}</span><span class="num">${m(nx.bills.reduce((a, x) => a + x.amt, 0))}</span></div></div>`;
-  return h;
+function catsHTML() {
+  const Z = money(); if (!Z) return '';
+  let h = `<div class="pp-sec pp-sec-home"><h3 class="pp-h2">Sorted <small class="pc-hs">${m(Z.sorted)} of ${m(Z.left)}</small></h3></div><div class="pp-panel pc-list pc-cats-list">`;
+  h += state.cats.map(x => `<div class="pc-li"><button class="grow link pc-catb" data-act="spendcat" data-id="${x.id}" aria-label="Spend from ${esc(x.name)}"><b>${esc(x.name)}</b><small>Tap to spend from it</small></button><span class="num">${m(x.amt)}</span><button class="vl-pay" data-act="editcat" data-id="${x.id}">Edit</button></div>`).join('');
+  h += `<div class="pc-li pc-free"><span class="grow"><b>Not sorted yet</b><small>The Spend button takes from here first</small></span><span class="num">${m(Z.free)}</span></div>`;
+  return h + `</div><button class="pp-big alt pp-add" data-act="newcat">＋ Add a category</button>`;
 }
-function pips(f) { const n = Math.min(1, Math.max(0, f)) * 10; let h = ''; for (let i = 0; i < 10; i++) h += i + 1 <= n ? '<i class="on"></i>' : i < n ? `<i class="part" style="--p:${((n - i) * 100).toFixed(0)}%"></i>` : '<i></i>'; return `<div class="pp-pips" aria-hidden="true">${h}</div>`; }
-function goalsHTML() {
-  let h = `<div class="pp-sec pp-sec-home"><h3 class="pp-h2">Goals</h3></div><div class="pp-list pp-one">`;
-  const cg = state.cushionGoal || 100000;
-  h += `<div class="pp-card proj live" style="--cc:#7ee8d0"><div class="pp-head"><span class="pp-nm"><em class="pp-kind">Safety</em><span class="pp-nmr"><b>Cushion</b>${state.cushion >= cg ? ' <span class="ok">✓</span>' : ''}</span></span><span class="pp-amt"><span class="num pp-roll">${mSplit(state.cushion)}</span><small>of ${mWhole(cg)}</small></span></div>`
-    + pips(state.cushion / cg) + `<p class="pc-goalsay">Stays in your bank for surprises. Not spending money.</p><div class="pc-cbtn"><button class="pp-chip" data-act="cush" data-v="2500">+$25</button><button class="pp-chip" data-act="cush" data-v="5000">+$50</button>${state.cushion ? `<button class="pp-chip" data-act="cush" data-v="-2500">Use $25</button>` : ''}</div></div>`;
-  for (const g of state.goals) {
-    const n = payoffMonths(g), pay = goalPayNow(g) || goalBills(g).reduce((a, b) => a + b.amt, 0), paid = g.start - g.owed, later = goalBills(g).some(b => b.from && b.from > today().slice(0, 7));
-    const say = !g.owed ? '<b class="ok">Paid back ✓</b>' : !pay ? 'Link a bill to it in Bills to track payments' : n == null ? `${m(pay)} a month doesn't cover the interest (${m(monthInt(g))})` : `${m(pay)} a month${later ? ', more later' : ''} · done about <b>${monthOut(n)}</b>${g.apr ? ` · ${g.apr}% interest` : ''}`;
-    h += `<div class="pp-card proj live" style="--cc:#ffaba4"><button class="pp-head" data-act="editgoal" data-id="${g.id}"><span class="pp-nm"><em class="pp-kind">Paying back</em><span class="pp-nmr"><b>${esc(g.name)}</b></span></span><span class="pp-amt"><span class="num pp-roll">${mSplit(g.owed)}</span><small>left${paid > 0 ? ` · ${mWhole(paid)} paid` : ''}</small></span></button>`
-      + pips(g.start ? paid / g.start : 0) + `<p class="pc-goalsay">${say}</p></div>`;
-  }
-  return h + `</div><button class="pp-big alt pp-add" data-act="newgoal">＋ Add a payback goal</button>`;
+function spentList() {
+  const Z = money(); if (!Z) return '';
+  const from = new Date(Z.P.start + 'T00:00').getTime(), L = state.spends.filter(x => x.t >= from); if (!L.length) return '';
+  return `<div class="pp-sec pp-sec-home"><h3 class="pp-h2">Spent this pay period <small class="pc-hs">${m(L.reduce((a, x) => a + x.amt, 0))}</small></h3></div><div class="pp-panel pc-list pc-today">`
+    + [...L].reverse().slice(0, 30).map(x => `<div class="pc-li"><span class="grow"><b>${esc(x.cat && catOf(x.cat) ? catOf(x.cat).name : x.name || 'Spent')}</b><small>${new Date(x.t).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} ${new Date(x.t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</small></span><span class="num">${m(x.amt)}</span><button class="vl-pay undo" data-act="unspend" data-id="${x.id}">Undo</button></div>`).join('') + `</div>`;
 }
 function billsTop() {
-  const mk = today().slice(0, 7), mine = state.bills.filter(b => activeIn(b, mk)), out = mine.filter(b => isCleared(b, mk)), outAmt = out.reduce((a, b) => a + b.amt, 0), all = mine.reduce((a, b) => a + b.amt, 0);
-  return `<div class="vl-hero pp-panel mh-have bs-bills"><div class="mh-cu"><span class="vl-k">Bills this month</span><span class="vl-total num">${mSplit(all)}</span>`
-    + `<span class="mh-bar" aria-hidden="true"><i style="width:${(all ? outAmt / all * 100 : 0).toFixed(1)}%"></i></span><span class="vl-sub">${out.length} of ${mine.length} came out (${m(outAmt)}). Your bank updates tick them off.</span></div></div>`;
+  const P = period();
+  if (!P) return `<div class="vl-hero pp-panel mh-have bs-bills"><div class="mh-cu"><span class="vl-k">Bills</span><span class="vl-sub">Add your next payday in Settings and your bills get grouped by payday.</span></div><div class="pc-row"><button class="big" data-go="settings">Open Settings</button></div></div>`;
+  const L = occ(P.start, P.end), out = L.filter(isOut), all = L.reduce((a, o) => a + o.amt, 0), outAmt = out.reduce((a, o) => a + o.amt, 0);
+  return `<div class="vl-hero pp-panel mh-have bs-bills"><div class="mh-cu"><span class="vl-k">Bills this pay period <small>to ${dayTxt(isoAdd(P.end, -1))}</small></span><span class="vl-total num">${mSplit(all)}</span>`
+    + `<span class="mh-bar" aria-hidden="true"><i style="width:${(all ? outAmt / all * 100 : 0).toFixed(1)}%"></i></span><span class="vl-sub">${out.length} of ${L.length} out already · ${m(all - outAmt)} still coming</span></div></div>`;
 }
 function billsAll() {
-  const mk = today().slice(0, 7);
-  const row = b => { const c = isCleared(b, mk), ok = activeIn(b, mk), notYet = b.from && b.from > mk;
-    return `<div class="pc-li${c || !ok ? ' done' : ''}"><button class="grow link" style="text-align:left; padding:0; color:inherit" data-act="editbill" data-id="${b.id}"><b>${esc(b.name)}</b><small>day ${b.due}${b.goal ? ' · pays down ' + esc((state.goals.find(g => g.id === b.goal) || {}).name || '') : ''}${b.from ? ' · starts ' + new Date(b.from + '-15T12:00').toLocaleDateString(undefined, { month: 'short', year: 'numeric' }) : ''}${b.until ? ' · last one ' + new Date(b.until + '-15T12:00').toLocaleDateString(undefined, { month: 'short', year: 'numeric' }) : ''}</small></button><span class="num">${m(b.amt)}</span>`
-      + (ok ? `<button class="vl-pay${c ? ' undo' : ''}" data-act="${c ? 'unclear' : 'clear'}" data-id="${b.id}">${c ? 'Undo' : 'Came out'}</button>` : `<small>${notYet ? 'later' : 'ended'}</small>`) + `</div>`; };
-  const sorted = [...state.bills].sort((a, b) => a.due - b.due || a.name.localeCompare(b.name));
-  let h = `<div class="pp-sec pp-sec-bills"><h3 class="pp-h2">Every month</h3><span><b class="num">${m(billsMonth())}</b></span></div><div class="pp-panel pc-list">${sorted.map(row).join('') || '<div class="pc-li">No bills yet</div>'}</div>`;
-  const on = state.once.filter(o => !o.done).sort((a, b) => a.date < b.date ? -1 : 1);
-  if (on.length) h += `<div class="pp-sec pp-sec-bills"><h3 class="pp-h2">Just once</h3></div><div class="pp-panel pc-list">${on.map(o => `<div class="pc-li"><button class="grow link" style="text-align:left; padding:0; color:inherit" data-act="editonce" data-id="${o.id}"><b>${esc(o.name)}</b><small>${wkTxt(o.date)}</small></button><span class="num">${m(o.amt)}</span><button class="vl-pay" data-act="clearonce" data-id="${o.id}">Came out</button></div>`).join('')}</div>`;
+  const P = period(); let h = '';
+  if (P) {
+    const t = today(); let s = P.start;
+    for (let k = 0; k < 3; k++) {
+      const e = isoAdd(s, P.every), L = occ(s, e), tot = L.reduce((a, o) => a + o.amt, 0);
+      const now = s <= t && t < e;
+      h += `<div class="pp-sec pp-sec-home"><h3 class="pp-h2">${now ? 'Now: ' : ''}Payday ${dayTxt(s)} <small class="pc-hs">${m(tot)} · to ${dayTxt(isoAdd(e, -1))}</small></h3></div><div class="pp-panel pc-list">`
+        + (L.length ? L.map(o => { const out = isOut(o), past = o.d <= t;
+          return `<div class="pc-li${out ? ' done' : ''}"><button class="grow link pc-catb" data-act="${o.kind === 'once' ? 'editonce' : 'editbill'}" data-id="${o.id}"><b>${esc(o.name)}</b><small>${wkTxt(o.d)}${o.kind === 'once' ? ' · just once' : ''}</small></button><span class="num">${m(o.amt)}</span>`
+            + (past ? `<button class="vl-pay${out ? ' undo' : ''}" data-act="outflip" data-k="${esc(o.key)}" aria-label="${esc(o.name)}: ${out ? 'came out. Tap if it has not' : 'not out yet. Tap if it came out'}">${out ? 'Out ✓' : 'Not yet'}</button>` : `<small class="pc-soon">coming</small>`) + `</div>`; }).join('')
+          : `<div class="pc-li"><span class="grow">No bills this pay period</span></div>`) + `</div>`;
+      s = e;
+    }
+  }
   return h + `<button class="pp-big alt pp-add" data-act="newbill">＋ Add a bill</button>`;
-}
-
-/* ---------- bill came out ---------- */
-function clearBill(b, mk) {
-  if (isCleared(b, mk)) return;
-  const g = b.goal && state.goals.find(x => x.id === b.goal); let pr = true;
-  if (g) { pr = Math.min(g.owed, Math.max(0, b.amt - monthInt(g))); g.owed -= pr; }
-  clearedIn(mk)[b.id] = pr;
-}
-function unclearBill(b, mk) {
-  const v = (state.cleared[mk] || {})[b.id]; if (v == null) return;
-  const g = b.goal && state.goals.find(x => x.id === b.goal); if (g && typeof v === 'number') g.owed += v;
-  delete state.cleared[mk][b.id];
 }
 
 /* ---------- bank update ---------- */
 let bankAns = {};
-function openBank() {
-  const t = today(), list = askList();
-  bankAns = {}; list.forEach(x => bankAns[x.key] = x.def);
-  $('bankAmt').value = '';
-  $('bankAsk').innerHTML = list.length ? `<div class="pc-ask"><h3>Has this come out yet?</h3>${list.map(x => `<div class="pc-li"><span class="grow"><b>${esc(x.name)}</b><small>${x.say}</small></span><span class="num">${m(x.amt)}</span><span class="pc-yn" data-key="${x.key}"><button type="button" data-yn="1">Yes</button><button type="button" data-yn="0">Not yet</button></span></div>`).join('')}</div>` : '';
-  ynSync(); bankPrev(); showAsk('bankBox'); setTimeout(() => $('bankAmt').focus(), 60);
-}
-function askList() {   // the paycheck if payday's here, and bills due by today that aren't ticked off
+function askList() {   // bills this pay period dated today or before, and the paycheck if payday is close
+  const P = period(); if (!P) return [];
   const t = today(), out = [];
-  if (state.pay && state.pay.next <= t) { const Z0 = state.adv ? Math.max(0, state.pay.amt - state.adv.owed + Math.max(0, state.adv.owed - state.adv.step)) : state.pay.amt;
-    out.push({ key: 'pay', name: 'Your paycheck', amt: Z0, say: state.pay.next === t ? 'payday is today' : 'was payday ' + dayTxt(state.pay.next), def: true }); }
-  const mk = t.slice(0, 7), last = new Date(+t.slice(0, 4), +t.slice(5, 7), 0).getDate(), dnow = +t.slice(8);
-  for (const b of [...state.bills].sort((a, b) => a.due - b.due)) {
-    if (!b.amt || isCleared(b, mk) || !activeIn(b, mk) || Math.min(b.due, last) > dnow) continue;
-    const due = Math.min(b.due, last); out.push({ key: 'b:' + b.id, name: b.name, amt: b.amt, say: due === dnow ? 'due today' : 'was due ' + dayTxt(mk + '-' + String(due).padStart(2, '0')), def: due < dnow });
-  }
-  for (const o of state.once) if (!o.done && o.date <= t) out.push({ key: 'o:' + o.id, name: o.name, amt: o.amt, say: o.date === t ? 'due today' : 'was due ' + dayTxt(o.date), def: o.date < t });
+  const soon = days(t, P.payday);
+  if (soon <= 4) out.push({ key: 'pay', name: 'Your paycheck', say: `payday is ${wkTxt(P.payday)}. Already in your bank?`, def: P.early });
+  for (const o of occ(P.start, P.end)) if (o.d <= t) out.push({ key: o.key, name: o.name, amt: o.amt, say: o.d === t ? 'due today' : 'was due ' + dayTxt(o.d), def: isOut(o) });
   return out;
 }
+function openBank() {
+  const list = askList(); bankAns = {}; list.forEach(x => bankAns[x.key] = x.def);
+  $('bankAmt').value = '';
+  $('bankAsk').innerHTML = list.length ? `<div class="pc-ask"><h3>Has this come out yet?</h3>${list.map(x => `<div class="pc-li"><span class="grow"><b>${esc(x.name)}</b><small>${x.say}</small></span>${x.amt ? `<span class="num">${m(x.amt)}</span>` : ''}<span class="pc-yn" data-key="${esc(x.key)}"><button type="button" data-yn="1">Yes</button><button type="button" data-yn="0">Not yet</button></span></div>`).join('')}</div>` : '';
+  ynSync(); bankPrev(); showAsk('bankBox'); setTimeout(() => $('bankAmt').focus(), 60);
+}
 function ynSync() { document.querySelectorAll('#bankAsk .pc-yn').forEach(s => s.querySelectorAll('button').forEach(b => b.classList.toggle('on', (b.dataset.yn === '1') === !!bankAns[s.dataset.key]))); }
-function applyAnswers(S, ans) {   // on a copy: tick bills off, roll payday on
-  const t = today(), mk = t.slice(0, 7); let paid = 0, landed = 0;
-  for (const k in ans) {
-    if (!ans[k]) continue;
-    if (k === 'pay') { const P = S.pay; let owed = S.adv ? S.adv.owed : 0; const borrow = S.adv ? Math.max(0, owed - S.adv.step) : 0;
-      landed = Math.max(0, P.amt - owed + borrow); if (S.adv) { if (borrow) S.adv.owed = borrow; else S.adv = null; }
-      P.next = isoAdd(P.next, P.every); while (P.next <= t) P.next = isoAdd(P.next, P.every); }
-    else if (k.startsWith('b:')) { const b = S.bills.find(x => x.id === k.slice(2)); if (b) { paid += b.amt; const keep = state; state = S; clearBill(b, mk); state = keep; } }
-    else if (k.startsWith('o:')) { const o = S.once.find(x => x.id === k.slice(2)); if (o) { paid += o.amt; o.done = true; } }
-  }
-  return { paid, landed };
+function applyAnswers(S) {
+  const P = period();
+  for (const k in bankAns) { if (k === 'pay') S.landed = bankAns[k] ? P.payday : null; else S.out[k] = !!bankAns[k]; }
+  // forget answers about bills more than two months back
+  const old = isoAdd(today(), -62); for (const k in S.out) if (k.split('@')[1] < old) delete S.out[k];
 }
 function bankPrev() {
   const v = $('bankAmt').value.trim(); if (v === '') { $('bankPrev').innerHTML = ''; $('bankGo').disabled = true; return; }
   $('bankGo').disabled = false;
-  const S = fix(JSON.parse(JSON.stringify(state))); applyAnswers(S, bankAns); S.bank = toC(v);
-  const keep = state; state = S; const Z = plan(); state = keep;
-  $('bankPrev').innerHTML = Z ? `You can spend <b>${m(Z.left)}</b> until ${wkTxt(Z.pay)} (about ${mWhole(Z.perDay)} a day).` : '';
+  const keep = state; state = fix(JSON.parse(JSON.stringify(keep))); applyAnswers(state); state.bank = toC(v); const Z = money(); state = keep;
+  $('bankPrev').innerHTML = Z ? (Z.short ? `Bills still coming need <b>${m(Z.short)}</b> more than that.` : `That leaves <b>${m(Z.left)}</b> until payday ${wkTxt(Z.P.end)}.`) : '';
 }
 function bankGo() {
   const v = $('bankAmt').value.trim(); if (v === '') return;
-  const before = state.typed != null ? state.typed : state.bank, at = state.bankAt, r = applyAnswers(state, bankAns), now = toC(v);
-  if (before != null && at) { const d = Math.max(1, days(isoOf(new Date(at)), today())), spent = before + r.landed - r.paid - now;
-    state.last = spent > 0 ? { at: new Date().toISOString(), spent, days: d } : null; }
-  state.bank = now; state.typed = now; state.bankAt = new Date().toISOString(); save(); hideAsk(); render();
-  const Z = plan(); toast(Z ? `${m(Z.left)} to spend until ${dayTxt(Z.pay)}` : 'Saved ✓');
+  applyAnswers(state); state.bank = toC(v); state.bankAt = new Date().toISOString(); fitCats(); save(); hideAsk(); render();
+  const Z = money(); toast(Z ? `${m(Z.left)} left until payday` : 'Saved ✓');
 }
 
-
-/* ---------- spend: log it and the bank number goes down right away ---------- */
-const CATS = ['Groceries', 'Gas', 'Work food', 'Eating out', 'Other'];
-const todaySpends = () => { const t = today(); return state.spends.filter(x => isoOf(new Date(x.t)) === t); };
-function todayLine(Z) {
-  const T = todaySpends().reduce((a, x) => a + x.amt, 0); if (!T) return '';
-  return `<span class="pc-since">Spent today: <b>${m(T)}</b>${T <= Math.floor((Z.left + T) / Math.max(1, Z.dleft)) ? ' · on track ✓' : ''}</span>`;
+/* ---------- spend: the main app's keypad, wheels and all ---------- */
+const PK_ROW = 50, PK_R = PK_ROW / 2 / Math.tan(Math.PI / 10);   // ten faces around a drum, 50px apart
+const lessMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+let wheels = [], pickVal = 0, spendFrom = '', favEdit = false, favAdd = null, favAt = 0, spendClose = 0;
+const FAV_MAX = 3;
+const kpOpen = () => document.documentElement.classList.contains('kp-on');
+function roomFor(cat) { const Z = money(); if (!Z) return 0; const x = cat && catOf(cat); return x ? x.amt : Z.free; }
+function openSpend(cat) {
+  if (state.bank == null || !state.pay) return state.pay ? openBank() : showView('settings');
+  clearTimeout(spendClose); spendFrom = cat && catOf(cat) ? cat : ''; pickVal = 0; favEdit = false; favAdd = null;
+  wheelsTo(0, false); pickChanged();
+  document.documentElement.classList.add('kp-on'); setTimeout(() => $('packGo').focus({ preventScroll: true }), 30);
 }
-function todayList() {
-  const L = todaySpends(); if (!L.length) return '';
-  return `<div class="pp-sec pp-sec-home"><h3 class="pp-h2">Spent today</h3><span><b class="num">${m(L.reduce((a, x) => a + x.amt, 0))}</b></span></div><div class="pp-panel pc-list pc-today">`
-    + [...L].reverse().map(x => `<div class="pc-li"><span class="grow"><b>${esc(x.cat || 'Spent')}</b><small>${new Date(x.t).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}</small></span><span class="num">${m(x.amt)}</span><button class="vl-pay undo" data-act="unspend" data-id="${x.id}">Undo</button></div>`).join('') + `</div>`;
+function closeSpend() { clearTimeout(spendClose); document.documentElement.classList.remove('kp-on'); favAdd = null; favEdit = false; }
+const wheelsVal = () => wheels.reduce((s, w) => s * 10 + (w.goal != null ? w.goal : w.digit), 0);
+function wheelTurned(w) { if (w.goal == null) pickVal = wheelsVal(); pickChanged(); }
+// Like a cash register there's no point: digits come in from the right, so 1, 2, 3 is $1.23 and 4, 5, 00 is $45.00.
+function pickKey(k) {
+  let v = pickVal;
+  if (k === 'del') v = Math.floor(v / 10);
+  else for (const ch of k) { if (!v && ch === '0') continue; if (v >= 10000) return pickBump('The wheels go up to $999.99'); v = v * 10 + Number(ch); }
+  pickVal = v; wheelsTo(v, true, 0); pickChanged();
 }
-let spVal = 0, spCat = '';
-function openSpend() {
-  if (state.bank == null) return openBank();
-  spVal = 0; spCat = ''; spSync(); showAsk('spendBox');
+function pickBump(msg) { const l = $('pickWheel'); l.classList.remove('bump'); void l.offsetWidth; l.classList.add('bump'); if (msg) toast(msg); }
+function pickChanged() {
+  const c = pickVal, room = roomFor(spendFrom), x = spendFrom && catOf(spendFrom);
+  if (wheels.length) { wheels[0].el.classList.toggle('lead', c < 10000); wheels[1].el.classList.toggle('lead', c < 1000); }
+  const Z = money(), total = Z ? Z.left : 0, a = Math.max(0, (x ? room : total) - c);
+  const label = (x ? `${esc(x.name)} left` : 'Left until payday') + (c ? ' after this' : '');
+  const s = dollars(a), i = s.lastIndexOf('.');
+  $('kpToday').innerHTML = `<div class="kp-tl">${label}</div><div class="kp-tn num">$${s.slice(0, i)}<span class="c">${s.slice(i)}</span></div>`
+    + (c && c > (x ? room : total) ? `<div class="kp-note">${x ? `That's more than ${esc(x.name)} has. The rest comes from what's not sorted.` : `That's more than is left before payday.`}</div>` : '');
+  $('packGo').disabled = !c; $('packGo').textContent = c ? `Spend ${showCents(c)}` : 'Spend';
+  $('pickSaid').textContent = c ? showCents(c) : '';
+  renderFav();
 }
-function spSync() {
-  const d = String(spVal).padStart(5, '0').slice(-5), faces = document.querySelectorAll('#spLock .face');
-  faces.forEach((f, i) => f.textContent = d[i]);
-  document.querySelectorAll('#spLock .wheel').forEach((w, i) => w.classList.toggle('lead', (i === 0 && spVal < 10000) || (i === 1 && spVal < 1000)));
-  $('spCats').innerHTML = CATS.map(c => `<button type="button" data-cat="${c}" class="${c === spCat ? 'on' : ''}">${c}</button>`).join('');
-  $('spGo').disabled = !spVal; $('spSaid').textContent = m(spVal);
-  const Z = plan(); $('spLeft').textContent = Z ? `${m(Z.left)} left until ${dayTxt(Z.pay)}${spVal ? ` · ${m(Math.max(0, Z.left - spVal))} after this` : ''}` : '';
+// Turn the wheels to an amount in cents, the short way round each one. Typing turns them all at once; Clear one after another.
+function wheelsTo(c, animate, stagger = 70) {
+  const ds = String(Math.min(99999, Math.max(0, Math.round(c)))).padStart(5, '0').split('').map(Number);
+  wheels.forEach((w, i) => {
+    let d = (((ds[i] - w.digit) % 10) + 10) % 10; if (d > 5) d -= 10;
+    w.stop(); w.goal = ds[i];
+    if (!d && w.pos === Math.round(w.pos)) return;
+    if (!animate || lessMotion()) w.set(ds[i]);
+    else if (stagger) w.timer = setTimeout(() => w.spinTo(Math.round(w.pos) + d), i * stagger);
+    else w.spinTo(Math.round(w.pos) + d);
+  });
 }
-function spKey(k) {
-  if (k === 'del') spVal = Math.floor(spVal / 10);
-  else for (const ch of k) { if (spVal >= 10000) break; spVal = spVal * 10 + +ch; }
-  spSync();
+// After Spend: the band flashes, the amount floats up, and each wheel spins forward to land on 0, left to right.
+const SPIN_MS = 1350;
+function spendSpin(c) {
+  const lock = $('pickWheel');
+  lock.classList.remove('cash'); void lock.offsetWidth; lock.classList.add('cash'); setTimeout(() => lock.classList.remove('cash'), 950);
+  const tag = document.createElement('div'); tag.className = 'paid'; tag.textContent = '−' + showCents(c); lock.appendChild(tag); setTimeout(() => tag.remove(), 1050);
+  wheels.forEach((w, i) => { w.goal = 0; w.spinFor((Math.floor(w.pos / 10) + 2) * 10, 620 + i * 60, 60 + i * 85); });
 }
-function spGo() {
-  if (!spVal) return; const Z0 = plan();
-  state.spends.push({ id: uid(), t: Date.now(), amt: spVal, cat: spCat }); if (state.spends.length > 300) state.spends.splice(0, state.spends.length - 300);
-  state.bank = Math.max(0, state.bank - spVal); save(); hideAsk(); render();
-  const Z = plan(); toast(`${m(spVal)}${spCat ? ' on ' + spCat : ''} · ${Z ? m(Z.left) + ' left' : ''}`);
+function logSpend(c, name) {
+  const x = spendFrom && catOf(spendFrom), took = x ? Math.min(x.amt, c) : 0;
+  if (x) x.amt -= took;
+  state.spends.push({ id: uid(), t: Date.now(), amt: c, cat: x ? x.id : '', took, name: name || '' }); if (state.spends.length > 300) state.spends.splice(0, state.spends.length - 300);
+  state.bank = Math.max(0, state.bank - c); fitCats(); save(); render();
+  const Z = money(); toast(`${showCents(c)}${x ? ' from ' + x.name : name ? ' · ' + name : ''} · ${m(x ? x.amt : Z ? Z.left : 0)} left`);
+}
+function packGo() {
+  const c = pickVal; if (!c) return;
+  logSpend(c); pickVal = 0; pickChanged(); $('packGo').disabled = true;
+  if (lessMotion()) { wheelsTo(0, false); closeSpend(); return; }
+  spendSpin(c); spendClose = setTimeout(closeSpend, SPIN_MS);
 }
 function unspend(id) {
   const x = state.spends.find(s => s.id === id); if (!x) return;
-  state.spends = state.spends.filter(s => s !== x); state.bank += x.amt; save(); render(); toast(`${m(x.amt)} back`);
+  state.spends = state.spends.filter(s => s !== x); state.bank += x.amt;
+  const cat = x.cat && catOf(x.cat); if (cat) cat.amt += x.took;
+  save(); render(); toast(`${m(x.amt)} back`);
 }
+// Favorites: up to three amounts you spend a lot. One tap spends it.
+function renderFav() {
+  const l = state.favorites; if (!l.length) favEdit = false;
+  const h = `<div class="kp-fav-cap"><span>Favorites</span>${l.length && !favAdd ? `<button type="button" class="kp-fav-ed" data-fav-edit aria-pressed="${favEdit}">${favEdit ? 'Done' : 'Edit'}</button>` : ''}</div>`
+    + (favAdd ? '<div class="kp-fav-form"><div class="kp-fav-in"><input id="favName" maxlength="24" placeholder="Name, e.g. Coffee" aria-label="Favorite name" autocomplete="off" enterkeyhint="next">'
+        + `<input id="favAmt" type="number" inputmode="decimal" min="0" step="any" placeholder="$" aria-label="Favorite amount" enterkeyhint="done" value="${favAdd.c ? (favAdd.c / 100).toFixed(2) : ''}"></div>`
+        + '<div class="kp-fav-go"><button type="button" class="kp-fav-no" data-fav-cancel>Cancel</button><button type="button" class="kp-fav-ok" data-fav-save>Save favorite</button></div></div>'
+      : '<div class="kp-fav-row">' + l.map(f => favEdit
+          ? `<button type="button" class="kp-fav-b del" data-fav="${esc(f.id)}" aria-label="Take ${esc(f.name)} off your favorites"><b>Remove</b><small>${esc(f.name)}</small></button>`
+          : `<button type="button" class="kp-fav-b" data-fav="${esc(f.id)}" aria-label="Spend ${showCents(f.cents)} on ${esc(f.name)}"><b>${showCents(f.cents)}</b><small>${esc(f.name)}</small></button>`).join('')
+        + (l.length < FAV_MAX && !favEdit ? '<button type="button" class="kp-fav-b kp-fav-add" data-fav-add aria-label="Add a favorite"><b>+</b><small>Add favorite</small></button>' : '') + '</div>');
+  if (renderFav.h !== h) { renderFav.h = h; $('kpFav').innerHTML = h; }
+}
+function favSave() {
+  const name = $('favName').value.trim(), c = Math.round(Math.abs(Number($('favAmt').value)) * 100);
+  if (!name) { toast('Give it a name'); $('favName').focus(); return; }
+  if (!(c > 0)) { toast('Type the amount'); $('favAmt').focus(); return; }
+  state.favorites = state.favorites.concat([{ id: uid(), name, cents: c }]).slice(-FAV_MAX); save();
+  favAdd = null; renderFav(); toast(`${name}, ${showCents(c)}, is a favorite now`);
+}
+$('kpFav').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.fav) {
+    const f = state.favorites.find(x => x.id === b.dataset.fav); if (!f) return;
+    if (!favEdit) { if (Date.now() - favAt < 700) return; favAt = Date.now(); logSpend(f.cents, f.name); pickChanged(); return; }   // a double tap spends once
+    state.favorites = state.favorites.filter(x => x !== f); save(); renderFav(); toast(`Took ${f.name} off your favorites`); return;
+  }
+  if (b.hasAttribute('data-fav-save')) return favSave();
+  if (b.hasAttribute('data-fav-edit')) favEdit = !favEdit;
+  else if (b.hasAttribute('data-fav-add')) { favAdd = { c: pickVal }; favEdit = false; }
+  else if (b.hasAttribute('data-fav-cancel')) favAdd = null;
+  renderFav(); if (favAdd && $('favName')) $('favName').focus();
+});
+$('kpFav').addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || !e.target.matches('#favName, #favAmt')) return;
+  e.preventDefault(); if (e.target.id === 'favName' && !$('favAmt').value) $('favAmt').focus(); else favSave();
+});
+// The wheels: drums of ten faces. A touch on the lock grabs the nearest wheel; flick it, or tap above or below for one notch.
+wheels = [...document.querySelectorAll('#pickWheel .wheel')].map(el => {
+  el.innerHTML = '<div class="drum">' + Array.from({ length: 10 }, (_, d) => `<div class="face" style="transform: rotateX(${-d * 36}deg) translateZ(${PK_R}px)">${d}</div>`).join('') + '</div><div class="shade"></div>';
+  const drum = el.firstChild, w = { el, pos: 0, vel: 0, digit: 0, raf: 0, timer: 0, goal: null };
+  const turn = p => { drum.style.transform = `translateZ(${-PK_R}px) rotateX(${p * 36}deg)`; };
+  w.set = p => { w.pos = p; turn(p); const d = ((Math.round(p) % 10) + 10) % 10; if (d !== w.digit) { w.digit = d; el.setAttribute('aria-valuenow', d); wheelTurned(w); } };
+  const settle = () => { w.pos = ((Math.round(w.pos) % 10) + 10) % 10; turn(w.pos); };
+  w.stop = () => { clearTimeout(w.timer); cancelAnimationFrame(w.raf); };
+  w.grab = () => { w.stop(); w.vel = 0; if (w.goal != null) { if (w.pos !== w.goal) w.set(w.goal); w.goal = null; } };
+  w.spinTo = target => {
+    w.stop();
+    if (lessMotion()) { w.set(target); settle(); return; }
+    const step = () => { const d = target - w.pos; if (Math.abs(d) < .003) { w.set(target); settle(); return; } w.set(w.pos + d * .28); w.raf = requestAnimationFrame(step); };
+    w.raf = requestAnimationFrame(step);
+  };
+  w.spinFor = (target, ms, wait) => {
+    w.stop(); const from = w.pos, ease = f => { const c = 1.4; return 1 + (c + 1) * Math.pow(f - 1, 3) + c * Math.pow(f - 1, 2); };
+    w.timer = setTimeout(() => { const t0 = performance.now();
+      const step = now => { const f = Math.min(1, (now - t0) / ms); if (f >= 1) { w.set(target); settle(); w.goal = null; return; } w.set(from + (target - from) * ease(f)); w.raf = requestAnimationFrame(step); };
+      w.raf = requestAnimationFrame(step); }, wait);
+  };
+  w.fling = () => { w.stop(); const step = () => { if (Math.abs(w.vel) > .0016 && !lessMotion()) { w.set(w.pos + w.vel * 16); w.vel *= .935; w.raf = requestAnimationFrame(step); return; } w.spinTo(Math.round(w.pos)); }; w.raf = requestAnimationFrame(step); };
+  el.addEventListener('keydown', e => {
+    const k = { ArrowUp: 1, ArrowDown: -1 }[e.key];
+    if (k) { e.preventDefault(); e.stopPropagation(); w.grab(); w.spinTo(Math.round(w.pos) + k); }
+  });
+  turn(0);
+  return w;
+});
+{ const lock = $('pickWheel'), drags = new Map();
+  const nearest = x => wheels.reduce((b, w) => { const r = w.el.getBoundingClientRect(), d = Math.abs(x - r.left - r.width / 2); return d < b.d ? { w, d } : b; }, { w: wheels[0], d: Infinity }).w;
+  lock.addEventListener('pointerdown', e => {
+    if (e.button > 0) return;
+    const w = nearest(e.clientX); w.grab();
+    try { lock.setPointerCapture(e.pointerId); } catch (err) {}
+    drags.set(e.pointerId, { w, x: e.clientX, y: e.clientY, p: w.pos, t: performance.now(), ly: e.clientY, moved: 0 });
+  });
+  lock.addEventListener('pointermove', e => {
+    const g = drags.get(e.pointerId); if (!g) return;
+    const now = performance.now(), dt = Math.max(1, now - g.t);
+    g.w.vel = .75 * g.w.vel + .25 * ((g.ly - e.clientY) / PK_ROW / dt);
+    g.t = now; g.ly = e.clientY; g.moved = Math.max(g.moved, Math.abs(e.clientY - g.y) + Math.abs(e.clientX - g.x));
+    g.w.set(g.p + (g.y - e.clientY) / PK_ROW);
+  });
+  lock.addEventListener('pointerup', e => {
+    const g = drags.get(e.pointerId); if (!g) return; drags.delete(e.pointerId);
+    const w = g.w;
+    if (g.moved < 6) { const r = w.el.getBoundingClientRect(), y = e.clientY - r.top; w.spinTo(Math.round(w.pos) + (y < r.height / 2 - PK_ROW / 2 ? -1 : y > r.height / 2 + PK_ROW / 2 ? 1 : 0)); return; }
+    if (performance.now() - g.t > 80) w.vel = 0;
+    w.fling();
+  });
+  lock.addEventListener('pointercancel', e => { const g = drags.get(e.pointerId); if (!g) return; drags.delete(e.pointerId); g.w.spinTo(Math.round(g.w.pos)); });
+  const hold = e => { if (e.cancelable) e.preventDefault(); };
+  lock.addEventListener('touchstart', hold, { passive: false });
+  lock.addEventListener('touchmove', hold, { passive: false });
+  lock.addEventListener('wheel', e => { e.preventDefault(); const w = nearest(e.clientX); w.grab(); w.spinTo(Math.round(w.pos) + (e.deltaY > 0 ? 1 : -1)); }, { passive: false });
+}
+
+/* ---------- category dialog ---------- */
+let catEdit = null;
+function openCat(id) {
+  const x = id && catOf(id), Z = money(); catEdit = x ? id : null;
+  if (!Z) return openBank();
+  $('catTitle').textContent = x ? 'Edit ' + x.name : 'Add a category';
+  $('catName').value = x ? x.name : ''; $('catAmt').value = x && x.amt ? (x.amt / 100).toFixed(2) : '';
+  $('catRoom').textContent = `(up to ${m(Z.free + (x ? x.amt : 0))})`;
+  $('catErr').textContent = ''; $('catDel').hidden = !x; showAsk('catBox'); setTimeout(() => $('catName').focus(), 60);
+}
+function catGo() {
+  const name = $('catName').value.trim(), amt = toC($('catAmt').value), x = catEdit && catOf(catEdit), Z = money(), room = Z.free + (x ? x.amt : 0);
+  if (!name) return $('catErr').textContent = 'Give it a name';
+  if (amt > room) return $('catErr').textContent = `Only ${m(room)} isn't sorted yet`;
+  if (x) Object.assign(x, { name, amt }); else state.cats.push({ id: uid(), name, amt });
+  save(); hideAsk(); render();
+}
+function catDel() { const id = catEdit, x = catOf(id); if (!x) return; confirmAsk(`Delete ${x.name}?`, `Its ${m(x.amt)} goes back to not sorted.`, 'Delete', () => { state.cats = state.cats.filter(c => c.id !== id); save(); render(); }); }
 
 /* ---------- bill dialog ---------- */
 let billEdit = null, billKind = 'month';
-function goalOpts(sel) { $('billGoal').innerHTML = `<option value="">Nothing</option>` + state.goals.map(g => `<option value="${g.id}"${g.id === sel ? ' selected' : ''}>${esc(g.name)}</option>`).join(''); }
 function setBillKind(k) { billKind = k; document.querySelectorAll('[data-bk]').forEach(b => b.classList.toggle('on', b.dataset.bk === k));
-  $('billDueF').classList.toggle('hidden', k !== 'month'); $('billDateF').classList.toggle('hidden', k !== 'once'); $('billGoalF').classList.toggle('hidden', k !== 'month'); $('billUntilF').classList.toggle('hidden', k !== 'month'); }
+  $('billDueF').classList.toggle('hidden', k !== 'month'); $('billDateF').classList.toggle('hidden', k !== 'once'); $('billUntilF').classList.toggle('hidden', k !== 'month'); }
 function openBill(id, kind) {
   const b = id && (kind === 'once' ? state.once : state.bills).find(x => x.id === id); billEdit = b ? { id, kind } : null;
   setBillKind(b ? kind : 'month'); document.querySelector('#billBox .pc-seg').classList.toggle('hidden', !!b);
   $('billTitle').textContent = b ? 'Edit ' + b.name : 'Add a bill';
   $('billName').value = b ? b.name : ''; $('billAmt').value = b ? (b.amt / 100).toFixed(2) : '';
   $('billDue').value = b && b.due ? b.due : ''; $('billDate').value = b && b.date ? b.date : ''; $('billUntil').value = b && b.until ? b.until : ''; $('billFrom').value = b && b.from ? b.from : '';
-  goalOpts(b && b.goal); $('billErr').textContent = ''; $('billDel').hidden = !b; showAsk('billBox');
+  $('billErr').textContent = ''; $('billDel').hidden = !b; showAsk('billBox');
 }
 function billGo() {
   const name = $('billName').value.trim(), amt = toC($('billAmt').value);
   if (!name) return $('billErr').textContent = 'Give it a name';
   if (!amt) return $('billErr').textContent = 'How much is it?';
   if (billKind === 'once') { const date = $('billDate').value; if (!ISO.test(date)) return $('billErr').textContent = 'Pick the date it comes out';
-    const o = billEdit && state.once.find(x => x.id === billEdit.id); if (o) Object.assign(o, { name, amt, date }); else state.once.push({ id: uid(), name, amt, date, done: false }); }
+    const o = billEdit && state.once.find(x => x.id === billEdit.id); if (o) Object.assign(o, { name, amt, date }); else state.once.push({ id: uid(), name, amt, date }); }
   else { const due = Math.round(+$('billDue').value); if (!(due >= 1 && due <= 31)) return $('billErr').textContent = 'Due day is 1 to 31';
-    const goal = $('billGoal').value || null, until = $('billUntil').value || null, from = $('billFrom').value || null, b = billEdit && state.bills.find(x => x.id === billEdit.id);
-    if (b) Object.assign(b, { name, amt, due, goal, until, from }); else state.bills.push({ id: uid(), name, amt, due, goal, until, from }); }
+    const until = $('billUntil').value || null, from = $('billFrom').value || null, b = billEdit && state.bills.find(x => x.id === billEdit.id);
+    if (b) Object.assign(b, { name, amt, due, until, from }); else state.bills.push({ id: uid(), name, amt, due, until, from }); }
   save(); hideAsk(); render();
 }
 function billDel() {
   if (!billEdit) return; const k = billEdit.kind, id = billEdit.id;
-  confirmAsk('Delete this bill?', 'It comes off your plan. Nothing else changes.', 'Delete', () => { if (k === 'once') state.once = state.once.filter(x => x.id !== id); else state.bills = state.bills.filter(x => x.id !== id); save(); render(); });
-}
-
-/* ---------- goal dialog ---------- */
-let goalEdit = null;
-function openGoal(id) {
-  const g = id && state.goals.find(x => x.id === id); goalEdit = g ? id : null;
-  $('goalTitle').textContent = g ? 'Edit ' + g.name : 'Add a payback goal';
-  $('goalName').value = g ? g.name : ''; $('goalOwed').value = g ? (g.owed / 100).toFixed(2) : ''; $('goalApr').value = g ? g.apr || '' : '';
-  $('goalErr').textContent = ''; $('goalDel').hidden = !g; showAsk('goalBox');
-}
-function goalGo() {
-  const name = $('goalName').value.trim(), owed = toC($('goalOwed').value), apr = Math.min(100, Math.max(0, +$('goalApr').value || 0));
-  if (!name) return $('goalErr').textContent = 'Give it a name';
-  const g = goalEdit && state.goals.find(x => x.id === goalEdit);
-  if (g) { if (owed !== g.owed) g.start = Math.max(g.start, owed); Object.assign(g, { name, owed, apr }); }
-  else state.goals.push({ id: uid(), name, owed, start: owed, apr });
-  save(); hideAsk(); render();
-}
-function goalDel() { const id = goalEdit; confirmAsk('Delete this goal?', 'Bills linked to it stay, unlinked.', 'Delete', () => { state.goals = state.goals.filter(g => g.id !== id); state.bills.forEach(b => { if (b.goal === id) b.goal = null; }); save(); render(); }); }
-
-/* ---------- paydays look-ahead ---------- */
-function openPaydays() {
-  const Z = plan(); if (!Z) return;
-  let h = `<p class="muted" style="margin-top:0; font-size:13px">Planned on your usual paycheck of ${m(state.pay.amt)}${state.adv ? ', with the pay advance stepping down' : ''}. Overtime is extra on top.</p>`;
-  h += `<div class="pc-pd"><div class="row"><b>Now until ${dayTxt(Z.pay)}</b><b class="num">${m(Z.left)} to spend</b></div><small>Bills: ${Z.before.length ? m(Z.beforeAmt) + ' (' + esc(Z.before.map(x => x.name).join(', ')) + ')' : 'none'}</small></div>`;
-  for (const p of Z.periods) {
-    const b = p.bills.reduce((a, x) => a + x.amt, 0);
-    h += `<div class="pc-pd"><div class="row"><b>Payday ${dayTxt(p.pay)}</b><span class="num">${m(p.inc.amt)} lands</span></div>`
-      + (p.inc.back ? `<small>Your ${m(p.inc.amt + p.inc.back - p.inc.borrow)} check, ${m(p.inc.back)} advance paid back${p.inc.borrow ? `, ${m(p.inc.borrow)} borrowed again` : ', advance done'}</small><br>` : '')
-      + `<small>Bills until ${dayTxt(p.next)}: ${m(b)}${p.bills.length ? ' (' + esc(p.bills.map(x => x.name).join(', ')) + ')' : ''}</small><br><small>To spend: about ${m(Z.steady)}</small></div>`;
-  }
-  $('infoTitle').textContent = 'Your next paydays'; $('infoBody').innerHTML = h; showAsk('infoBox');
-}
-
-/* ---------- bring in from the simple app (same phone, same site) ---------- */
-function fromSimple() {
-  let s = null; try { s = JSON.parse(localStorage.getItem('budget-simple')); } catch (e) {}
-  if (!s || s.v !== 1 || !Array.isArray(s.billList) || !s.billList.length) return toast('No simple app data on this phone');
-  const S = blank(), mk = today().slice(0, 7), map = {};
-  for (const p of s.pots || []) {
-    if (p.debt) { const id = uid(); map[p.id] = id; S.goals.push({ id, name: p.name, owed: p.debt.owed, start: Math.max(p.debt.start || 0, p.debt.owed), apr: p.debt.apr || 0 }); }
-    else if (p.kind === 'project' && /grammy|pappy|grand/i.test(p.name)) { const id = uid(); map[p.id] = id; S.goals.push({ id, name: p.name, owed: Math.max(0, p.goal - p.bal), start: p.goal, apr: 0 }); }
-    else if (/cushion/i.test(p.name)) S.cushion += p.bal;
-  }
-  for (const b of s.billList) {
-    let goal = b.debt && map[b.debt] || null;
-    if (!goal) { const g = S.goals.find(g => g.name.toLowerCase().split(/\s+/)[0] === String(b.name).toLowerCase().split(/\s+/)[0]); if (g) goal = g.id; }
-    const nb = { id: uid(), name: b.name, amt: b.amt, due: b.due || 1, goal, until: null }; S.bills.push(nb);
-    if ((s.paid || {})[mk] && s.paid[mk][b.id]) (S.cleared[mk] = S.cleared[mk] || {})[nb.id] = true;
-  }
-  if (s.payday && ISO.test(s.payday.anchor)) { let n = s.payday.anchor; const ev = +s.payday.every === 7 ? 7 : 14; while (n < today()) n = isoAdd(n, ev); S.pay = { next: n, every: ev, amt: s.payday.amt || 0 }; }
-  if (s.adv && s.adv.owed) S.adv = { owed: s.adv.owed, step: s.adv.step || 10000 };
-  confirmAsk('Bring in the simple app?', `${S.bills.length} bills, ${S.goals.length} payback goals${S.pay ? ', your payday' : ''}${S.adv ? ' and the pay advance' : ''}. This replaces what's here. The simple app isn't changed. Then type your bank balance.`, 'Bring it in', () => { state = fix(S); save(); showView('home'); });
+  confirmAsk('Delete this bill?', 'It comes off your pay periods. Nothing else changes.', 'Delete', () => { if (k === 'once') state.once = state.once.filter(x => x.id !== id); else state.bills = state.bills.filter(x => x.id !== id); save(); render(); });
 }
 
 /* ---------- backup ---------- */
@@ -429,6 +450,7 @@ document.querySelectorAll('[data-look]').forEach(x => x.onclick = () => {
 
 /* ---------- views ---------- */
 function showView(v) {
+  closeSpend();
   tab = v === 'settings' ? tab : v;
   const st = v === 'settings';
   document.documentElement.classList.toggle('full', !st); document.documentElement.classList.toggle('st', st);
@@ -438,12 +460,7 @@ function showView(v) {
   if (st) setSync(); else { render(); const s = $('mainScroll'); if (s) s.scrollTop = 0; }
   window.scrollTo(0, 0);
 }
-function setSync() {
-  const P = state.pay, val = c => c ? (c / 100).toFixed(2) : '';
-  $('setPayNext').value = P ? P.next : ''; $('setPayEvery').value = P ? String(P.every) : '14'; $('setPayAmt').value = P ? val(P.amt) : '';
-  $('setAdvOwed').value = state.adv ? val(state.adv.owed) : ''; $('setAdvStep').value = state.adv ? val(state.adv.step) : '';
-  $('setCush').value = val(state.cushion); $('setCushGoal').value = val(state.cushionGoal);
-}
+function setSync() { const P = state.pay; $('setPayNext').value = P ? P.next : ''; $('setPayEvery').value = P ? String(P.every) : '14'; }
 
 /* ---------- taps ---------- */
 document.addEventListener('click', e => {
@@ -451,47 +468,45 @@ document.addEventListener('click', e => {
   const t = e.target.closest('[data-act], [data-go], nav button[data-view]'); if (!t) return;
   if (t.dataset.view) return showView(t.dataset.view);
   if (t.dataset.go) return showView(t.dataset.go);
-  const a = t.dataset.act, id = t.dataset.id, mk = today().slice(0, 7);
+  const a = t.dataset.act, id = t.dataset.id;
   if (a === 'bank') openBank();
-  else if (a === 'paydays') openPaydays();
-  else if (a === 'keep') { const x = +t.dataset.v; confirmAsk('Keep it as cushion?', `${m(x)} more than a normal pay period's spending is here. Keep it in the bank as your cushion? Every bill stays covered.`, 'Keep it', () => { state.cushion += x; save(); render(); toast(`${m(x)} kept as cushion ✓`); }); }
-  else if (a === 'cush') { const v = +t.dataset.v; state.cushion = Math.max(0, state.cushion + v); save(); render(); toast(v > 0 ? `Cushion ${m(state.cushion)} ✓` : `${m(-v)} back to spending money`); }
+  else if (a === 'newcat') openCat(null);
+  else if (a === 'editcat') openCat(id);
+  else if (a === 'spendcat') openSpend(id);
   else if (a === 'newbill') openBill(null);
   else if (a === 'editbill') openBill(id, 'month');
   else if (a === 'editonce') openBill(id, 'once');
-  else if (a === 'clear') { const b = state.bills.find(x => x.id === id); if (b) { clearBill(b, mk); save(); render(); toast(`${b.name} came out ✓ Update your bank so the number stays right`); } }
-  else if (a === 'unclear') { const b = state.bills.find(x => x.id === id); if (b) { unclearBill(b, mk); save(); render(); } }
-  else if (a === 'clearonce') { const o = state.once.find(x => x.id === id); if (o) { o.done = true; save(); render(); } }
-  else if (a === 'newgoal') openGoal(null);
-  else if (a === 'editgoal') openGoal(id);
-  else if (a === 'fromsimple') fromSimple();
+  else if (a === 'outflip') { const k = t.dataset.k, P = period(), o = P && occ(P.start, isoAdd(P.start, P.every * 3)).find(x => x.key === k);
+    if (o) { state.out[k] = !isOut(o); save(); render(); toast(state.out[k] ? `${o.name} came out ✓` : `${o.name} not out yet: it's counted as still coming`); } }
   else if (a === 'unspend') unspend(id);
 });
-$('spendFab').onclick = openSpend;
+$('spendFab').onclick = () => openSpend('');
+$('kpX').onclick = closeSpend; $('kpScrim').onclick = closeSpend;
+document.querySelectorAll('#pickKeys [data-k]').forEach(b => b.onclick = () => pickKey(b.dataset.k));
+$('pickZero').onclick = () => { pickVal = 0; wheelsTo(0, true); pickChanged(); };
+$('packGo').onclick = packGo;
+document.addEventListener('keydown', e => {
+  if (!kpOpen() || e.target.closest('input, select, textarea')) return;
+  if (e.key === 'Escape') return closeSpend();
+  if (/^[0-9]$/.test(e.key)) pickKey(e.key); else if (e.key === 'Backspace') pickKey('del'); else if (e.key === 'Enter') { e.preventDefault(); packGo(); }
+});
 $('settingsBtn').onclick = () => showView(document.documentElement.classList.contains('st') ? tab : 'settings');
 $('settingsBack').onclick = () => showView(tab);
 $('bankAmt').oninput = bankPrev; $('bankAmt').onkeydown = e => { if (e.key === 'Enter') bankGo(); };
 $('bankCancel').onclick = hideAsk; $('bankGo').onclick = bankGo;
-document.querySelectorAll('#spKeys [data-k]').forEach(b => b.onclick = () => spKey(b.dataset.k));
-$('spCats').onclick = e => { const b = e.target.closest('[data-cat]'); if (b) { spCat = spCat === b.dataset.cat ? '' : b.dataset.cat; spSync(); } };
-$('spClear').onclick = () => { spVal = 0; spSync(); }; $('spGo').onclick = spGo; $('spClose').onclick = hideAsk;
-document.addEventListener('keydown', e => { if ($('spendBox').classList.contains('hidden')) return; if (/^[0-9]$/.test(e.key)) spKey(e.key); else if (e.key === 'Backspace') spKey('del'); else if (e.key === 'Enter') spGo(); });
 document.querySelectorAll('[data-bk]').forEach(b => b.onclick = () => setBillKind(b.dataset.bk));
 $('billCancel').onclick = hideAsk; $('billGo').onclick = billGo; $('billDel').onclick = billDel;
-$('goalCancel').onclick = hideAsk; $('goalGo').onclick = goalGo; $('goalDel').onclick = goalDel;
-$('infoClose').onclick = hideAsk;
+$('catCancel').onclick = hideAsk; $('catGo').onclick = catGo; $('catDel').onclick = catDel;
+$('catAmt').onkeydown = $('catName').onkeydown = e => { if (e.key === 'Enter') catGo(); };
 $('askNo').onclick = hideAsk; $('askYes').onclick = () => { const f = askYes; askYes = null; hideAsk(); if (f) f(); };
 document.querySelectorAll('.ask').forEach(a => a.addEventListener('click', e => { if (e.target === a) hideAsk(); }));
 document.addEventListener('keydown', e => { if (e.key === 'Escape') hideAsk(); });
 $('setPaySave').onclick = () => { const n = $('setPayNext').value;
   if (!ISO.test(n)) { state.pay = null; save(); return toast('Payday cleared'); }
-  state.pay = { next: n, every: +$('setPayEvery').value === 7 ? 7 : 14, amt: toC($('setPayAmt').value) }; save(); toast('Paycheck saved ✓'); };
-$('setAdvSave').onclick = () => { const o = toC($('setAdvOwed').value); state.adv = o ? { owed: o, step: toC($('setAdvStep').value) || 10000 } : null; save(); toast(o ? 'Advance saved ✓' : 'No advance'); };
-$('setCushSave').onclick = () => { state.cushion = toC($('setCush').value); state.cushionGoal = toC($('setCushGoal').value) || 100000; save(); toast('Cushion saved ✓'); };
+  state.pay = Object.assign({}, state.pay, { next: n, every: +$('setPayEvery').value === 7 ? 7 : 14 }); save(); toast('Payday saved ✓'); };
 $('exportBtn').onclick = exportBackup; $('importBtn').onclick = () => $('backupFile').click();
 $('backupFile').onchange = e => { const f = e.target.files[0]; if (f) importBackup(f); e.target.value = ''; };
-$('fromSimpleBtn').onclick = fromSimple;
-$('resetBtn').onclick = () => confirmAsk('Clear everything?', 'Removes all your bills, goals and settings from this app. Export a backup first if you might want them.', 'Clear', () => { state = blank(); save(); showView('home'); });
+$('resetBtn').onclick = () => confirmAsk('Clear everything?', 'Removes your bills, categories and settings from this app. Export a backup first if you might want them.', 'Clear', () => { state = blank(); save(); showView('home'); });
 $('verLine').textContent = `Paycheck · version ${APP_VERSION}`;
 
 /* ---------- start ---------- */

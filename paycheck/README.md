@@ -1,14 +1,16 @@
 # Paycheck
 
-A budget that runs on one number you type: your bank balance.
+Two tabs and a keypad (Jordan, 2026-11-29). Kept small on purpose.
 
-From the balance, your bills, your paydays (with a pay advance stepping down) and the cushion you keep, it shows
-**what you can spend until payday**, with every bill covered for the next four paydays. When money is tight it spreads
-what there is evenly, so this pay period and the next ones get the same amount.
+- **Money**: type your bank balance. It takes out the bills in this pay period (payday to the day before the next)
+  that haven't come out yet, and shows what's left until payday. Sort that into your own categories; whatever isn't
+  sorted shows as "Not sorted yet". Categories can never hold more than is left.
+- **Bills**: monthly and one-time bills, grouped by payday (this pay period and the next two). Bills never take money
+  themselves: a bill dated before today counts as out of the bank, one dated today or later as still coming. Tap
+  "Out ✓" / "Not yet" on a past bill, or answer in the bank update, when that's wrong.
+- **Spend** (bottom right): the main app's keypad. Rolling digit wheels that turn as you type, Favorites, Clear and
+  Spend. Tap a category on the Money tab to spend from it.
+- Settings: next payday and how often, look, backup.
 
-- **Bank** button: type your balance. It asks whether a paycheck or any bill due by today has come out, ticks them off, and moves the payday on.
-- **Home**: the spend number and per-day amount, bills before payday, the next pay period's bills, and goals (cushion and things you're paying back, which shrink as their linked bills come out).
-- **Bills**: monthly bills (with optional first and last month) and one-time bills.
-- **Settings**: paycheck, pay advance, cushion, look, backup, and "Bring in from the simple app".
-
-No purchase logging and no pots. Data stays on the phone (localStorage key `paycheck`). Styles are shared with `budget-simple/`.
+Data stays on the phone (localStorage key `paycheck`). Older fields from version 1 are kept as they are, and the old
+cushion becomes a "Cushion" category. Styles are the main app's (`css/app.css`, copied) plus `css/paycheck.css`.
