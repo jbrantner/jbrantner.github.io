@@ -120,6 +120,12 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   { const G = g2[0].g, tr = nodes(G, 'ConditioningSetTimestepRange').map(n => ({a:n.inputs.start, b:n.inputs.end, src:G[n.inputs.conditioning[0]]})), refsOf = n => n ? Object.keys(n.inputs).filter(k => /ref_image_\d/.test(k)).length : -1;
     const early = tr.find(x => x.a===0 && Math.abs(x.b - 0.3) < 1e-6), late = tr.find(x => Math.abs(x.a - 0.3) < 1e-6 && x.b===1);
     ok(early && late && refsOf(early.src)===1 && refsOf(late.src) > 0, '➕ Next brings her pictures in only after the first 30% of the steps (before that only the clip before\'s last frame), so the layout follows the clip before (' + JSON.stringify(tr.map(x => [x.a, x.b, x.src && x.src.class_type, refsOf(x.src)])) + ')'); }
+  // (Reel "Pilgrim part 2" 2026-11-28: after 30% her pictures pulled every option back to their look and place) the last frame stays in as one more picture
+  { const G = g2[0].g, late = nodes(G, 'ConditioningSetTimestepRange').map(n => ({a:n.inputs.start, b:n.inputs.end, src:G[n.inputs.conditioning[0]]})).find(x => Math.abs(x.a - 0.3) < 1e-6 && x.b===1);
+    const keys = late ? Object.keys(late.src.inputs).filter(k => /ref_image_\d/.test(k)) : [], last = keys.length && late.src.inputs['ref_images.ref_image_' + (keys.length - 1)], fit = last && G[last[0]];
+    const src = fit && (fit.class_type==='MMH3FitReferences' ? G[fit.inputs['image_' + keys.length][0]] : fit), fb = src && (src.class_type==='ImageScale' ? G[src.inputs.image[0]] : src);
+    ok(late && fb && fb.class_type==='ImageFromBatch' && fb.inputs.batch_index===4095 && new RegExp('<Picture ' + keys.length + '> is the moment just before this shot').test(late.src.inputs.prompt),
+      '➕ Next keeps the clip before\'s last frame as its last picture after the first 30% (' + JSON.stringify([keys.length, fit && fit.class_type, src && src.class_type, late && late.src.inputs.prompt.slice(0, 300)]) + ')'); }
   ok(await page.evaluate(() => REEL.clips().length===2 && REEL.R().cur===1 && REEL.cur().kind==='next'), 'the new clip goes after it and is the current one');
   await finish();
   // back to clip 1 by dragging the wheel to the right

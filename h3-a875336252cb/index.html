@@ -2040,7 +2040,7 @@ function castText(txt, T, plain){ // a subject with no picture → its stand-in 
     if((castMoreT(c, T) || (nm && nd) || dressWords(c, T)) && !told.includes(c)) told.push(c); if(/(^|[.!?]\s*|\n\s*|\]\s*)$/.test(all.slice(0, off))) w = w.charAt(0).toUpperCase() + w.slice(1); return w; });
   // no picture: the description goes in up front, once ("The woman: long black hair, green eyes, …")
   if(told.length){ const lead = told.map(c => { const nm = leadName(c, T), N = nm.charAt(0).toUpperCase() + nm.slice(1), m0 = castMoreT0(c, T);
-      const dw = dressWords(c, T); return [m0 ? N + ': ' + m0 + '.' : '', noPicName(c, T) && !(T && T.noNude) && nudeOn(c, T) ? N + ' is nude.' : '', dw ? N + ' ' + dw + '.' : '', wildSents(c, T, nm)].filter(Boolean).join(' '); }).filter(Boolean).join(' ');
+      const dw = dressWords(c, T); return [m0 ? N + ': ' + m0 + '.' : '', (noPicName(c, T) || (T && T.ctxPic)) && !(T && T.noNude) && nudeOn(c, T) ? N + ' is nude.' : '', dw ? N + ' ' + dw + '.' : '', wildSents(c, T, nm)].filter(Boolean).join(' '); }).filter(Boolean).join(' ');
     const m = out.match(/^\s*\[Shot 1\]\s*/i); out = m ? m[0] + lead + ' ' + out.slice(m[0].length) : lead + ' ' + out; }
   if(plain){ const defs = Object.keys(pics).filter(n => new RegExp('<\\s*subject\\s*' + n + '\\s*>', 'i').test(out)).map(n => '<Subject ' + n + '> is ' + (castWho(castOf(n, fk, T)) || 'the subject') + ', as shown in ' + andList(pics[n]) + '.' + (castMoreT(castOf(n, fk, T), T) ? ' ' + castMoreT(castOf(n, fk, T), T).replace(/^./, x => x.toUpperCase()) + '.' : ''));
     if(defs.length) out = defs.join(' ') + ' ' + out; }
@@ -3464,19 +3464,29 @@ function pieceGraph(t, i, oi, names, X){ // X (🧵 seams in one job): {add, g, 
     if(t.h3) prompt = h3({imgs:t.imgs, firstPic:extraFirst ? imgs.length : 0, first:!!useFirst, last:!!useLast});
     else if(extraFirst) prompt = '<Picture ' + imgs.length + '> is the first frame of this shot. ' + prompt;
     if(!t.h3) prompt += poseLine(t.imgs, pc.start - LEAD(pc) / FPS, L / FPS);
+    // ➕ a carry-on with pictures (Reel "Pilgrim part 2" 2026-11-28: the clip before was her nude in a ship, her pictures show her dressed on
+    // a farm, and once the pictures came in at 30% of the steps all four options went back to the pictures' look and a new place): the clip
+    // before's last frame stays in as one more picture for the rest of the steps, named as the moment just before
+    const kf = !!(t.cont && +t.refLate > 0 && pc.ctx && i===0 && names[t.cont] && t.imgs.length && !extraFirst && imgs.length < 9 && !t.swap && oi.ImageFromBatch) ? (() => {
+      let cv = [add('LoadVideo', {file:names[t.cont]}), 0]; if(t.contCut) cv = [add('Video Slice', {video:cv, start_time:0, duration:t.contCut, strict_duration:false}), 0];
+      let fr = [add('ImageFromBatch', {image:[add('GetVideoComponents', {video:cv}), 0], batch_index:4095, length:1}), 0];
+      if(oi.ImageScale) fr = [add('ImageScale', {image:fr, upscale_method:'lanczos', width:w, height:h, crop:'center'}), 0]; return fr; })() : null, kN = imgs.length;
+    if(kf){ const kl = '<Picture ' + (kN + 1) + '> is the moment just before this shot, the last frame of the clip it carries on from: the shot starts from exactly this place, light, framing and look of every person in it (including what they wear or do not wear), and keeps them unless the words say they change.';
+      prompt = /subject_definitions:\s*\n/.test(prompt) ? prompt.replace(/subject_definitions:\s*\n/, m => m + kl + '\n') : kl + ' ' + prompt; }
     if(oi.MMH3FitReferences && (imgs.length || t.vids.length || t.auds.length)){
       // keeps every reference inside the 8 GB budget (the MMH3 Studio low-memory node): videos read at the size they're used
       const fi = {width:w, height:h, length:L, memory_budget:+S.f.budget || 45000, video_seconds:Math.max(0.2, Math.min(15, L / FPS)), image_size:'match', keyframes:(useFirst ? 1 : 0) + (useLast ? 1 : 0) + (pc.ctx ? 7 : 0) + (t.pins || []).length + (t.redo && t.redo.kp ? t.redo.kp.pins.length : 0), stop_above:72000};
       imgs.forEach((r, k) => { fi['image_' + (k + 1)] = useFirst ? img(r.id) : refPic(add, oi, names[r.id], r.id, w, h); });
+      if(kf) fi['image_' + (kN + 1)] = kf;
       t.vids.forEach((r, k) => { fi['video_' + (k + 1)] = [add('LoadVideo', {file:r.file || names[r.id]}), 0]; fi['video_' + (k + 1) + '_sound'] = !!r.sound; fi['video_' + (k + 1) + '_start'] = r.start != null ? +r.start + (t.swap && t.pieces.length > 1 ? Math.max(0, pc.start - LEAD(pc) / FPS) : 0) : r.follow ? Math.max(0, pc.start - LEAD(pc) / FPS) : 0; }); // (🔄 a swap's clip is read straight from the PC's output, from its own start)
       t.auds.forEach((r, k) => { fi['audio_' + (k + 1)] = [add('LoadAudio', {audio:names[r.id]}), 0]; });
       const fit = add('MMH3FitReferences', fi);
-      imgs.forEach((r, k) => { refs['ref_images.ref_image_' + k] = [fit, k]; });
+      imgs.forEach((r, k) => { refs['ref_images.ref_image_' + k] = [fit, k]; }); if(kf) refs['ref_images.ref_image_' + kN] = [fit, kN];
       t.vids.forEach((r, k) => { refs['ref_videos.ref_video_' + k] = [fit, 9 + k]; if(r.sound) refs['ref_video_audios.ref_video_audio_' + k] = [fit, 12 + k]; });
       // the fit node only counts standalone sounds; they go to MiniMax straight from their loaders
       t.auds.forEach((r, k) => { refs['ref_audios.ref_audio_' + k] = fi['audio_' + (k + 1)]; });
     } else {
-      imgs.forEach((r, k) => { refs['ref_images.ref_image_' + k] = useFirst ? img(r.id) : refPic(add, oi, names[r.id], r.id, w, h); });
+      imgs.forEach((r, k) => { refs['ref_images.ref_image_' + k] = useFirst ? img(r.id) : refPic(add, oi, names[r.id], r.id, w, h); }); if(kf) refs['ref_images.ref_image_' + kN] = kf;
       t.auds.forEach((r, k) => { refs['ref_audios.ref_audio_' + k] = [add('LoadAudio', {audio:names[r.id]}), 0]; });
     }
     if(t.swap) prompt = t.swap.text; // 🔄 the swap's own six-part prompt
