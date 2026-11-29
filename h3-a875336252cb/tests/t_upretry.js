@@ -50,11 +50,15 @@ const OTHER = ['MiniMaxH3ReferenceToVideo','MiniMaxH3MotionContextTrim','MiniMax
   await setUp(); await tick(); u = await U(); ok(u.stage==='done' && /left the queue/.test(u.err), 'after 2 tries it keeps the original and says why');
   await page.evaluate(() => H3.drawTakes && H3.drawTakes()); await page.waitForTimeout(300);
   ok(await page.evaluate(() => !!document.querySelector('[data-act="upretry"]')), 'the card has ↻ Regenerate again');
-  // an interrupt from somewhere else (a stop, not an error) also goes again; a real error doesn't
+  // ✋ (Jordan 2026-11-29: "if I cancel a job it doesn't retry") stopped in ComfyUI (interrupted) = her cancel, not sent again; a real error isn't either
   await page.evaluate(() => { H3.S.takes[0].upTries = 0; }); await setUp(); PCS[M].hist.GONE = {status:{status_str:'error', completed:false, messages:[['execution_interrupted', {}]]}, outputs:{}};
-  await tick(); u = await U(); ok(u.tries===1 && u.stage!=='done', 'a stop from elsewhere goes again');
+  await tick(); u = await U(); ok(u.tries===0 && u.stage==='done' && /^Cancelled on Main/.test(u.err) && await page.evaluate(() => H3.isCut(H3.S.takes[0])), '✋ a regenerate stopped in ComfyUI is a cancel, not sent again (' + u.err + ')');
+  // ✋ taken out of the queue while ComfyUI remembers an earlier job (no restart) = a cancel too
+  await page.evaluate(() => { const t = H3.S.takes[0]; delete t.cut; t.pieces[0].pid = 'Mold'; t.pieces[0].tq = Date.now() - 600e3; }); PCS[M].hist.Mold = {status:{status_str:'success', completed:true, messages:[]}, outputs:{}}; delete PCS[M].hist.GONE;
+  await setUp(); await tick(); u = await U(); ok(u.tries===0 && u.stage==='done' && /taken out of its queue/.test(u.err), '✋ a regenerate taken out of the queue is a cancel (' + u.err + ')');
+  delete PCS[M].hist.Mold; await page.evaluate(() => { delete H3.S.takes[0].cut; });
   await setUp(); PCS[M].hist.GONE = {status:{status_str:'error', completed:false, messages:[['execution_error', {exception_message:'Allocation on device'}]]}, outputs:{}};
-  await tick(); u = await U(); ok(u.stage==='done' && /Allocation/.test(u.err) && u.tries===1, 'a real error is not retried');
+  await tick(); u = await U(); ok(u.stage==='done' && /Allocation/.test(u.err) && u.tries===0, 'a real error is not retried');
   // her own Cancel stays cancelled
   await page.evaluate(() => { H3.S.takes[0].upTries = 0; }); await setUp(); delete PCS[M].hist.GONE; await page.evaluate(() => H3.cancelTake(H3.S.takes[0])); await tick(); u = await U();
   ok(u.stage==='done' && u.err==='Cancelled' && u.tries===0, 'her own Cancel is never sent again');
