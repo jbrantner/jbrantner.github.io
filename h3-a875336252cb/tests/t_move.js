@@ -68,6 +68,15 @@ const OTHER = ['MiniMaxH3ReferenceToVideo','MiniMaxH3MotionContextTrim','MiniMax
   // the running take never moves, even when it's the only one left
   PCS[R].line = PCS[R].line.slice(0, 2); await page.evaluate(ids => { H3.S.takes.forEach(t => { if(!t.pieces.some(p => ids.includes(p.pid)) && t.state==='working'){ t.state = 'done'; } }); }, PCS[R].line);
   const n5 = await page.evaluate(() => H3.rebalance()); ok(n5===0, 'a take already running stays put');
+  // 🔌 (2026-11-29) a take Main was making when it went off goes to Render after a few minutes; not before
+  { await page.evaluate(() => { H3.S.pcs[1].on = true; H3.S.f.where = 'both'; });
+    const id = await page.evaluate(M => { const t = H3.S.takes.find(t => t.state==='done') || H3.S.takes[0]; t.state = 'working'; t.upStage = null; t.pc = M; t.pieces.forEach((p, i) => { p.state = 'queued'; p.pid = 'Mgone' + i; }); return t.id; }, M);
+    const n6 = await page.evaluate(M => { H3.PC[M].online = false; localStorage.setItem('h3down', JSON.stringify({[M]:Date.now() - 60e3})); return H3.rescueDown(); }, M);
+    ok(n6===0, 'a PC off for only a minute keeps its take');
+    const n0 = PCS[R].line.length;
+    const n7 = await page.evaluate(M => { H3.PC[M].online = false; localStorage.setItem('h3down', JSON.stringify({[M]:Date.now() - 5 * 60e3})); return H3.rescueDown(); }, M);
+    const t = await page.evaluate(id => { const t = H3.S.takes.find(x => x.id===id); return {pc:t.pc, pids:t.pieces.map(p => p.pid), moved:t.moved}; }, id);
+    ok(n7===1 && t.pc===R && t.pids.every(p => /^R/.test(p)) && PCS[R].line.length===n0 + t.pids.length, '🔌 a take on a PC that has been off for 5 min is sent again to Render (' + JSON.stringify(t) + ')'); }
   await br.close(); srv.close();
   console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);
 })();
