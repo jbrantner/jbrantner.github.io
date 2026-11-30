@@ -483,31 +483,14 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   // 🧪 0.9 MP test (Jordan 2026-11-26): PRISM PIKA alone, 1280×704, sent only to Main; off again = back to normal
   { await engF().evaluate(() => { const S = H3.S; if(!S.pcs.some(p => p.name==='Main')) S.pcs.push({name:'Main', url:'http://main.test', on:true, speed:1}); });
     for(let i = 0; i < 30; i++){ if(await engF().evaluate(() => H3Engine.pcs().every(p => p.online))) break; await page.waitForTimeout(500); }
-    await engF().evaluate(() => H3Engine.setLook({test:true}));
-    const both = await engF().evaluate(() => H3Engine.look()); ok(both.test && !both.testPc && both.testUrl==='both', '🧪 on = both PCs by default');
-    await engF().evaluate(() => H3Engine.setLook({testPc:'http://main.test'}));
-    const lk = await engF().evaluate(() => H3Engine.look());
-    const sA = sent.length, tid = await engF().evaluate(async () => { const r = await H3Engine.make({words:'Mia waves at the camera', who:[], n:1, aspect:'16:9'}); return r.ids ? r.ids[0] : JSON.stringify(r); });
+    // (Jordan 2026-11-30: "Turn test off as an option I don't ever use it") the switch is gone, and an old saved "on" does nothing
+    await engF().evaluate(() => { H3.S.reelTest = {on:true, pc:'both', v:2}; });
+    const tid2 = await engF().evaluate(async () => { const r = await H3Engine.make({words:'Mia waves at the camera', who:[], n:1, aspect:'16:9'}); return r.ids ? r.ids[0] : JSON.stringify(r); });
     await page.waitForTimeout(2500);
-    const gs = sent.slice(sA).filter(x => x.g), tt = await engF().evaluate(id => { const t = H3.S.takes.find(x => x.id===id) || {}; return {w:t.w, h:t.h, pc:t.pc, fin:t.fin}; }, tid);
-    const unets = gs.flatMap(x => nodes(x.g, 'UNETLoader').map(n => n.inputs.unet_name));
-    ok(lk.test && lk.testPc==='Main', '🧪 test switch on, Main named (' + JSON.stringify(lk) + ')');
-    ok(gs.length && gs.every(x => x.host==='main.test'), '🧪 test job goes only to Main (' + gs.map(x => x.host).join(',') + ')');
-    ok(tt.w===1280 && tt.h===704 && !tt.fin, '🧪 1280×704, no vanilla stage (' + JSON.stringify(tt) + ')');
-    ok(unets.length && unets.every(u => /prismPIKA/.test(u)), '🧪 PRISM PIKA only (' + unets.join(',') + ')');
-    await engF().evaluate(() => H3Engine.setLook({test:false}));
-    const sB = sent.length, tid2 = await engF().evaluate(async () => { const r = await H3Engine.make({words:'Mia waves at the camera', who:[], n:1, aspect:'16:9'}); return r.ids ? r.ids[0] : JSON.stringify(r); });
-    await page.waitForTimeout(2500);
-    const t2 = await engF().evaluate(id => { const t = H3.S.takes.find(x => x.id===id) || {}; return {w:t.w, h:t.h, fin:!!t.fin}; }, tid2);
-    ok(t2.w < 1000 && t2.fin, '🧪 off: back to the normal size and vanilla → PIKA (' + JSON.stringify(t2) + ')');
-    { await page.evaluate(() => setSheet()); await page.click('#stT'); const on = await engF().evaluate(() => H3Engine.look().test), txt = await page.evaluate(() => document.querySelector('#stT').textContent);
-      await page.click('#stT'); const off = await engF().evaluate(() => H3Engine.look().test); await page.evaluate(() => closeSheet());
-      ok(on && !off && /On/.test(txt), '🧪 ⚙ switch turns the test on and off');
-      await engF().evaluate(() => H3Engine.setLook({test:true, testPc:'both'})); const sC = sent.length;
-      await engF().evaluate(async () => { await H3Engine.make({words:'Mia waves', who:[], n:2, aspect:'16:9'}); }); await page.waitForTimeout(2500);
-      const hs = [...new Set(sent.slice(sC).filter(x => x.g).map(x => x.host))], wh = await engF().evaluate(() => H3.S.f.where);
-      ok(wh==='both' && hs.length >= 1, '🧪 both PCs: not pinned (sent to ' + hs.join(',') + ', where ' + wh + ')');
-      await engF().evaluate(() => H3Engine.setLook({test:false})); }
+    const tt = await engF().evaluate(id => { const t = H3.S.takes.find(x => x.id===id) || {}; return {w:t.w, h:t.h, fin:!!t.fin, left:!!H3.S.reelTest, test:H3Engine.look().test}; }, tid2);
+    ok(tt.w < 1000 && tt.fin && !tt.left && !tt.test, '🧪 old test switch ignored and cleared: normal size and vanilla → PIKA (' + JSON.stringify(tt) + ')');
+    { await page.evaluate(() => setSheet()); const has = await page.evaluate(() => !!document.querySelector('#stT') || /0\.9 MP/.test(document.body.textContent)); await page.evaluate(() => closeSheet());
+      ok(!has, '🧪 no 0.9 MP test in ⚙'); }
     // 🎛 (Jordan 2026-11-27) PRISM PIKA picked in ⚙ with the test off: ↻ Redo of a MiniMax → PIKA clip stays on PIKA alone, at the usual size
     { const r = await engF().evaluate(async id => { const P = H3Engine.models().find(x => /PIKA$/.test(x.label)); H3Engine.setLook({model:P.key}); const lk = H3Engine.look().model;
         const x = await H3Engine.again({take:id, words:'Mia waves', n:1}), y = await H3Engine.make({words:'Mia waves', who:[], n:1, aspect:'16:9'});
