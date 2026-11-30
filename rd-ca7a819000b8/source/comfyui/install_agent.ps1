@@ -8,6 +8,8 @@ New-Item -ItemType Directory -Force $dir | Out-Null
 $agent = Join-Path $dir 'render_deck_agent.py'
 Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/jbrantner/jbrantner.github.io/main/rd-ca7a819000b8/source/comfyui/render_deck_agent.py' -OutFile $agent
 Write-Host "Agent saved to $agent"
+# closes other apps (Steam, games, launchers) when the app Starts/Restarts ComfyUI; keeps Chrome, Claude, Dropbox...
+Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/jbrantner/jbrantner.github.io/main/rd-ca7a819000b8/source/comfyui/close_apps_for_comfy.ps1' -OutFile (Join-Path $dir 'close_apps_for_comfy.ps1')
 
 # Comfy Desktop's own Python runs it (pythonw: no window). The agent only uses Python's standard library.
 $py = Get-ChildItem "$env:LOCALAPPDATA\Comfy-Desktop\ComfyUI-Installs\*\ComfyUI\.venv\Scripts\pythonw.exe", "$env:LOCALAPPDATA\Comfy-Desktop\ComfyUI-Installs\*\standalone-env\pythonw.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
