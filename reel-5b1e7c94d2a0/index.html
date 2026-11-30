@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="reel-build" content="2026-11-30-9">
+<meta name="reel-build" content="2026-11-30-10">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#111217">
@@ -1394,7 +1394,9 @@ let KEEP = null; document.addEventListener('click', e => { const b = e.target.cl
 const FIN_LV = [[0.6, 'Light'], [0.75, 'Medium'], [0.9, 'Strong'], [0.95, 'Stronger'], [1, 'All new']];
 const LV_N = {0.95:'Stronger starts deeper in the redraw than Strong, so colours, faces and textures change more; the layout still mostly stays.', 1:'✨ All new keeps nothing of the video: each clip is drawn fresh from its acting (🦴 Keep the acting is always on for it), your pictures and words, carrying on from the clip before. Props and the set get redrawn too, so they can change, as in 🧬 Restyle.'};
 function lvWire(k, o){ const nt = () => { const n = $('#' + k + 'LvN'); if(n) n.textContent = LV_N[o.den] || ''; }; nt();
-  $$('#' + k + 'Lv button').forEach(b => b.onclick = () => { o.den = +b.dataset.v; $$('#' + k + 'Lv button').forEach(x => x.classList.toggle('on', x===b)); nt();
+  // (Jordan 2026-11-30: "I select medium strength and it defaults to stronger") the pick is kept the moment she taps it, so ▶ Run it all,
+  // a reopened sheet and every later ✨ use it, not only a tap on ✨ Upscale
+  $$('#' + k + 'Lv button').forEach(b => b.onclick = () => { o.den = +b.dataset.v; S.finDen = o.den; save(); $$('#' + k + 'Lv button').forEach(x => x.classList.toggle('on', x===b)); nt();
     if(o.den >= 0.99 && !S.upAct){ S.upAct = true; save(); const cb = $('#' + k + 'Act'); if(cb) cb.checked = true; const bx = $('#' + k + 'ActB'); if(bx) bx.hidden = false; } }); }
 // 🎨 (Jordan 2026-11-26: "I never ever have the upscale Lora turned on so we could try turning that off permanently and having an optional
 // style Lora"): the Open-H3 Regenerate LoRA is always off in ✨ passes (lstr 0); the pass can take its own style LoRAs (S.upSl), on top of the clip's own LoRAs
@@ -1469,23 +1471,41 @@ function pipeHtml(){ const on = pipeOn(), run = pipeRun(R());
     <div id="ppSteps" style="margin-top:6px">${PIPE_ST.map(([k, l, d]) => `<label style="display:flex;gap:10px;align-items:flex-start;margin-top:8px;text-align:left;cursor:pointer"><input type="checkbox" data-pp="${k}" ${on[k] ? 'checked' : ''} ${run ? 'disabled' : ''} style="margin-top:3px;flex:none"><span style="flex:1;min-width:0"><span style="font-weight:700">${l}</span><span class="note" style="display:block;margin-top:1px">${d}</span></span></label>`).join('')}</div>
     <button class="big pri" id="ppGo" style="width:100%;margin-top:10px">${run ? '■ Stop the run' : '▶ Run the ticked steps'}</button><div id="ppSt" class="note" style="margin-top:6px">${esc(pipeText())}</div>`; }
 function pipeWire(){ $$('#ppSteps input').forEach(b => b.onchange = () => { S.pipe = Object.assign(pipeOn(), {[b.dataset.pp]:b.checked}); save(); });
-  if($('#ppGo')) $('#ppGo').onclick = () => { const r = R(); if(pipeRun(r)){ r.pipe.state = 'stopped'; save(); toast('■ Run it all stopped (anything already in a PC\'s line still finishes)', 5000); finalSheet(); return; } if(pipeStart()) finalSheet(); }; }
+  if($('#ppGo')) $('#ppGo').onclick = () => { const r = R(); if(pipeRun(r)){ pipeStop(r).then(n => { toast('■ Run it all stopped' + (n ? ': ' + n + ' job' + (n===1 ? '' : 's') + ' taken off the PCs' : '') + '. Nothing else will start.', 6000); finalSheet(); }); return; } if(pipeStart()) finalSheet(); }; }
 function pipeStart(){ const r = R(), on = pipeOn(), steps = PIPE_ST.map(x => x[0]).filter(k => on[k]);
   if(!steps.length){ toast('Tick at least one step'); return false; } if(pipeRun(r)){ toast('▶ A run is already going on this reel'); return false; }
   if(!clips().some(c => doneOf(c.pick))){ toast('Every clip needs a finished option picked first'); return false; }
   if(steps[0]!=='exp' && steps[0]!=='k4' && pipeBusy(r)){ toast('Wait for what this reel is already making to finish first', 5000); return false; }
   if(steps[0]==='k4' && !(r.exp && r.exp.state==='done')){ toast('⬇ Export the reel first, or tick ⬇ Export too', 5000); return false; }
   r.pipe = {steps, i:0, state:'run', sub:'', err:'', t0:Date.now()}; save(); toast('▶ Running ' + steps.length + ' step' + (steps.length===1 ? '' : 's') + '. You can lock the phone: 🌙 Render carries it on.', 6000); setTimeout(pipeTick, 50); return true; }
+// ■ Stop (Jordan 2026-11-30: "I hit cancel the run on the full final step and it just started the blending seams"): stopping halts the whole
+// chain. Every job the run sent that is still waiting or running is taken off its PC (smoothings, ✨ upscales, 🎭 face passes, 🧵 seams,
+// ⬇ export, 📺 finish), nothing queued after it starts, and a clip whose stopped ✨ option was picked goes back to what it had.
+async function pipeStop(r){ const P = r.pipe; if(!P) return 0; P.state = 'stopped'; P.sub = ''; save();
+  const ids = new Set(), add = id => { if(id && info(id).state==='working') ids.add(id); };
+  (P.sm || []).forEach(x => add(x.id)); (P.made || []).forEach(add);
+  if(P.ufx && r.ufx){ r.ufx.items.forEach(x => { add(x.up); add(x.fx); if(x.st!=='done'){ x.st = 'done'; x.res = null; } }); r.ufx.told = true; }
+  if(P.seamOwn && r.seam && /wait|A|B/.test(r.seam.state || '')){ (r.seam.jobs || []).forEach(j => add(j.id)); r.seam.state = 'failed'; r.seam.err = 'Stopped'; }
+  let n = 0; const x = r.exp; if(P.expSent && x && x.state==='working'){ n++; try{ await fetch(x.pc + '/renderdeck/h3export/cancel', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id:x.id})}); }catch(e){} x.state = 'failed'; x.error = 'Stopped'; clearTimeout(EXPT); }
+  if(P.k4Sent && r.k4 && r.k4.state==='working'){ n++; await k4Stop(); }
+  for(const id of ids){ try{ await E.stop(id); }catch(e){} n++; }
+  for(const c of r.clips){ for(const id of ids){ if(!c.takes.includes(id)) continue; const m = (c.meta || {})[id] || {};
+      if(c.pick===id){ const back = m.src && c.takes.includes(m.src) ? m.src : m.same && c.takes.includes(m.same) ? m.same : null;
+        if(back){ c.pick = back; if(m.fin && !m.whole){ c.in = m.srcIn || 0; c.out = m.srcOut != null ? m.srcOut : null; } if(m.fin){ c.up = isUp(c, back); if(!c.up) delete c.upPx; } } }
+      c.takes = c.takes.filter(t => t!==id); if(c.pick===id){ c.pick = null; autoPick(c); } } }
+  { const U = usedIds(); E.forget && E.forget([...ids].filter(id => !U.has(id))); } save(); VSIG = ''; refresh(); return n; }
 // still being made on this reel: a picked option, a 🎭 face pass, a seam blend, or an ⬆ after an edit
 const pipeBusy = r => ufxBusy(r) || !!(r.seam && /wait|A|B/.test(r.seam.state || '')) || r.clips.some(c => c.pick && !/done|failed|gone/.test(info(c.pick).state))
   || r.clips.some(c => Object.values(c.meta || {}).some(m => m && m.upAfter && !m.upAfter.sent));
 let PIPEB = false;
 async function pipeTick(){ if(PIPEB || !E || !READY) return; const r = R(), P = r && r.pipe; if(!pipeRun(r)) return; PIPEB = true;
-  const fail = e => { P.state = 'failed'; P.err = e; save(); toast('⚠ Run it all: ' + e, 7000); }, next = () => { P.i++; P.sub = ''; if(P.i >= P.steps.length){ P.state = 'done'; toast('✓ Run it all finished', 6000); } save(); };
+  const off = () => P.state!=='run' || r.pipe!==P; // (■ stopped while this tick was waiting on a PC)
+  const fail = e => { if(off()) return; P.state = 'failed'; P.err = e; save(); toast('⚠ Run it all: ' + e, 7000); }, next = () => { if(off()) return; P.i++; P.sub = ''; if(P.i >= P.steps.length){ P.state = 'done'; toast('✓ Run it all finished', 6000); } save(); };
   try{ const k = P.steps[P.i];
     if(k==='sm'){
       if(!P.sm){ const cs = clips().filter(c => doneOf(c.pick)); P.sm = []; save(); let n = 0;
         let why = ''; for(const c of cs){ const from = c.pick, ids = await send(document.createElement('button'), async () => { const x = await E.smooth({take:from, n:1}); if(x && x.err) why = x.err; return x; }, '🪄 Smoothing clip ' + (r.clips.indexOf(c) + 1));
+          if(off()){ if(ids && ids[0]){ try{ await E.stop(ids[0]); }catch(e){} } return; }
           if(!ids || !ids[0]){ P.sm.push({cid:c.id, from, id:null}); continue; } n++;
           // (an upscaled pick that gets smoothed comes back at the base size: with ✨ ticked the run upscales it next, else ⬆ after an edit does)
           addTakes(c, [ids[0]], Object.assign({}, (c.meta || {})[from] || {}, {fin:false, src:null, same:from, upAfter:P.steps.includes('up') ? null : upAfterOf(c)}), wordsOf(c, from));
@@ -1499,17 +1519,18 @@ async function pipeTick(){ if(PIPEB || !E || !READY) return; const r = R(), P = 
     if(k==='up'){
       if(!P.upSent){ if(pipeBusy(r)){ P.sub = 'waiting for the clips to finish'; save(); return; } P.upSent = true; save();
         const ok = clips().filter(c => doneOf(c.pick)); if(!ok.length){ fail('no clip has a finished option'); return; }
-        if(!await finSend(ok, S.finDen || 0.9, upLook(), P.steps.includes('seam'))){ fail('the ✨ upscale wasn\'t sent'); return; } if(P.steps.includes('seam')) P.seamSent = true; save(); return; }
+        const was = new Map(ok.map(c => [c.id, c.pick])); if(!await finSend(ok, S.finDen || 0.9, upLook(), false)){ fail('the ✨ upscale wasn\'t sent'); return; }
+        P.made = ok.filter(c => c.pick!==was.get(c.id)).map(c => c.pick); P.ufx = !!r.ufx && ufxBusy(r); if(off()){ await pipeStop(r); return; } save(); return; }
       if(pipeBusy(r)){ const cs = clips(), d = cs.filter(c => doneOf(c.pick)).length; P.sub = d + ' of ' + cs.length + ' clips ready'; save(); return; } next(); return; }
     if(k==='seam'){
-      if(!P.seamSent){ if(pipeBusy(r)){ P.sub = 'waiting for the clips to finish'; save(); return; } P.seamSent = true; save(); if(!seamStart(true)){ P.note = 'no seams to blend'; next(); } return; }
+      if(!P.seamSent){ if(pipeBusy(r)){ P.sub = 'waiting for the clips to finish'; save(); return; } P.seamSent = true; save(); if(!seamStart(true)){ P.note = 'no seams to blend'; next(); } else P.seamOwn = true; save(); return; }
       if(pipeBusy(r)){ P.sub = seamText(); save(); return; } next(); return; }
     if(k==='exp'){
-      if(!P.expSent){ if(pipeBusy(r)){ P.sub = 'waiting for the clips to finish'; save(); return; } P.expSent = true; delete r.exp; delete r.k4; save(); await expGo(); if(!r.exp){ fail('the export wasn\'t sent'); return; } return; }
+      if(!P.expSent){ if(pipeBusy(r)){ P.sub = 'waiting for the clips to finish'; save(); return; } P.expSent = true; delete r.exp; delete r.k4; save(); await expGo(); if(off()){ await pipeStop(r); return; } if(!r.exp){ fail('the export wasn\'t sent'); return; } return; }
       const x = r.exp; if(!x){ fail('the export was lost'); return; } if(x.state==='working'){ P.sub = x.total ? Math.round(100 * x.done / x.total) + '%' : ''; if(!EXPT) expPoll(); save(); return; }
       if(x.state==='done' && x.file){ next(); return; } fail('the export didn\'t finish: ' + (x.error || x.state)); return; }
     if(k==='k4'){
-      if(!P.k4Sent){ P.k4Sent = true; delete r.k4; save(); await k4Go(); if(!r.k4){ fail('📺 Finish wasn\'t sent'); return; } return; }
+      if(!P.k4Sent){ P.k4Sent = true; delete r.k4; save(); await k4Go(); if(off()){ await pipeStop(r); return; } if(!r.k4){ fail('📺 Finish wasn\'t sent'); return; } return; }
       const K = r.k4; if(!K){ fail('📺 Finish was lost'); return; } if(K.state==='working'){ P.sub = (K.total ? Math.round(100 * K.done / K.total) + '%' : '') + (K.note ? ' · ' + K.note : ''); if(!K4T) k4Poll(); save(); return; }
       if(K.state==='done' && K.file){ next(); return; } fail('📺 Finish didn\'t work: ' + (K.err || K.state)); return; }
     fail('unknown step ' + k); }
@@ -1778,7 +1799,13 @@ function expDraw0(){ const el = $('#fnExpS'), x = R().exp; if(!el) return; if(!x
     $('#fnSave').onclick = async () => { try{ if(!EXPB || EXPB.k!==x.file.filename){ toast('Getting the video…'); const r = await fetch(expUrl(x)); EXPB = {k:x.file.filename, b:await r.blob()}; }
       const f = new File([EXPB.b], x.file.filename, {type:'video/mp4'}); if(navigator.canShare && navigator.canShare({files:[f]})) await navigator.share({files:[f]}); else { const a = document.createElement('a'); a.href = URL.createObjectURL(EXPB.b); a.download = x.file.filename; a.click(); } }
       catch(e){ if(e && e.name==='NotAllowedError') toast("It's on the phone now: tap 📲 Save again"); else if(e && e.name!=='AbortError') toast("Couldn't save it: " + e.message); } }; return; }
-  el.innerHTML = `<div class="note" style="margin-top:8px;color:var(--bad)">⬇ The export didn't finish: ${esc(x.error || x.state)}</div>`; }
+  el.innerHTML = `<div class="note" style="margin-top:8px;color:var(--bad)">⬇ The export didn't finish: ${esc(expWhy(x))}</div>`; }
+// (Jordan 2026-11-30, Pilgrim part 2: "h3_…_s1zp_up_00001_.mp4 is not in the output folder") a picked option whose video is gone from the PCs
+// is named by its clip, so she knows which clip to re-pick or make again, instead of a file name
+function expWhy(x){ const e = String(x.error || x.state || ''), m = /^(\S+\.(?:mp4|webm|mov|mkv)) is not in the output folder/.exec(e); if(!m) return e;
+  const n = clips().map((c, i) => { const I = info(c.pick); return I && I.file && I.file.filename===m[1] ? i + 1 : 0; }).filter(Boolean); if(!n.length) return e;
+  const w = n.length===1 ? 'clip ' + n[0] : 'clips ' + n.slice(0, -1).join(', ') + ' and ' + n[n.length - 1];
+  return w.replace(/^./, x => x.toUpperCase()) + ': the picked option has no video on the PCs any more (' + m[1] + ' is missing from the shared output folder). Pick another option of ' + w + ' (or make it again), then export again.'; }
 // 📺 Finish (Jordan 2026-11-29, Pilgrim: "go ahead and bring back RIFE and ESRGAN"): H3 Deck's 📺 4K 60 finish, run on the exported reel.
 // The helper's /renderdeck/h3finish (already on both PCs) makes <export>_4K.mp4 next to it, one frame at a time: RIFE paints the new
 // frames between the 24 fps ones (hard cuts are never blended), then Real-ESRGAN (anime or real-photo model) sizes it up, written as
@@ -2110,6 +2137,6 @@ else { // the phone
     if(j && j.by==='worker' && +j.t > HIDE_AT && j.ls && j.ls[KEY]){ try{ sessionStorage.setItem('reel_adopt', u); }catch(e){} location.reload(); return; }
     holdAll(false); RUNOK = !!await rpost(u + '/renderdeck/h3run/beat', {who:'phone', want:reelWork(), farm:u}); }); }
 if((() => { try{ const a = sessionStorage.getItem('reel_adopted'); sessionStorage.removeItem('reel_adopted'); return a; }catch(e){ return null; } })()) setTimeout(() => toast('🌙 Picked up where Render left off', 5000), 1500);
-window.REEL = {pipeTick, pipeStart, pipeBusy, pipeBusy0:() => PIPEB, finSend, expGo, k4Go, castOf:() => castOf(), folders, mergeReels, modeArgs, inOf, reelWork, gradeSheet, pushRun, holdAll, RHOLD:() => RHOLD, seamTick, seamStart, pairTick, upAfterTick, loopReel, loopTick, seamGroups, setTab, S:() => S, R, cur, clips, go, info:id => info(id), redoPlan, addClip, refresh, E:() => E, TH:() => TH, addTakes, reup:reupTick, isUp, saveTh, flushUndo, chainTick, ufxTick, ufxFaces, faceAssign, faceWho, fapi};
+window.REEL = {expWhy, pipeTick, pipeStart, pipeStop, pipeBusy, pipeBusy0:() => PIPEB, finSend, expGo, k4Go, castOf:() => castOf(), folders, mergeReels, modeArgs, inOf, reelWork, gradeSheet, pushRun, holdAll, RHOLD:() => RHOLD, seamTick, seamStart, pairTick, upAfterTick, loopReel, loopTick, seamGroups, setTab, S:() => S, R, cur, clips, go, info:id => info(id), redoPlan, addClip, refresh, E:() => E, TH:() => TH, addTakes, reup:reupTick, isUp, saveTh, flushUndo, chainTick, ufxTick, ufxFaces, faceAssign, faceWho, fapi};
 </script>
 </body></html>

@@ -413,7 +413,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
         const x = await page.evaluate(() => { const P = REEL.R().pipe; return {i:P.i, st:P.state, err:P.err}; }); if(!seen.includes(x.i)) seen.push(x.i); st = x.st; if(x.st!=='run') break; }
       const fin = await page.evaluate(() => REEL.clips().every(c => ((c.meta || {})[c.pick] || {}).fin || ((c.meta || {})[c.pick] || {}).seam));
       // ✨ was made from the smoothed option where the smoothing finished, from the original where it failed (the clip keeps what it had)
-      const srcs = await page.evaluate(sp => REEL.clips().map((c, i) => { const x = sp[i], m = (c.meta || {})[c.pick] || {}, ok = REEL.info(x.id).state==='done'; return {ok, src:m.src, good:m.src===(ok ? x.id : x.from)}; }), smP);
+      const srcs = await page.evaluate(sp => REEL.clips().map((c, i) => { const x = sp[i], m = (c.meta || {})[c.pick] || {}, ok = REEL.info(x.id).state==='done'; return {ok, src:m.src, id:x.id, from:x.from, pick:c.pick, takes:c.takes, good:m.src===(ok ? x.id : x.from)}; }), smP);
       ok(srcs.every(x => x.good) && srcs.some(x => x.ok), '▶ ✨ upscales each clip\'s smoothed option (or the original where a smoothing failed) (' + JSON.stringify(srcs) + ')');
       const P = await page.evaluate(() => REEL.R().pipe), sz = await page.evaluate(() => REEL.R().seam && REEL.R().seam.state);
       ok(st==='done' && seen[0]===0 && seen[1]===1 && seen[seen.length - 1]===5 && seen.every((x, i) => !i || x > seen[i - 1]) && fin && sz==='done' && exps.length===nE + 1 && k4s.length===nK + 1,
@@ -423,6 +423,24 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
       await page.click('#ppGo'); for(let k = 0; k < 10; k++){ await page.waitForTimeout(800); await page.evaluate(() => REEL.pipeTick()); if(await page.evaluate(() => REEL.R().pipe.state!=='run')) break; }
       const P2 = await page.evaluate(() => REEL.R().pipe);
       ok(P2.state==='done' && P2.steps.join()==='exp,k4' && exps.length===nE + 2 && k4s.length===nK + 2, '▶ only the ticked steps run (export + finish) (' + JSON.stringify({s:P2.state, steps:P2.steps, err:P2.err}) + ')');
+      // ✨ How strong is kept on tap (Jordan 2026-11-30: picked Medium, it went back to Stronger)
+      { const d0 = await page.evaluate(() => REEL.S().finDen); await page.evaluate(() => { REEL.S().finDen = 0.95; }); await page.click('[data-close]'); await page.waitForTimeout(300); await page.click('#finBtn'); await page.waitForTimeout(300);
+        await page.click('#fnLv button[data-v="0.75"]'); await page.click('[data-close]'); await page.waitForTimeout(300); await page.click('#finBtn'); await page.waitForTimeout(300);
+        const y = await page.evaluate(() => ({den:REEL.S().finDen, on:(document.querySelector('#fnLv button.on') || {}).textContent}));
+        ok(y.den===0.75 && y.on==='Medium', '✨ How strong: Medium stays picked without tapping ✨ Upscale (' + JSON.stringify(y) + ')');
+        await page.evaluate(d => { if(d==null) delete REEL.S().finDen; else REEL.S().finDen = d; }, d0); await page.click('[data-close]'); await page.waitForTimeout(300); await page.click('#finBtn'); await page.waitForTimeout(300); }
+      { const y = await page.evaluate(() => { const c = REEL.clips()[1], f = REEL.info(c.pick).file.filename; return REEL.expWhy({state:'failed', error:f + ' is not in the output folder (yet: Dropbox may still be copying it)'}); });
+        ok(/^Clips? (\d+, )*(\d+ and )?\d*\b2\b.*: the picked option has no video/.test(y) || /^Clip 2: the picked option has no video/.test(y), '⬇ a missing video in the export names its clip (' + y + ')'); }
+      // ■ Stop during ✨ (Jordan 2026-11-30: stopping on the final step started the seams): the ✨ jobs come off the PCs, the picks go back, no 🧵
+      { await page.evaluate(() => { REEL.S().pipe = {sm:false, up:true, seam:true, exp:true, k4:true}; REEL.R().seam = null; }); await page.click('[data-close]'); await page.waitForTimeout(300); await page.click('#finBtn'); await page.waitForTimeout(300);
+        const p0 = await page.evaluate(() => REEL.clips().map(c => c.pick)), nE2 = exps.length;
+        await page.click('#ppGo'); for(let k = 0; k < 20; k++){ await page.waitForTimeout(500); if(await page.evaluate(() => { const P = REEL.R().pipe; return !!(P.made && P.made.length) && !REEL.pipeBusy0(); })) break; }
+        const made = await page.evaluate(() => (REEL.R().pipe.made || []).map(id => REEL.info(id).state)), sz0 = await page.evaluate(() => REEL.R().seam && REEL.R().seam.state);
+        await page.click('#ppGo'); await page.waitForTimeout(1500);
+        for(let k = 0; k < 4; k++){ await finish(); await page.evaluate(async () => { await REEL.pipeTick(); await REEL.seamTick(); await REEL.ufxTick(); }); await page.waitForTimeout(500); }
+        const y = await page.evaluate(p0 => { const r = REEL.R(), P = r.pipe; return {st:P.state, i:P.i, back:REEL.clips().every((c, i) => c.pick===p0[i]), gone:(P.made || []).every(id => !REEL.clips().some(c => c.takes.includes(id))), seam:r.seam && r.seam.state, txt:document.querySelector('#ppGo').textContent}; }, p0);
+        ok(made.length && made.every(x => x==='working') && !sz0 && y.st==='stopped' && y.i===0 && y.back && y.gone && !y.seam && exps.length===nE2 && /Run the ticked/.test(y.txt),
+          '■ Stop during ✨ halts the run: its ✨ jobs are taken off, the clips keep what they had, no 🧵 seams or export start (' + JSON.stringify({made, sz0, y, e:exps.length - nE2}) + ')'); }
       await page.evaluate(b => { delete REEL.S().pipe; const r = REEL.R(); r.pipe = null; r.seam = null; REEL.clips().forEach((c, i) => { c.pick = b[i].pick; c.in = b[i].in; c.out = b[i].out; c.up = b[i].up; if(b[i].upPx==null) delete c.upPx; else c.upPx = b[i].upPx; }); REEL.refresh(); }, cs0); await page.click('[data-close]'); await page.waitForTimeout(300); await page.click('#finBtn'); await page.waitForTimeout(300); }
     // the first clip's PC is off: the other (reachable) PC joins them, since both share the Dropbox output folder
     { const x = await page.evaluate(async () => { const E = REEL.E(), p0 = REEL.info(REEL.clips()[0].pick).pcUrl, old = E.pcs;
