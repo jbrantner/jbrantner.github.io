@@ -164,5 +164,5 @@ Test: `tests/t_pcoff.js`.
 - With Split the work on and Main reachable, these ✨ clips go to the front of Render's line (`lineFront`) and each waits until the one before is queued, so the chain stays in order.
 - 🧵 Seams go out as soon as both clips of a join are upscaled (round 1: joins 1-2, 3-4…); round 2 (2-3, 4-5…) once the round 1 joins on either side are back. Failures retried once, then skipped.
 - ⬇ Export goes to the finishing PC when Split the work is on (build 2026-11-30-13).
-- 📺 Finish still runs as one job on one PC (splitting it at the cuts needs a helper change).
+- 📺 Finish split at a cut (build 2026-11-30-14, helper `fin_run(a, b, audio)` + `/renderdeck/h3finjoin`): with Split the work on, both PCs on and online and both helpers new enough (`GET /renderdeck/h3finjoin?probe=1`), a film with a cut ≥ 3 s from each end is finished in two stretches split at the cut nearest the middle (⬇ export stores `exp.cuts` / `exp.secs`): the finishing PC does the first (`_4K_p0.mp4`), the other PC the second (`_4K_p1.mp4`), no sound; then the finishing PC joins them (packets end to end when both were encoded alike, else encoded once more) with the film's sound into `_4K.mp4`. A failed half stops the other; ✕ Stop stops both. Otherwise one whole finish as before. Test `tests/t_k4split.js`.
 - Test: the 🏭 checks in `tests/t_reel.js`.

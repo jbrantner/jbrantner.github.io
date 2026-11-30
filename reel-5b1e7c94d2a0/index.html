@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="reel-build" content="2026-11-30-13">
+<meta name="reel-build" content="2026-11-30-14">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#111217">
@@ -1847,17 +1847,17 @@ function linkSheet(){ const i = curI(), c = cur(); if(!c || !doneOf(c.pick)) ret
     if(!ids) return; const m0 = {}; Object.entries((c.meta || {})[pick] || {}).forEach(([k, v]) => { if(!LINK_DROP.includes(k)) m0[k] = v; });
     c.look = cl(L); addTakes(c, ids, Object.assign(m0, {after:P ? P.pick : null, before:N ? N.pick : null, relink:pick, look:cl(L)}), wordsOf(c, pick)); pickOpt(c, ids[0]); VSIG = ''; save(); refresh(); }; }
 // ⬇ Export (the PC helper's /renderdeck/h3export, as Films uses): R().exp = {id, pc, state, done, total, file}
-async function expGo(){ const cs = clips(); let at = 0, W = 0, H = 0; const out = [];
+async function expGo(){ const cs = clips(); let at = 0, W = 0, H = 0; const out = [], cuts = [];
   if(cs.some(c => !doneOf(c.pick) || !info(c.pick).file)){ toast('Every clip needs a finished option picked first'); return; }
   // ⏱ every clip's real length first, so a video that came back shorter than asked isn't padded with its last frame (a freeze)
   await Promise.all(cs.map(c => probeReal(c.pick))); INFO = {};
   for(const c of cs){ const I = info(c.pick); if(I.state!=='done' || !I.file){ toast('Every clip needs a finished option picked first'); return; } const a = inOf(c), b = endOf(c); if(b - a < 0.05) continue;
-    out.push({filename:I.file.filename, subfolder:I.file.subfolder, in:a, out:b, at, track:0}); at += b - a; const d = Math.sqrt(I.px || 0) || 0; if((I.px || 0) > W * H){ const r = (I.w && I.h) ? I.w / I.h : 16 / 9; H = Math.round(Math.sqrt(I.px / r)); W = Math.round(H * r); } }
+    if(at > 0 && isCut(c)) cuts.push(at); /* (🏭 where 📺 Finish may split the film over both PCs) */ out.push({filename:I.file.filename, subfolder:I.file.subfolder, in:a, out:b, at, track:0}); at += b - a; const d = Math.sqrt(I.px || 0) || 0; if((I.px || 0) > W * H){ const r = (I.w && I.h) ? I.w / I.h : 16 / 9; H = Math.round(Math.sqrt(I.px / r)); W = Math.round(H * r); } }
   // (both PCs share the Dropbox output folder, so a reachable PC can join clips the other one made)
   const P = E && E.pcs ? E.pcs() : [], p0 = info(cs[0].pick).pcUrl, on = u => P.some(p => p.url===u && p.online && p.on!==false), RL = E && E.roles ? E.roles() : null, pc = RL && RL.active && on(RL.fin) ? RL.fin : on(p0) ? p0 : (P.find(p => p.online && p.on!==false) || P.find(p => p.online) || {}).url || p0; // (🏭 Split the work: ⬇ export is a final step, on the finishing PC)
   if(!pc){ toast("Can't tell which PC has the clips"); return; }
   try{ const r = await fetch(pc + '/renderdeck/h3export', {method:'POST', body:JSON.stringify({name:(R().name || 'reel'), clips:out, canvas:[W - W % 2, H - H % 2]})}), j = await r.json().catch(() => ({}));
-    if(!r.ok) throw new Error(j.error || ('PC said ' + r.status)); R().exp = {id:j.id, pc, state:'working', done:0, total:0}; delete R().k4; save(); expDraw(); expPoll(); }
+    if(!r.ok) throw new Error(j.error || ('PC said ' + r.status)); R().exp = {id:j.id, pc, state:'working', done:0, total:0, cuts, secs:at}; delete R().k4; save(); expDraw(); expPoll(); }
   catch(e){ toast('Export: ' + e.message, 6000); } }
 let EXPT = 0, EXPB = null;
 async function expPoll(){ clearTimeout(EXPT); const x = R().exp; if(!x || x.state!=='working') return;
@@ -1894,6 +1894,7 @@ async function k4Go(){ const x = R().exp; if(!x || x.state!=='done' || !x.file) 
   // (Jordan 2026-11-29: "does it run on Main and Render depending on which is free?") the least busy PC that's on takes it: both share
   // the Dropbox output folder, so either one finds the export (and the finished file lands next to it, seen by both). Ties go to the
   // PC that made the export; one with a finish already running is skipped.
+  if(await k4Split(x, body, o)) return;
   const P = (E && E.pcs ? E.pcs() : []).filter(p => p.on && p.online), ls = await Promise.all(P.map(async p => { try{ const q = await (await fetch(p.url + '/queue')).json();
       return (q.queue_running || []).length + (q.queue_pending || []).length; }catch(e){ return 1e6; } }));
   const RL = E && E.roles ? E.roles() : null, order = P.map((p, i) => ({url:p.url, name:p.name, n:ls[i] + (RL && RL.active ? (p.url===RL.fin ? 0 : 0.5) : (p.url===x.pc ? 0 : 0.5))})).sort((a, b) => a.n - b.n); /* 🏭 the finishing PC on a tie */ if(!order.length) order.push({url:x.pc, name:''});
@@ -1903,13 +1904,42 @@ async function k4Go(){ const x = R().exp; if(!x || x.state!=='done' || !x.file) 
       R().k4 = {id:j.id, pc:pc.url, pcName:pc.name || '', state:'working', done:0, total:0, note:'', want:o}; save(); k4Draw(); k4Poll(); toast('📺 Finishing on ' + (pc.name || 'the PC') + ': about 1–2 min per 10 s of video', 4000); return; }
     catch(e){ last = e.message; } }
   toast('📺 Finish: ' + last, 6000); }
+// 🏭 (Jordan 2026-11-30, Split the work stage 2: "📺 Finish is split at cuts across both PCs") with Split the work on and both PCs on and
+// online, a film with a cut 3 s or more from each end is finished in two stretches, split at the cut nearest its middle: the finishing PC
+// takes the first, the other PC the second (each <name>_4K_p0/_p1.mp4, no sound), then the finishing PC joins them with the film's sound
+// into <name>_4K.mp4. A cut is where RIFE paints nothing in between anyway, so the join can't show. Older helpers (no split) aren't asked.
+async function k4Split(x, body, o){ const RL = E && E.roles ? E.roles() : null; if(!RL || !RL.active || body.loop) return false;
+  const P = (E && E.pcs ? E.pcs() : []).filter(p => p.on && p.online), F = P.find(p => p.url===RL.fin), U = P.find(p => p.url===RL.user); if(!F || !U) return false;
+  const secs = +x.secs || 0, cut = (x.cuts || []).filter(c => c >= 3 && secs - c >= 3).sort((a, b) => Math.abs(a - secs / 2) - Math.abs(b - secs / 2))[0]; if(!cut) return false;
+  const can = async u => { try{ const j = await (await fetch(u + '/renderdeck/h3finjoin?probe=1')).json(); return !!(j && j.split); }catch(e){ return false; } };
+  if(!(await can(F.url)) || !(await can(U.url))) return false;
+  const parts = [{pc:F.url, pcName:F.name || '', a:0, b:cut}, {pc:U.url, pcName:U.name || '', a:cut, b:null}];
+  for(const [k, q] of parts.entries()){ try{ const r = await fetch(q.pc + '/renderdeck/h3finish', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(Object.assign({}, body, {part:k, a:q.a, b:q.b}))}), j = await r.json().catch(() => ({}));
+      if(!r.ok || !j.id) throw new Error(j.error || ('PC said ' + r.status)); Object.assign(q, {id:j.id, state:'working', done:0, total:0}); }
+    catch(e){ for(const y of parts.slice(0, k)) try{ await fetch(y.pc + '/renderdeck/h3finish/cancel', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id:y.id})}); }catch(e2){}
+      return false; } }
+  R().k4 = {split:true, parts, cut, src:{filename:body.filename, subfolder:body.subfolder}, id:'', pc:F.url, pcName:(F.name || 'Render') + ' + ' + (U.name || 'Main'), state:'working', done:0, total:0, note:'', want:o};
+  save(); k4Draw(); k4Poll(); toast('📺 Finishing on both PCs, split at the cut at ' + Math.floor(cut / 60) + ':' + String(Math.round(cut % 60)).padStart(2, '0'), 5000); return true; }
+async function k4SplitPoll(K){ const post = (u, path, b) => fetch(u + path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(b)});
+  if(!K.join){ for(const q of K.parts.filter(q => q.state==='working')){ try{ const r = await fetch(q.pc + '/renderdeck/h3finish?id=' + encodeURIComponent(q.id)), j = await r.json();
+        if(!r.ok || (j.error && !j.state)) Object.assign(q, {state:'failed', err:j.error || ('PC said ' + r.status)}); else Object.assign(q, {state:j.state, done:j.done || 0, total:j.total || 0, note:j.note || '', file:j.file, size:j.size, fps:j.fps, err:j.error, smoothed:j.smoothed}); }catch(e){} }
+    Object.assign(K, {done:K.parts.reduce((n, q) => n + (q.done || 0), 0), total:K.parts.reduce((n, q) => n + (q.total || 0), 0), note:K.parts.map(q => q.note ? q.pcName + ': ' + q.note : '').filter(Boolean).join(' · ')});
+    const bad = K.parts.find(q => q.state==='failed'); if(bad){ for(const q of K.parts.filter(q => q.state==='working')) try{ await post(q.pc, '/renderdeck/h3finish/cancel', {id:q.id}); }catch(e){}
+      Object.assign(K, {state:'failed', err:(bad.pcName || 'a PC') + "'s half: " + (bad.err || 'failed')}); return; }
+    if(K.parts.every(q => q.state==='done' && q.file)){ try{ const r = await post(K.pc, '/renderdeck/h3finjoin', Object.assign({}, K.src, {parts:K.parts.map(q => q.file)})), j = await r.json().catch(() => ({}));
+        if(!r.ok || !j.id) throw new Error(j.error || ('PC said ' + r.status)); K.join = j.id; K.id = j.id; K.note = 'joining the two halves'; }catch(e){ Object.assign(K, {state:'failed', err:'joining the halves: ' + e.message}); } }
+    return; }
+  try{ const r = await fetch(K.pc + '/renderdeck/h3finjoin?id=' + encodeURIComponent(K.join)), j = await r.json(), q0 = K.parts[0];
+    if(!r.ok || (j.error && !j.state)) Object.assign(K, {state:'failed', err:'joining the halves: ' + (j.error || ('PC said ' + r.status))});
+    else Object.assign(K, {state:j.state, note:j.state==='working' ? (j.note || 'joining the two halves') : '', file:j.file, size:q0.size, fps:q0.fps, smoothed:K.parts.every(q => q.smoothed!==false), err:j.error ? 'joining the halves: ' + j.error : ''}); }catch(e){} }
 let K4T = 0, K4B = null;
 async function k4Poll(){ clearTimeout(K4T); K4T = 0; const K = R() && R().k4; if(!K || K.state!=='working') return;
+  if(K.split){ await k4SplitPoll(K); save(); k4Draw(); if(K.state==='working') K4T = setTimeout(k4Poll, 2000); return; }
   try{ const r = await fetch(K.pc + '/renderdeck/h3finish?id=' + encodeURIComponent(K.id)), j = await r.json();
     if(!r.ok || (j.error && !j.state)) Object.assign(K, {state:'failed', err:j.error || ('PC said ' + r.status)});
     else Object.assign(K, {state:j.state, done:j.done || 0, total:j.total || 0, note:j.note || '', file:j.file, size:j.size, fps:j.fps, err:j.error, smoothed:j.smoothed}); save(); k4Draw(); }catch(e){}
   if(K.state==='working') K4T = setTimeout(k4Poll, 2000); }
-async function k4Stop(){ const K = R().k4; if(!K) return; try{ await fetch(K.pc + '/renderdeck/h3finish/cancel', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id:K.id})}); }catch(e){}
+async function k4Stop(){ const K = R().k4; if(!K) return; for(const q of (K.split ? K.parts.filter(q => q.id && q.state==='working') : []).concat(K.id ? [{pc:K.pc, id:K.id}] : [])){ try{ await fetch(q.pc + '/renderdeck/h3finish/cancel', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id:q.id})}); }catch(e){} }
   K.state = 'failed'; K.err = 'Stopped'; save(); k4Draw(); }
 function k4Draw(){ const el = $('#fnK4'); if(!el) return; const K = R().k4, o = k4Opt();
   const seg = (id, L, v) => `<div class="seg" id="${id}" style="flex-wrap:wrap;margin-top:6px">${L.map(([a, b]) => `<button data-v="${a}" class="${a===v ? 'on' : ''}">${b}</button>`).join('')}</div>`;
@@ -2210,6 +2240,6 @@ else if(!LAB){ // the phone
     if(j && j.by==='worker' && +j.t > HIDE_AT && j.ls && j.ls[KEY]){ try{ sessionStorage.setItem('reel_adopt', u); }catch(e){} location.reload(); return; }
     holdAll(false); RUNOK = !!await rpost(u + '/renderdeck/h3run/beat', {who:'phone', want:reelWork(), farm:u}); }); }
 if((() => { try{ const a = sessionStorage.getItem('reel_adopted'); sessionStorage.removeItem('reel_adopted'); return a; }catch(e){ return null; } })()) setTimeout(() => toast('🌙 Picked up where Render left off', 5000), 1500);
-window.REEL = {expWhy, pipeTick, pipeStart, pipeStop, pipeBusy, pipeBusy0:() => PIPEB, finSend, expGo, k4Go, castOf:() => castOf(), folders, mergeReels, modeArgs, inOf, reelWork, gradeSheet, pushRun, holdAll, RHOLD:() => RHOLD, seamTick, seamStart, pairTick, upAfterTick, loopReel, loopTick, seamGroups, setTab, S:() => S, R, cur, clips, go, info:id => info(id), redoPlan, addClip, refresh, E:() => E, TH:() => TH, addTakes, reup:reupTick, isUp, saveTh, flushUndo, chainTick, ufxTick, ufxFaces, faceAssign, faceWho, fapi};
+window.REEL = {expWhy, k4Poll, k4Stop, pipeTick, pipeStart, pipeStop, pipeBusy, pipeBusy0:() => PIPEB, finSend, expGo, k4Go, castOf:() => castOf(), folders, mergeReels, modeArgs, inOf, reelWork, gradeSheet, pushRun, holdAll, RHOLD:() => RHOLD, seamTick, seamStart, pairTick, upAfterTick, loopReel, loopTick, seamGroups, setTab, S:() => S, R, cur, clips, go, info:id => info(id), redoPlan, addClip, refresh, E:() => E, TH:() => TH, addTakes, reup:reupTick, isUp, saveTh, flushUndo, chainTick, ufxTick, ufxFaces, faceAssign, faceWho, fapi};
 </script>
 </body></html>

@@ -3552,12 +3552,14 @@ def fin_codec(W, H, fps):
     raise RuntimeError('no video encoder opened')
 
 
-def fin_run(src, dst, up_path, vfi_dir=None, long_side=3840, smooth=True, job=None, temp=None, out_fps=None, loop=False):
+def fin_run(src, dst, up_path, vfi_dir=None, long_side=3840, smooth=True, job=None, temp=None, out_fps=None, loop=False, a=None, b=None, audio=True):
     """src mp4 -> dst mp4 (4K, smoothed, sharpened). job: dict for done/total/note/cancel; temp(): GPU degrees C or None.
     out_fps: the smoothed frame rate (None = twice the clip's; 60 for 24 fps clips = 2.5x, Jordan 2026-11-07 "the 60fps 4k look"):
     each new frame sits at its own moment between two of the clip's frames and RIFE paints it at that moment.
     loop: the clip plays on repeat (H3 Deck 🔁, Jordan 2026-11-17 "it stutters at the end"): the frames after its last one are painted
-    toward its FIRST frame instead of holding the last one, so the turn moves like every other frame."""
+    toward its FIRST frame instead of holding the last one, so the turn moves like every other frame.
+    a / b: only the stretch from a to b seconds (🏭 Reel splits a finish at its cuts over both PCs, Jordan 2026-11-30); the part's
+    last frame is held (it ends on a cut). audio=False leaves the sound out (the join puts the whole film's sound back)."""
     import av, numpy as np, torch
     import torch.nn.functional as F
     from fractions import Fraction
@@ -3585,7 +3587,12 @@ def fin_run(src, dst, up_path, vfi_dir=None, long_side=3840, smooth=True, job=No
     W, H = int(round(w0 * k / 2)) * 2, int(round(h0 * k / 2)) * 2
     ofps = (Fraction(out_fps).limit_denominator(1001) if out_fps and out_fps > fps else fps * 2) if rife else fps
     step = fps / ofps  # how far through the clip each new frame moves, in the clip's frames
-    job['total'] = int(round((n0 or 0) / step))
+    a_f = max(0, int(round(float(a) * fps))) if a else 0
+    b_f = int(round(float(b) * fps)) if b else None
+    if b_f is not None and n0:
+        b_f = min(b_f, n0)
+    loop = loop and b_f is None and not a_f
+    job['total'] = int(round(max(0, (b_f if b_f is not None else (n0 or 0)) - a_f) / step))
     job['size'] = '%dx%d' % (W, H)
     job['fps'] = float(ofps)
     codec, opts = fin_codec(W, H, ofps)
@@ -3615,7 +3622,7 @@ def fin_run(src, dst, up_path, vfi_dir=None, long_side=3840, smooth=True, job=No
                 vo.codec_tag = 'hvc1'  # so iPhone Photos plays HEVC
             except Exception:
                 pass
-        aud = s.streams.audio[0] if s.streams.audio else None
+        aud = s.streams.audio[0] if s.streams.audio and audio else None
         ao = o.add_stream_from_template(aud) if aud is not None else None
         n = [0]
 
@@ -3645,7 +3652,13 @@ def fin_run(src, dst, up_path, vfi_dir=None, long_side=3840, smooth=True, job=No
                 put(big(a) if f == 0 or b is None else big(mid(a, b, f)))
                 k[0] += 1
         with torch.no_grad():
+            fi = -1
             for fr in s.decode(vs):
+                fi += 1
+                if fi < a_f:
+                    continue
+                if b_f is not None and fi >= b_f:
+                    break
                 cur = torch.from_numpy(fr.to_ndarray(format='rgb24')).to(dev).permute(2, 0, 1)[None].float() / 255
                 if prev is not None:
                     span(prev, cur if rife is not None else None, i)
@@ -3760,8 +3773,10 @@ def _fin_job(job, src):
         mm.unload_all_models()
         mm.soft_empty_cache()
         job['note'] = ''
-        out = os.path.join(os.path.dirname(src), os.path.splitext(os.path.basename(src))[0] + '_4K.mp4')
-        r = fin_run(src, out + '.part.mp4', up, vfi, int(job.get('long') or 3840), bool(job.get('smooth')), job, _fin_temp, job.get('fps_out'), bool(job.get('loop')))
+        part = job.get('part')
+        out = os.path.join(os.path.dirname(src), os.path.splitext(os.path.basename(src))[0] + '_4K' + ('_p%d' % part if part is not None else '') + '.mp4')
+        r = fin_run(src, out + '.part.mp4', up, vfi, int(job.get('long') or 3840), bool(job.get('smooth')), job, _fin_temp, job.get('fps_out'), bool(job.get('loop')),
+                    job.get('a'), job.get('b'), part is None)
         os.replace(out + '.part.mp4', out)
         root = os.path.realpath(folder_paths.get_output_directory())
         sub = os.path.relpath(os.path.dirname(out), root).replace('\\', '/')
@@ -3799,6 +3814,8 @@ async def h3finish(request):
                                'long': max(1280, min(3840, int(body.get('long') or 3840))), 'smooth': body.get('smooth', True) is not False,
                                'look': 'anime' if body.get('look') == 'anime' else 'live',
                                'fps_out': 60 if int(body.get('fps') or 0) == 60 else None, 'loop': body.get('loop') is True}
+        if body.get('part') is not None:  # 🏭 one stretch of a finish split over both PCs: <name>_4K_p<part>.mp4, no sound
+            job.update(part=int(body['part']), a=max(0.0, float(body.get('a') or 0)), b=float(body['b']) if body.get('b') not in (None, '') else None)
         threading.Thread(target=_fin_job, args=(job, src), daemon=True).start()
         return web.json_response(job)
     except Exception as e:
@@ -3817,6 +3834,158 @@ async def h3finish_cancel(request):
     if j:
         j['cancel'] = True
     return web.json_response({'ok': bool(j)})
+
+
+# 🏭 (Jordan 2026-11-30, Reel "Split the work" stage 2) a 📺 finish split at the film's cuts: each PC finishes its stretch
+# (<name>_4K_p0.mp4, _p1 … without sound), then one PC joins them into <name>_4K.mp4 with the film's own sound. The parts are put
+# end to end as they are when they were encoded alike, else they are decoded and encoded once more (same encoder choice).
+def fin_join(paths, src, dst, job=None):
+    import av
+    from fractions import Fraction
+    job = job if job is not None else {}
+    ins = [av.open(p) for p in paths]
+    try:
+        vs = [i.streams.video[0] for i in ins]
+        cc = [v.codec_context for v in vs]
+        same = len({(c.name, c.width, c.height, c.pix_fmt, bytes(c.extradata or b'')) for c in cc}) == 1
+        fps = Fraction(vs[0].average_rate or 48).limit_denominator(1001)
+        job['total'] = sum(int(v.frames or 0) for v in vs) or 0
+        job['done'] = 0
+        with av.open(src) as s0, av.open(dst, 'w', format='mp4', options={'movflags': 'faststart'}) as o:
+            aud = s0.streams.audio[0] if s0.streams.audio else None
+            if same:
+                vo = o.add_stream_from_template(vs[0])
+                if cc[0].name == 'hevc':
+                    try:
+                        vo.codec_tag = 'hvc1'
+                    except Exception:
+                        pass
+            else:
+                codec, opts = fin_codec(cc[0].width, cc[0].height, fps)
+                vo = o.add_stream(codec, rate=fps)
+                vo.width, vo.height, vo.pix_fmt, vo.options = cc[0].width, cc[0].height, 'yuv420p', opts
+                if codec != 'libx264':
+                    try:
+                        vo.codec_tag = 'hvc1'
+                    except Exception:
+                        pass
+            ao = o.add_stream_from_template(aud) if aud is not None else None
+            off, n, last = 0.0, 0, None  # seconds of film already written; frames written; the last decode time written (s)
+            for i, v in zip(ins, vs):
+                end, sh = off, None
+                if same:
+                    for pk in i.demux(v):
+                        if pk.dts is None or pk.pts is None:
+                            continue
+                        tb = pk.time_base or v.time_base
+                        if sh is None:  # (a part that starts with B-frames decodes a hair early: nudge it past the part before)
+                            sh = int(round(off / tb))
+                            if last is not None and float((pk.dts + sh) * tb) <= last:
+                                sh += int((last - float((pk.dts + sh) * tb)) / tb) + 1
+                        pk.pts += sh
+                        pk.dts += sh
+                        last = float(pk.dts * tb)
+                        end = max(end, float((pk.pts + (pk.duration or 0)) * tb))
+                        pk.stream = vo
+                        o.mux(pk)
+                        n += 1
+                        job['done'] = n
+                        if job.get('cancel'):
+                            raise RuntimeError('Stopped')
+                else:
+                    for fr in i.decode(v):
+                        f2 = av.VideoFrame.from_ndarray(fr.to_ndarray(format='rgb24'), format='rgb24').reformat(format='yuv420p')
+                        f2.pts, f2.time_base = n, Fraction(1) / fps
+                        for p in vo.encode(f2):
+                            o.mux(p)
+                        n += 1
+                        job['done'] = n
+                        if job.get('cancel'):
+                            raise RuntimeError('Stopped')
+                    end = n / float(fps)
+                off = end
+            if not same:
+                for p in vo.encode(None):
+                    o.mux(p)
+            if ao is not None:  # the film's sound as it is
+                s0.seek(0)
+                for p in s0.demux(aud):
+                    if p.dts is None:
+                        continue
+                    p.stream = ao
+                    o.mux(p)
+        job['total'] = n
+        return {'frames': n, 'codec': cc[0].name if same else codec, 'remux': same}
+    finally:
+        for i in ins:
+            try:
+                i.close()
+            except Exception:
+                pass
+
+
+def _finjoin_job(job, src, parts):
+    try:
+        job['note'] = 'waiting for the parts (Dropbox may still be copying them)'
+        paths, t0 = [], time.time()
+        while not job.get('cancel'):
+            try:
+                paths = [_ex_find(p) for p in parts]
+                break
+            except FileNotFoundError:
+                if time.time() - t0 > 1800:
+                    raise
+                time.sleep(5)
+        if job.get('cancel'):
+            raise RuntimeError('Stopped')
+        sz = [-1] * len(paths)
+        while True:  # a part still being copied in grows: wait until each one's size holds for 10 s
+            now = [os.path.getsize(p) for p in paths]
+            if now == sz:
+                break
+            sz = now
+            time.sleep(10)
+        job['note'] = ''
+        out = os.path.join(os.path.dirname(src), os.path.splitext(os.path.basename(src))[0] + '_4K.mp4')
+        r = fin_join(paths, src, out + '.part.mp4', job)
+        os.replace(out + '.part.mp4', out)
+        root = os.path.realpath(folder_paths.get_output_directory())
+        sub = os.path.relpath(os.path.dirname(out), root).replace('\\', '/')
+        job.update(r, state='done', file={'filename': os.path.basename(out), 'subfolder': sub, 'type': 'output'}, t_done=time.time())
+    except Exception as e:
+        print('[Render Deck] 4K finish join:', e)
+        job.update(state='failed', error=str(e), t_done=time.time())
+        try:
+            if 'out' in locals() and os.path.exists(out + '.part.mp4'):
+                os.remove(out + '.part.mp4')
+        except Exception:
+            pass
+
+
+@routes.post('/renderdeck/h3finjoin')
+async def h3finjoin(request):
+    """{filename, subfolder (the exported film), parts:[{filename, subfolder}]} -> {id}; <name>_4K.mp4 lands next to the film"""
+    try:
+        import threading
+        body = await request.json()
+        src = _ex_find({'filename': str(body['filename']), 'subfolder': str(body.get('subfolder') or '')})
+        parts = [{'filename': str(p['filename']), 'subfolder': str(p.get('subfolder') or '')} for p in body.get('parts') or []]
+        if not parts:
+            raise ValueError('no parts to join')
+        jid = 'j' + uuid.uuid4().hex[:11]
+        FINISHES[jid] = job = {'id': jid, 'state': 'working', 'done': 0, 'total': 0, 'note': '', 't_added': time.time(), 'join': True}
+        threading.Thread(target=_finjoin_job, args=(job, src, parts), daemon=True).start()
+        return web.json_response(job)
+    except Exception as e:
+        return web.json_response({'error': str(e)}, status=400)
+
+
+@routes.get('/renderdeck/h3finjoin')
+async def h3finjoin_get(request):
+    if request.query.get('probe'):  # (Reel asks before it splits a finish: an older helper would finish the whole film as a part)
+        return web.json_response({'ok': True, 'split': 1})
+    j = FINISHES.get(request.query.get('id') or '')
+    return web.json_response(j if j else {'error': 'No such join (ComfyUI restarted?)'}, status=200 if j else 404)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
