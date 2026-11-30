@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="reel-build" content="2026-11-29-19">
+<meta name="reel-build" content="2026-11-29-20">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#111217">
@@ -1537,7 +1537,7 @@ async function expGo(){ const cs = clips(); let at = 0, W = 0, H = 0; const out 
   const P = E && E.pcs ? E.pcs() : [], p0 = info(cs[0].pick).pcUrl, on = u => P.some(p => p.url===u && p.online), pc = on(p0) ? p0 : (P.find(p => p.online) || {}).url || p0;
   if(!pc){ toast("Can't tell which PC has the clips"); return; }
   try{ const r = await fetch(pc + '/renderdeck/h3export', {method:'POST', body:JSON.stringify({name:(R().name || 'reel'), clips:out, canvas:[W - W % 2, H - H % 2]})}), j = await r.json().catch(() => ({}));
-    if(!r.ok) throw new Error(j.error || ('PC said ' + r.status)); R().exp = {id:j.id, pc, state:'working', done:0, total:0}; save(); expDraw(); expPoll(); }
+    if(!r.ok) throw new Error(j.error || ('PC said ' + r.status)); R().exp = {id:j.id, pc, state:'working', done:0, total:0}; delete R().k4; save(); expDraw(); expPoll(); }
   catch(e){ toast('Export: ' + e.message, 6000); } }
 let EXPT = 0, EXPB = null;
 async function expPoll(){ clearTimeout(EXPT); const x = R().exp; if(!x || x.state!=='working') return;
@@ -1546,11 +1546,55 @@ async function expPoll(){ clearTimeout(EXPT); const x = R().exp; if(!x || x.stat
 const expUrl = x => x.pc + '/view?filename=' + encodeURIComponent(x.file.filename) + '&subfolder=' + encodeURIComponent(x.file.subfolder || '') + '&type=' + (x.file.type || 'output');
 function expDraw(){ const el = $('#fnExpS'), x = R().exp; if(!el) return; if(!x){ el.innerHTML = ''; return; }
   if(x.state==='working'){ const p = x.total ? Math.round(100 * x.done / x.total) : 0; el.innerHTML = `<div class="note" style="margin-top:8px">⬇ Joining on the PC… ${p}%</div>`; return; }
-  if(x.state==='done' && x.file){ el.innerHTML = `<button class="big pri" id="fnSave" style="width:100%;margin-top:8px">📲 Save the video to Photos</button><div class="note" style="margin-top:4px"><a href="${esc(expUrl(x))}" target="_blank" rel="noopener">▶ Open the mp4</a> (${esc(x.file.filename)})</div>`;
+  if(x.state==='done' && x.file){ el.innerHTML = `<button class="big pri" id="fnSave" style="width:100%;margin-top:8px">📲 Save the video to Photos</button><div class="note" style="margin-top:4px"><a href="${esc(expUrl(x))}" target="_blank" rel="noopener">▶ Open the mp4</a> (${esc(x.file.filename)})</div><div id="fnK4"></div>`; k4Draw();
     $('#fnSave').onclick = async () => { try{ if(!EXPB || EXPB.k!==x.file.filename){ toast('Getting the video…'); const r = await fetch(expUrl(x)); EXPB = {k:x.file.filename, b:await r.blob()}; }
       const f = new File([EXPB.b], x.file.filename, {type:'video/mp4'}); if(navigator.canShare && navigator.canShare({files:[f]})) await navigator.share({files:[f]}); else { const a = document.createElement('a'); a.href = URL.createObjectURL(EXPB.b); a.download = x.file.filename; a.click(); } }
       catch(e){ if(e && e.name==='NotAllowedError') toast("It's on the phone now: tap 📲 Save again"); else if(e && e.name!=='AbortError') toast("Couldn't save it: " + e.message); } }; return; }
   el.innerHTML = `<div class="note" style="margin-top:8px;color:var(--bad)">⬇ The export didn't finish: ${esc(x.error || x.state)}</div>`; }
+// 📺 Finish (Jordan 2026-11-29, Pilgrim: "go ahead and bring back RIFE and ESRGAN"): H3 Deck's 📺 4K 60 finish, run on the exported reel.
+// The helper's /renderdeck/h3finish (already on both PCs) makes <export>_4K.mp4 next to it, one frame at a time: RIFE paints the new
+// frames between the 24 fps ones (hard cuts are never blended), then Real-ESRGAN (anime or real-photo model) sizes it up, written as
+// high-bitrate HEVC with the sound copied. Smooth the clips first (✂ Edit › 🪄 Smooth): RIFE copies a stutter, it doesn't remove it.
+// R().k4 = {id, pc, state, done, total, note, file, size, fps, err, want}; a new ⬇ Export drops it.
+const K4_FPS = [[48, '48 fps (2×)'], [60, '60 fps'], [24, 'Keep 24']], K4_SIZE = [['2x', '2× bigger'], ['4k', '4K']], K4_LOOK = [['anime', '🎨 Painted / anime'], ['live', '📷 Real']];
+const k4Opt = () => ({fps:[48, 60, 24].includes(S.k4fps) ? S.k4fps : 48, size:S.k4size==='4k' ? '4k' : '2x', look:S.k4look==='live' ? 'live' : 'anime'});
+// the helper sizes the long side to this (1280–3840): 2× the export's long side, or 3840 for 4K
+const k4Long = (size, w, h) => size==='4k' ? 3840 : Math.max(1280, Math.min(3840, 2 * (Math.max(w || 0, h || 0) || 768)));
+async function k4Go(){ const x = R().exp; if(!x || x.state!=='done' || !x.file) return; const o = k4Opt();
+  if(!x.w){ try{ const v = document.createElement('video'); v.muted = true; v.preload = 'metadata'; v.src = expUrl(x);
+      await new Promise((ok, no) => { v.onloadedmetadata = ok; v.onerror = no; setTimeout(no, 8000); }); x.w = v.videoWidth; x.h = v.videoHeight; }catch(e){} }
+  const body = {filename:x.file.filename, subfolder:x.file.subfolder || '', long:k4Long(o.size, x.w, x.h), smooth:o.fps!==24, look:o.look, loop:false}; if(o.fps===60) body.fps = 60;
+  try{ const r = await fetch(x.pc + '/renderdeck/h3finish', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}), j = await r.json().catch(() => ({}));
+    if(r.status===404) throw new Error("this PC's helper has no 📺 finish (update the helper)"); if(!r.ok || !j.id) throw new Error(j.error || ('PC said ' + r.status));
+    R().k4 = {id:j.id, pc:x.pc, state:'working', done:0, total:0, note:'', want:o}; save(); k4Draw(); k4Poll(); toast('📺 Finishing on the PC: about 1–2 min per 10 s of video', 4000); }
+  catch(e){ toast('📺 Finish: ' + e.message, 6000); } }
+let K4T = 0, K4B = null;
+async function k4Poll(){ clearTimeout(K4T); K4T = 0; const K = R() && R().k4; if(!K || K.state!=='working') return;
+  try{ const r = await fetch(K.pc + '/renderdeck/h3finish?id=' + encodeURIComponent(K.id)), j = await r.json();
+    if(!r.ok || (j.error && !j.state)) Object.assign(K, {state:'failed', err:j.error || ('PC said ' + r.status)});
+    else Object.assign(K, {state:j.state, done:j.done || 0, total:j.total || 0, note:j.note || '', file:j.file, size:j.size, fps:j.fps, err:j.error, smoothed:j.smoothed}); save(); k4Draw(); }catch(e){}
+  if(K.state==='working') K4T = setTimeout(k4Poll, 2000); }
+async function k4Stop(){ const K = R().k4; if(!K) return; try{ await fetch(K.pc + '/renderdeck/h3finish/cancel', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id:K.id})}); }catch(e){}
+  K.state = 'failed'; K.err = 'Stopped'; save(); k4Draw(); }
+function k4Draw(){ const el = $('#fnK4'); if(!el) return; const K = R().k4, o = k4Opt();
+  const seg = (id, L, v) => `<div class="seg" id="${id}" style="flex-wrap:wrap;margin-top:6px">${L.map(([a, b]) => `<button data-v="${a}" class="${a===v ? 'on' : ''}">${b}</button>`).join('')}</div>`;
+  let st = '';
+  if(K && K.state==='working') st = `<div class="note" style="margin-top:8px">📺 Finishing on the PC… ${K.total ? Math.round(100 * K.done / K.total) + '%' : ''}${K.note ? ' · ' + esc(K.note) : ''}</div><button class="btn" id="k4Stop" style="width:100%;margin-top:6px">✕ Stop</button>`;
+  else if(K && K.state==='done' && K.file) st = `<button class="big pri" id="k4Save" style="width:100%;margin-top:8px">📲 Save the finished video</button><div class="note" style="margin-top:4px">${esc(K.size || '')}${K.fps ? ' at ' + Math.round(K.fps) + ' fps' : ''}${K.smoothed===false && K.want && K.want.fps!==24 ? ' (not smoothed: ' + esc(K.note || 'no RIFE on that PC') + ')' : ''} · <a href="${esc(expUrl(K))}" target="_blank" rel="noopener">▶ Open the mp4</a></div>`;
+  else if(K && K.state==='failed') st = `<div class="note" style="margin-top:8px;color:var(--bad)">📺 The finish didn't work: ${esc(K.err || '')}</div>`;
+  el.innerHTML = `<div class="lab" style="margin-top:16px"><span>📺 Finish it: smoother and bigger</span></div>
+    <div class="note">On the exported video above, on the PC: RIFE paints in-between frames for a smoother frame rate (never across a cut), then Real-ESRGAN makes it bigger with clean lines, saved as a high-quality video. 🪄 Smooth the clips first if they stutter: RIFE copies a stutter, it doesn't fix it. The export stays as it is.</div>
+    <div class="lab" style="margin-top:8px"><span>Frame rate</span></div>${seg('k4F', K4_FPS, o.fps)}
+    <div class="lab" style="margin-top:8px"><span>Size</span></div>${seg('k4S', K4_SIZE, o.size)}
+    <div class="lab" style="margin-top:8px"><span>Upscaler</span></div>${seg('k4L', K4_LOOK, o.look)}
+    <button class="btn pri" id="k4Go" style="width:100%;margin-top:10px" ${K && K.state==='working' ? 'disabled' : ''}>📺 Finish the video</button>${st}`;
+  const wire = (id, k, num) => $$('#' + id + ' button').forEach(b => b.onclick = () => { S[k] = num ? +b.dataset.v : b.dataset.v; save(); k4Draw(); });
+  wire('k4F', 'k4fps', true); wire('k4S', 'k4size'); wire('k4L', 'k4look');
+  $('#k4Go').onclick = () => k4Go(); if($('#k4Stop')) $('#k4Stop').onclick = () => k4Stop();
+  if($('#k4Save')) $('#k4Save').onclick = async () => { try{ if(!K4B || K4B.k!==K.file.filename){ toast("Getting the video (it's big)…", 5000); const r = await fetch(expUrl(K)); K4B = {k:K.file.filename, b:await r.blob()}; }
+      const f = new File([K4B.b], K.file.filename, {type:'video/mp4'}); if(navigator.canShare && navigator.canShare({files:[f]})) await navigator.share({files:[f]}); else { const a = document.createElement('a'); a.href = URL.createObjectURL(K4B.b); a.download = K.file.filename; a.click(); } }
+    catch(e){ if(e && e.name==='NotAllowedError') toast("It's on the phone now: tap 📲 Save again"); else if(e && e.name!=='AbortError') toast("Couldn't save it: " + e.message); } };
+  if(K && K.state==='working' && !K4T) k4Poll(); }
 // ⬆ an edit of an upscaled clip stays upscaled (Jordan 2026-11-20): a new option of a clip that's had the 🎬 Final pass, once it's done,
 // gets the same ✨ pass by itself if it came out smaller (a 🎨 Change it of an upscaled option already comes out at the ✨ size)
 let REUP = false;
