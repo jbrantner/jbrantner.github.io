@@ -49,6 +49,15 @@ Reel's own save is `h3reel` (reels → clips → takes, picks, in/out) and `h3re
 
 Test: `CLIP=<a ~5 s video> NODE_PATH=$(npm root -g) node reel-5b1e7c94d2a0/tests/t_reel.js` (from the repo root).
 
+## 📁 Folders: one cast for a reel's parts (Jordan 2026-11-30)
+"i duplicate something for a part 2 or 3 so the characters stay in the scene. maybe a folder is a good way to go."
+- `S.folders = [{id, name, cast, mt}]`; a reel in one has `r.folder`. Who's in a reel (`castOf()`) = the folder's cast + the reel's own `r.cast`. Reels in no folder work as before.
+- 🎞 Reels sheet: folders first (fold open, 👥 shared cast, ＋ New reel here, ✏ Rename, Remove folder keeps its reels with the whole cast, ↩ Undo), then loose reels. The reel name opens it; ✏ ⧉ 📁 🗑 beside it.
+- 📁 on a reel: Move here (its own list drops who the folder has), Take it out (keeps everyone as its own), ＋ New folder with this reel (its cast becomes the folder's).
+- A character card in a folder reel: Not in it / This reel only / 📁 Whole folder. ＋ New character there goes in the folder.
+- ＋ New reel here copies the folder's newest reel's looks (attrs, fit, art, doff, scene, lfirst, ltime), Jordan's pick on the card. ⧉ copies stay in the folder.
+- Folders are in the PC copy (h3reel_reels.json `folders`, `goneF`), newer `mt` wins. Test `tests/t_folders.js`.
+
 ## 🔗 Link / ⛓️‍💥 unlink a clip (Jordan 2026-11-29)
 Under the wheel, clip 2 onwards shows **🔗 Linked to clip N** or **⛓️‍💥 Not linked to clip N**; tap to switch (also in ↻ Redo's sheet).
 `c.link` true/false overrides the clip's kind (✍ new shot, 📤 upload, 🎬 angle start unlinked; ➕ Next / ⇿ / 🪄 start linked) via `isCut`.
