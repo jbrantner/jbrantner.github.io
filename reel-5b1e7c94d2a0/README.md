@@ -132,3 +132,10 @@ Uses Restyle's how-closely pick and depth switch (S.rsF, S.rsDepth); S.upAct tur
 ### Real clip lengths, no frozen export (2026-11-30)
 - An option's length used to come from the frames the engine asked for. A video can come back shorter (Pilgrim part 2: clip oaxe asked for 5.75 s, its file has 104 frames = 4.33 s). Reel's player just moves on when a file ends, but ⬇ Export held the last frame for the missing time, so the export froze for 1.4 s.
 - Reel now measures each picked option's video (metadata only, in the background and in the viewport) and keeps it in `S.real[id]` (seconds, whole frames at 24 fps). `info()` never reports an option longer than its file, so trims, the wheel, Play all, ⬇ Export and the seams all use the real length. ⬇ Export measures every clip first.
+
+## ⚙ PCs switched off stay off (Jordan 2026-11-30)
+"render keeps turning back on even though i've turned it off… could we have it stay off until I check it back on?" The engine read
+H3 Deck's PC list (with H3 Deck's own on/off) on every load, so closing Reel or an update switched Render back on. `engineImport`
+now keeps Reel's own on/off per PC URL and takes only the list itself from H3 Deck. A take sent again (↻ or by itself) while its PC
+is switched off goes to a PC that's on, from its first part (engine `offMove`; ✨ passes, joins and smooths stay on their PC's files).
+Test: `tests/t_pcoff.js`.

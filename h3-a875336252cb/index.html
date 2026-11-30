@@ -540,7 +540,8 @@ function engineImport(s){ let d = {}; try{ d = JSON.parse(localStorage.getItem('
   const lt = JSON.stringify([s.lib, s.wlib]);
   for(const [id, m] of Object.entries(d.media || {})) if(lt.includes('"' + id + '"')) s.media[id] = Object.assign({}, m);
   for(const [k, v] of Object.entries(d.up || {})) if(lt.includes('"' + k.split('|')[0] + '"')) s.up[k] = v;
-  if(d.pcs && d.pcs.length) s.pcs = d.pcs;
+  if(d.pcs && d.pcs.length){ const mine = {}; for(const p of (s.pcs || [])) if(p && p.url) mine[p.url] = p; // ⚙ Reel's own on/off stays (Jordan 2026-11-30: "render keeps turning back on… could we have it stay off until I check it back on?"):
+    s.pcs = d.pcs.map(p => { const q = Object.assign({}, p), m = mine[p.url]; if(m && m.on!==undefined) q.on = m.on!==false; return q; }); } // H3 Deck's PC list came in every load with its own switches, so a reload or update turned Render back on
   if(!s.f){ s.f = {}; const f0 = d.f || {}; for(const k of ['model', 'turbo', 'aspect', 'mp', 'steps', 'maxPiece', 'where', 'h3', 'h3Style', 'quality', 'qstyle', 'qtext', 'boost', 'nsfw', 'negOn', 'neg', 'negScale']) if(f0[k]!==undefined) s.f[k] = f0[k];
     if(s.f.aspect==='pic' || s.f.aspect==='custom') s.f.aspect = '16:9'; }
   if(s.fkey===undefined){ s.fkey = ''; s.fmig = false; }
@@ -4575,7 +4576,7 @@ async function tick(){
   if(!lead()){ tickT = setTimeout(tick, 4000); return; } // another tab of H3 Deck on this phone is following the takes
   try{
     for(const t of S.takes) if(t.state==='failed' && t.selfAt && isCut(t)) t.selfAt = 0; // ✋ a cancel is never sent again by itself
-    for(const t of S.takes) if(t.state==='failed' && t.selfAt && Date.now() >= t.selfAt && pcOf(t.pc).online){ t.selfAt = 0; t.selfTries = (t.selfTries || 0) + 1;
+    for(const t of S.takes) if(t.state==='failed' && t.selfAt && Date.now() >= t.selfAt && (offMove(t) || pcOf(t.pc).online)){ t.selfAt = 0; t.selfTries = (t.selfTries || 0) + 1;
       if(await retryTake(t)) toast('↻ ' + pcName(t.pc) + ' lost a take, so it was sent again by itself (try ' + t.selfTries + ' of ' + SELF_TRIES + ')', 5000); }
     for(const t of S.takes) if(t.k4 && (t.k4.state==='wait' || t.k4.state==='working')) await tickFin(t);
     await lateFinish();
@@ -4747,7 +4748,12 @@ async function redoFrom(t, i, newSeed){
 // for me to hit restart the parts that failed"): its PC's memory is freed first (the seams failed on Main for want of RAM), then the
 // failed piece and the ones after it go again, or a failed ✨ regenerate step starts over. False when its PC can't be reached
 // (nothing is sent, so the try isn't used up)
-async function retryTake(t){ if(!t) return false; const p = pcOf(t.pc); if(!p.online) return false; t.selfAt = 0; delete t.cut; // (↻ by hand: from here it can fail and be sent again like any other)
+// ⚙ a take sent again while its PC is switched off goes to a PC that's on, from its first part (Jordan 2026-11-30: Render kept getting work
+// after she switched it off); passes, joins and smooths that run on that PC's own files stay put
+function offMove(t){ const pc = S.pcs.find(x => x.url===t.pc); if(!pc || pc.on!==false || t.up || t.upStage || t.combo || t.from || t.sm || t.joinPid || !(t.pieces || []).length) return false;
+  const to = S.pcs.filter(p => p.url!==t.pc && p.on!==false && pcOf(p.url).online && !canRun(p.url, t)).map(p => p.url).sort((a, b) => busySecs(a) - busySecs(b))[0]; if(!to) return false;
+  if(t.ctxDirs) t.ctxDirs.length = Math.min(t.ctxDirs.length, 1); t.pieces.forEach(x => { x.pid = null; x.state = 'failed'; x.file = null; }); t.pc = to; t.moved = (t.moved || 0) + 1; return true; }
+async function retryTake(t){ if(!t) return false; offMove(t); const p = pcOf(t.pc); if(!p.online) return false; t.selfAt = 0; delete t.cut; // (↻ by hand: from here it can fail and be sent again like any other)
   try{ await fetch(t.pc + '/free', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({unload_models:true, free_memory:true})}); }catch(e){}
   let i = (t.pieces || []).findIndex(x => x.state==='failed'); if(i < 0 && t.state==='failed') i = Math.max(0, (t.pieces || []).findIndex(x => x.state!=='done'));
   t.retries = (t.retries || 0) + 1;
