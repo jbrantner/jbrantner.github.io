@@ -163,5 +163,6 @@ Test: `tests/t_pcoff.js`.
 - Every clip's smoothing goes out at once (either PC can take them). Clip by clip, in order: once its smoothing is settled (done; or failed for 90 s, since the engine retries), it's picked and its ✨ goes out, carrying on from the clip before's ✨ (`E.final({chain})` returns the chain for the next call). A new-shot cut starts a fresh chain.
 - With Split the work on and Main reachable, these ✨ clips go to the front of Render's line (`lineFront`) and each waits until the one before is queued, so the chain stays in order.
 - 🧵 Seams go out as soon as both clips of a join are upscaled (round 1: joins 1-2, 3-4…); round 2 (2-3, 4-5…) once the round 1 joins on either side are back. Failures retried once, then skipped.
+- ⬇ Export goes to the finishing PC when Split the work is on (build 2026-11-30-13).
 - 📺 Finish still runs as one job on one PC (splitting it at the cuts needs a helper change).
 - Test: the 🏭 checks in `tests/t_reel.js`.
