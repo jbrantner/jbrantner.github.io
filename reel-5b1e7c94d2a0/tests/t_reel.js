@@ -700,7 +700,17 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     ok(mid.toast && mid.n===before.ids.length - 1 && JSON.stringify(back.ids)===JSON.stringify(before.ids) && back.fg===0, '↩ Undo puts a removed clip back where it was, and nothing was forgotten (' + JSON.stringify({mid, back}) + ')');
     // an option
     const oid = await page.evaluate(() => { const c = REEL.cur(); return c.takes.find(id => id!==c.pick && REEL.info(id).state==='done') || null; });
-    if(oid){ await page.click(`#opts [data-x="${oid}"]`); await page.click(`#opts [data-x="${oid}"]`); await page.waitForTimeout(300);
+    // 🗂 (Jordan 2026-11-30) a finished option is archived, not removed: it goes into the 🗂 folder, and ↩ Undo brings it back
+    if(oid){ const ord = await page.evaluate(() => [...document.querySelectorAll('#opts [data-o]')].map(e => e.dataset.o)), c0 = await page.evaluate(() => ({pick:REEL.cur().pick, t:REEL.cur().takes.slice()}));
+      ok(ord[0]===c0.pick && JSON.stringify(ord.slice(1))===JSON.stringify(c0.t.filter(id => id!==c0.pick).reverse()), '🗂 options: the one in use first, then the rest newest first (' + JSON.stringify({ord, c0}) + ')');
+      await page.click(`#opts [data-ar="${oid}"]`); await page.waitForTimeout(300);
+      const ar = await page.evaluate(id => ({arch:REEL.cur().arch.includes(id), has:REEL.cur().takes.includes(id), shown:!!document.querySelector(`#opts [data-o="${id}"]`), folder:!!document.querySelector('#opts [data-archf]')}), oid);
+      ok(ar.arch && ar.has && ar.folder && (ar.shown===!!(await page.evaluate(() => REEL.S().archOpen))), '🗂 archived: kept, out of the list, in the 🗂 folder (' + JSON.stringify(ar) + ')');
+      await page.click('.toast.und button'); await page.waitForTimeout(300);
+      ok(await page.evaluate(id => !REEL.cur().arch.includes(id), oid), '↩ Undo un-archives it');
+      await page.click(`#opts [data-ar="${oid}"]`); await page.waitForTimeout(300); await page.evaluate(() => REEL.flushUndo());
+      if(!(await page.evaluate(() => REEL.S().archOpen))){ await page.click('#opts [data-archf]'); await page.waitForTimeout(200); }
+      await page.click(`#opts [data-x="${oid}"]`); await page.click(`#opts [data-x="${oid}"]`); await page.waitForTimeout(300);
       const m2 = await page.evaluate(id => !REEL.cur().takes.includes(id), oid); await page.click('.toast.und button'); await page.waitForTimeout(300);
       const b2 = await page.evaluate(id => ({has:REEL.cur().takes.includes(id), fg:window.__fg.includes(id)}), oid);
       ok(m2 && b2.has && !b2.fg, '↩ Undo puts a removed option back (' + JSON.stringify({m2, b2}) + ')'); }
