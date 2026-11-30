@@ -701,8 +701,8 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     // an option
     const oid = await page.evaluate(() => { const c = REEL.cur(); return c.takes.find(id => id!==c.pick && REEL.info(id).state==='done') || null; });
     // 🗂 (Jordan 2026-11-30) a finished option is archived, not removed: it goes into the 🗂 folder, and ↩ Undo brings it back
-    if(oid){ const ord = await page.evaluate(() => [...document.querySelectorAll('#opts [data-o]')].map(e => e.dataset.o)), c0 = await page.evaluate(() => ({pick:REEL.cur().pick, t:REEL.cur().takes.slice()}));
-      ok(ord[0]===c0.pick && JSON.stringify(ord.slice(1))===JSON.stringify(c0.t.filter(id => id!==c0.pick).reverse()), '🗂 options: the one in use first, then the rest newest first (' + JSON.stringify({ord, c0}) + ')');
+    if(oid){ const ord = await page.evaluate(() => [...document.querySelectorAll('#opts [data-o]')].map(e => e.dataset.o)), c0 = await page.evaluate(() => ({pick:REEL.cur().pick, t:REEL.cur().takes.slice(), ar:(REEL.cur().arch || []).slice()}));
+      ok(JSON.stringify(ord)===JSON.stringify(c0.t.filter(id => !c0.ar.includes(id) || id===c0.pick)) && ord.includes(c0.pick), '🗂 options stay oldest to newest, the one in use where it is (' + JSON.stringify({ord, c0}) + ')');
       await page.click(`#opts [data-ar="${oid}"]`); await page.waitForTimeout(300);
       const ar = await page.evaluate(id => ({arch:REEL.cur().arch.includes(id), has:REEL.cur().takes.includes(id), shown:!!(document.querySelector(`#opts [data-o="${id}"]`) || {}).offsetParent, folder:!!document.querySelector('#opts [data-archf]')}), oid);
       ok(ar.arch && ar.has && ar.folder && (ar.shown===!!(await page.evaluate(() => REEL.S().archOpen))), '🗂 archived: kept, out of the list, in the 🗂 folder (' + JSON.stringify(ar) + ')');
