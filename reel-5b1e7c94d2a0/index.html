@@ -1563,10 +1563,18 @@ async function k4Go(){ const x = R().exp; if(!x || x.state!=='done' || !x.file) 
   if(!x.w){ try{ const v = document.createElement('video'); v.muted = true; v.preload = 'metadata'; v.src = expUrl(x);
       await new Promise((ok, no) => { v.onloadedmetadata = ok; v.onerror = no; setTimeout(no, 8000); }); x.w = v.videoWidth; x.h = v.videoHeight; }catch(e){} }
   const body = {filename:x.file.filename, subfolder:x.file.subfolder || '', long:k4Long(o.size, x.w, x.h), smooth:o.fps!==24, look:o.look, loop:false}; if(o.fps===60) body.fps = 60;
-  try{ const r = await fetch(x.pc + '/renderdeck/h3finish', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}), j = await r.json().catch(() => ({}));
-    if(r.status===404) throw new Error("this PC's helper has no 📺 finish (update the helper)"); if(!r.ok || !j.id) throw new Error(j.error || ('PC said ' + r.status));
-    R().k4 = {id:j.id, pc:x.pc, state:'working', done:0, total:0, note:'', want:o}; save(); k4Draw(); k4Poll(); toast('📺 Finishing on the PC: about 1–2 min per 10 s of video', 4000); }
-  catch(e){ toast('📺 Finish: ' + e.message, 6000); } }
+  // (Jordan 2026-11-29: "does it run on Main and Render depending on which is free?") the least busy PC that's on takes it: both share
+  // the Dropbox output folder, so either one finds the export (and the finished file lands next to it, seen by both). Ties go to the
+  // PC that made the export; one with a finish already running is skipped.
+  const P = (E && E.pcs ? E.pcs() : []).filter(p => p.on && p.online), ls = await Promise.all(P.map(async p => { try{ const q = await (await fetch(p.url + '/queue')).json();
+      return (q.queue_running || []).length + (q.queue_pending || []).length; }catch(e){ return 1e6; } }));
+  const order = P.map((p, i) => ({url:p.url, name:p.name, n:ls[i] + (p.url===x.pc ? 0 : 0.5)})).sort((a, b) => a.n - b.n); if(!order.length) order.push({url:x.pc, name:''});
+  let last = '';
+  for(const pc of order){ try{ const r = await fetch(pc.url + '/renderdeck/h3finish', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)}), j = await r.json().catch(() => ({}));
+      if(r.status===404){ last = (pc.name || 'that PC') + "'s helper has no 📺 finish (update the helper)"; continue; } if(!r.ok || !j.id){ last = j.error || ('PC said ' + r.status); continue; }
+      R().k4 = {id:j.id, pc:pc.url, pcName:pc.name || '', state:'working', done:0, total:0, note:'', want:o}; save(); k4Draw(); k4Poll(); toast('📺 Finishing on ' + (pc.name || 'the PC') + ': about 1–2 min per 10 s of video', 4000); return; }
+    catch(e){ last = e.message; } }
+  toast('📺 Finish: ' + last, 6000); }
 let K4T = 0, K4B = null;
 async function k4Poll(){ clearTimeout(K4T); K4T = 0; const K = R() && R().k4; if(!K || K.state!=='working') return;
   try{ const r = await fetch(K.pc + '/renderdeck/h3finish?id=' + encodeURIComponent(K.id)), j = await r.json();
@@ -1578,7 +1586,7 @@ async function k4Stop(){ const K = R().k4; if(!K) return; try{ await fetch(K.pc 
 function k4Draw(){ const el = $('#fnK4'); if(!el) return; const K = R().k4, o = k4Opt();
   const seg = (id, L, v) => `<div class="seg" id="${id}" style="flex-wrap:wrap;margin-top:6px">${L.map(([a, b]) => `<button data-v="${a}" class="${a===v ? 'on' : ''}">${b}</button>`).join('')}</div>`;
   let st = '';
-  if(K && K.state==='working') st = `<div class="note" style="margin-top:8px">📺 Finishing on the PC… ${K.total ? Math.round(100 * K.done / K.total) + '%' : ''}${K.note ? ' · ' + esc(K.note) : ''}</div><button class="btn" id="k4Stop" style="width:100%;margin-top:6px">✕ Stop</button>`;
+  if(K && K.state==='working') st = `<div class="note" style="margin-top:8px">📺 Finishing on ${esc(K.pcName || 'the PC')}… ${K.total ? Math.round(100 * K.done / K.total) + '%' : ''}${K.note ? ' · ' + esc(K.note) : ''}</div><button class="btn" id="k4Stop" style="width:100%;margin-top:6px">✕ Stop</button>`;
   else if(K && K.state==='done' && K.file) st = `<button class="big pri" id="k4Save" style="width:100%;margin-top:8px">📲 Save the finished video</button><div class="note" style="margin-top:4px">${esc(K.size || '')}${K.fps ? ' at ' + Math.round(K.fps) + ' fps' : ''}${K.smoothed===false && K.want && K.want.fps!==24 ? ' (not smoothed: ' + esc(K.note || 'no RIFE on that PC') + ')' : ''} · <a href="${esc(expUrl(K))}" target="_blank" rel="noopener">▶ Open the mp4</a></div>`;
   else if(K && K.state==='failed') st = `<div class="note" style="margin-top:8px;color:var(--bad)">📺 The finish didn't work: ${esc(K.err || '')}</div>`;
   el.innerHTML = `<div class="lab" style="margin-top:16px"><span>📺 Finish it: smoother and bigger</span></div>
