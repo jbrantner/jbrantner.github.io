@@ -30,7 +30,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     const ch = (ty, d) => { const l = Buffer.alloc(4); l.writeUInt32BE(d.length); const td = Buffer.concat([Buffer.from(ty), d]), c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([l, td, c]); };
     const h = Buffer.alloc(13); h.writeUInt32BE(W, 0); h.writeUInt32BE(W, 4); h[8] = 8; h[9] = 0;
     return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), ch('IHDR', h), ch('IDAT', zlib.deflateSync(Buffer.concat(rows))), ch('IEND', Buffer.alloc(0))]); })();
-  const exps = [];
+  const exps = [], k4s = [];
   const fake = async rt => { const u = new URL(rt.request().url()), p = u.pathname, J = o => rt.fulfill({status:200, contentType:'application/json', headers:{'Access-Control-Allow-Origin':'*'}, body:JSON.stringify(o)});
     if(p==='/system_stats') return J({devices:[]});
     // 🙂 the face finder: a 64x64 mask with the face box at x 20-35, y 4-19
@@ -44,6 +44,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     if(p==='/renderdeck/images') return J({shared:true, pc:'Output_Render', images:[]});
     if(p.startsWith('/userdata/')){ if(rt.request().method()!=='GET') sent.push({userdata:p}); return rt.request().method()==='GET' ? rt.fulfill({status:404, headers:{'Access-Control-Allow-Origin':'*'}, body:''}) : J({}); }
     if(p.startsWith('/renderdeck/h3run')){ sent.push({run:p}); return J({}); }
+    if(p==='/renderdeck/h3finish'){ if(rt.request().method()==='POST'){ k4s.push(JSON.parse(rt.request().postData())); return J({id:'k1', state:'working'}); } return J({id:'k1', state:'done', done:5, total:5, size:'1536x864', fps:48, smoothed:true, file:{filename:'reel_ex1_4K.mp4', subfolder:'H3Film/reel', type:'output'}}); }
     if(p==='/renderdeck/h3export'){ if(rt.request().method()==='POST'){ exps.push(Object.assign(JSON.parse(rt.request().postData()), {_host:u.origin})); return J({id:'ex1', state:'working'}); } return J({id:'ex1', state:'done', done:10, total:10, file:{filename:'reel_ex1.mp4', subfolder:'H3Film/reel', type:'output'}}); }
     if(p==='/view') return rt.fulfill({status:200, contentType:'video/webm', headers:{'Access-Control-Allow-Origin':'*'}, body:fs.readFileSync(CLIP)});
     if(p==='/upload/image') return J({name:'up_' + Date.now() + '.png', subfolder:'h3deck', type:'input'});
@@ -368,6 +369,16 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     const b = exps[exps.length - 1] || {clips:[]}; let at = 0;
     const good = b.clips.length===cs.length && b.clips.every((x, i) => { const r = x.filename===cs[i].f && x.in===cs[i].a && Math.abs(x.at - at) < 1e-6 && x.track===0; at += x.out - x.in; return r; }) && b.canvas && b.canvas[0] > b.canvas[1];
     ok(good && await page.evaluate(() => !!document.querySelector('#fnSave')), '⬇ Export sends every clip\'s picked option in order and offers 📲 Save when done (' + JSON.stringify({b, cs}) + ')');
+    // 📺 Finish: RIFE + ESRGAN on the export (helper /renderdeck/h3finish); 48 fps 2× anime by default, 60 fps / 4K / real when picked
+    { await page.click('#k4Go'); await page.waitForTimeout(3500); const k = k4s[k4s.length - 1] || {};
+      const W = await page.evaluate(() => { const x = REEL.R().exp; return Math.max(x.w || 0, x.h || 0); });
+      ok(k.filename==='reel_ex1.mp4' && k.subfolder==='H3Film/reel' && k.smooth===true && k.fps===undefined && k.look==='anime' && k.long===Math.max(1280, Math.min(3840, 2 * (W || 768))) && await page.evaluate(() => !!document.querySelector('#k4Save')),
+        '📺 Finish sends the export at 48 fps, 2× size, anime upscaler, and offers 📲 Save when done (' + JSON.stringify({k, W}) + ')');
+      await page.click('#k4F button[data-v="60"]'); await page.click('#k4S button[data-v="4k"]'); await page.click('#k4L button[data-v="live"]'); await page.click('#k4Go'); await page.waitForTimeout(2500);
+      const k2 = k4s[k4s.length - 1] || {}; ok(k4s.length===2 && k2.fps===60 && k2.long===3840 && k2.look==='live' && k2.smooth===true, '📺 60 fps / 4K / real upscaler picked are sent (' + JSON.stringify(k2) + ')');
+      await page.click('#k4F button[data-v="24"]'); await page.click('#k4Go'); await page.waitForTimeout(2500);
+      const k3 = k4s[k4s.length - 1] || {}; ok(k4s.length===3 && k3.smooth===false, '📺 Keep 24 sends no RIFE smoothing (' + JSON.stringify(k3) + ')');
+      await page.evaluate(() => { const S = REEL.S(); delete S.k4fps; delete S.k4size; delete S.k4look; }); }
     // the first clip's PC is off: the other (reachable) PC joins them, since both share the Dropbox output folder
     { const x = await page.evaluate(async () => { const E = REEL.E(), p0 = REEL.info(REEL.clips()[0].pick).pcUrl, old = E.pcs;
         E.pcs = () => [{name:'Render', url:p0, online:false}, {name:'Main', url:'http://main.test', online:true}]; const n = document.querySelector('#fnExp'); REEL.R().exp = null; n.click(); await new Promise(r => setTimeout(r, 1500)); E.pcs = old; return {p0}; });
