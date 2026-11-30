@@ -227,8 +227,11 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   // ⇿ / ➕ next to a 🪄 smoothed clip still get the PIKA finish (Jordan 2026-11-21: Insert ran 20 vanilla steps)
   { const r = await page.evaluate(async () => { const c = REEL.cur(), sm = c.takes[c.takes.length - 1], E = REEL.E(), a = REEL.clips()[0].pick;
       const f = await E.fill({takeA:a, outA:1, takeB:sm, inB:0, secs:1, words:'Mia waves', n:1}), k = await E.carry({take:sm, at:1, words:'Mia waves', n:1}); return {sm, f:(f.ids || [])[0], k:(k.ids || [])[0]}; });
-    const t = await eng.evaluate(x => { const T = id => H3.S.takes.find(t => t.id===id) || {}; const o = {smSrc:!!T(x.sm).sm, f:!!T(x.f).fin, k:!!T(x.k).fin, fsm:!!T(x.f).sm, ksm:!!T(x.k).sm}; H3.S.takes = H3.S.takes.filter(t => t.id!==x.f && t.id!==x.k); return o; }, r);
-    ok(t.smSrc && t.f && t.k && !t.fsm && !t.ksm, '⇿ Insert / ➕ Next from a 🪄 smoothed option keep the PIKA finish and aren\'t smoothed again (' + JSON.stringify(t) + ')'); }
+    const t = await eng.evaluate(x => { const T = id => H3.S.takes.find(t => t.id===id) || {}; const o = {smSrc:!!T(x.sm).sm, f:!!T(x.f).fin, k:!!T(x.k).fin, fsm:!!T(x.f).sm, ksm:!!T(x.k).sm, smH3:!!T(x.sm).h3, fH3:!!T(x.f).h3, kH3:!!T(x.k).h3}; H3.S.takes = H3.S.takes.filter(t => t.id!==x.f && t.id!==x.k); return o; }, r);
+    ok(t.smSrc && t.f && t.k && !t.fsm && !t.ksm, '⇿ Insert / ➕ Next from a 🪄 smoothed option keep the PIKA finish and aren\'t smoothed again (' + JSON.stringify(t) + ')');
+  // 🎵 (Jordan 2026-11-30: every ↻ Redo between clips made her sing) a ⇿ fill copies the clip after's take; one with no H3-way settings (uploaded,
+  // smoothed) sent a plain prompt with no overall_soundscape / non_diegetic_music, so MiniMax made up a song. The fill now keeps the H3 way
+  ok(!t.smH3 && t.fH3 && t.kH3, '🎵 ⇿ Insert / ➕ Next next to a clip with no H3-way settings still use the H3 way (sound + music N/A) (' + JSON.stringify(t) + ')'); }
   // 🎬 Final pass: ✨ High quality on every clip's picked option with Prism Pika, chained clip to clip, picked as a new option
   { await page.evaluate(() => { const cs = REEL.clips(), c = cs[cs.length - 1]; c.out = Math.round((REEL.info(c.pick).secs - 0.5) * 24) / 24; REEL.refresh(); });
     const before = await page.evaluate(() => REEL.clips().map(c => ({pick:c.pick, n:c.takes.length, in:c.in || 0, out:c.out == null ? null : c.out})));
