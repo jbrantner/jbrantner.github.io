@@ -167,6 +167,19 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     ok(seg, '⇿ Insert starts on 🔗 Lands on the next clip');
     ok(x.n===b.n + 1 && x.carry===1 && x.fill===0 && x.fromC0 && x.kind==='next' && x.newClip && x.nextAt===2 && x.nextLink===false && /doesn't try to reach/.test(note), "⛓️‍💥 Doesn't connect: carries on from clip 1, own clip, the clip after unlinked (" + JSON.stringify(x) + ')');
     await page.evaluate(b => { const r = REEL.R(), i = r.clips.findIndex(c => c.id===b.n1); r.clips.splice(1, 1); r.clips[i - 1].link = b.l1; REEL.refresh(); }, b); await page.waitForTimeout(300); }
+  // ⇿ Insert that 🔗 lands on the clip after (Jordan 2026-11-30: "it just redos clip 4"): even with short clips it goes in as its OWN clip
+  // between the two (old clip 2 becomes clip 3), never as a longer option of one of them
+  { await page.evaluate(() => REEL.go(0)); await page.waitForTimeout(400);
+    const b = await page.evaluate(() => { const E = REEL.E(), cs = REEL.clips(); window.__ins = {fill:0, carry:0, of:E.fill, oc:E.carry}; E.fill = async o => { __ins.fill++; __ins.o = {a:o.takeA, b:o.takeB, join:o.join || null}; return __ins.of(o); }; E.carry = async o => { __ins.carry++; return __ins.oc(o); };
+      const o0 = [cs[0].out, cs[1].out]; cs[0].out = 3; cs[1].out = 3; REEL.refresh();
+      return {o0, n:cs.length, c0:cs[0].pick, c1:cs[1].pick, n0:cs[0].id, n1:cs[1].id, t0:cs[0].takes.length, t1:cs[1].takes.length, short:Math.min(REEL.info(cs[0].pick).secs, REEL.info(cs[1].pick).secs)}; });
+    await page.click('#nextBtn'); await page.waitForTimeout(300); await page.fill('#nxW', 'She sets the cup down.');
+    await page.click('#nxGo'); await page.waitForTimeout(2500);
+    const x = await page.evaluate(b => { const E = REEL.E(), cs = REEL.clips(), I = window.__ins; E.fill = I.of; E.carry = I.oc; const A = cs.find(c => c.id===b.n0), N = cs.find(c => c.id===b.n1);
+      return {n:cs.length, fill:I.fill, carry:I.carry, o:I.o, kind:cs[1].kind, mid:cs[1].id, aAt:cs.indexOf(A), nAt:cs.indexOf(N), tA:A.takes.length, tN:N.takes.length, cur:REEL.R().cur, meta:cs[1].meta[cs[1].takes[0]]}; }, b);
+    ok(x.n===b.n + 1 && x.fill===1 && x.carry===0 && x.o.a===b.c0 && x.o.b===b.c1 && !x.o.join && x.kind==='insert' && x.aAt===0 && x.nAt===2 && x.tA===b.t0 && x.tN===b.t1 && x.cur===1 && x.meta.after===b.c0 && x.meta.before===b.c1,
+      '🔗 Lands on: the insert is its own clip 2, old clip 2 becomes clip 3, neither neighbour gets a new option (' + JSON.stringify({b, x}) + ')');
+    await page.evaluate(b => { const r = REEL.R(); r.clips.splice(1, 1); r.clips[0].out = b.o0[0]; r.clips[1].out = b.o0[1]; r.cur = 0; REEL.refresh(); }, b); await page.waitForTimeout(300); }
   // a clip whose option failed: the joins next to it are left, the rest still blend (one 🎬 run overnight)
   { const x = await page.evaluate(async () => { const r = REEL.R(), snap = JSON.stringify(r.clips), E = REEL.E(), oi = E.info, os = E.seam, st = {badpick:'failed'}, sent = []; let k = 0; const T = () => new Promise(q => setTimeout(q, 300));
       while(r.clips.length < 5){ const c = JSON.parse(JSON.stringify(r.clips[r.clips.length - 1])); c.id = 'cl' + r.clips.length; c.kind = 'next'; r.clips.push(c); } r.clips.forEach((c, i) => { if(i) c.link = true; });
