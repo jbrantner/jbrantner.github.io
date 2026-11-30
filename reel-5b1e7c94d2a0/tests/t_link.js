@@ -80,6 +80,9 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   let n0 = graphs().length; await page.click('#redoBtn'); await page.waitForTimeout(400);
   ok(await page.evaluate(() => document.querySelector('#rdLink .on').dataset.k==='0'), 'the Redo sheet shows ⛓️‍💥 Unlinked');
   if(process.env.SHOT) await page.screenshot({path:process.env.SHOT});
+  // (Jordan 2026-11-30: the lines stayed on top of the Redo sheet) a join under an open sheet is covered by the sheet
+  ok(await page.evaluate(() => { const j = [...document.querySelectorAll('#joins .jn')].find(e => +getComputedStyle(e).opacity > 0); if(!j) return 'none'; const r = j.getBoundingClientRect(), h = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return !j.contains(h); }) === true, 'an open sheet covers the link lines between clips');
+  if(process.env.SHOT2) await page.screenshot({path:process.env.SHOT2});
   await page.click('#rdGo'); await page.waitForTimeout(3500);
   let g = graphs().slice(n0); ok(g.length >= 1 && g.every(x => !nodes(x.g, 'MiniMaxH3MotionContext').length && !nodes(x.g, 'MiniMaxH3AddGuide').filter(n => n.inputs.image).length), 'unlinked Redo: no motion context or first frame from clip 1 (' + g.length + ')');
   await finish();
