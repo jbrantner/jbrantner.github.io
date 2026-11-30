@@ -11,6 +11,10 @@ ComfyUI has crashed or been closed. Only the Python standard library is used.
   - The app talks to it through Tailscale: tailscale serve --bg --set-path /agent http://127.0.0.1:8190
       GET  /agent/status   -> {comfy: up|down|starting, wanted, learned}
       POST /agent/start | /agent/restart | /agent/close
+  - When the app Starts or Restarts ComfyUI, it first closes other apps to free RAM and GPU memory, using
+    close_apps_for_comfy.ps1 next to this file (keeps Chrome, Claude, ComfyUI, Dropbox, Tailscale, this agent,
+    drivers and Windows; apps are asked to close like clicking X, never force-closed if they ask to save).
+    Crash restarts don't close anything. Set "clean_apps": false in render_deck_agent.json to turn it off.
 Copyright (c) 2026 Jordan Brantner. All rights reserved.
 """
 import json, os, subprocess, sys, threading, time, urllib.request
@@ -22,7 +26,8 @@ LOG = os.path.join(HERE, 'render_deck_agent.log')
 COMFY = 'http://127.0.0.1:8188'
 PORT = 8190
 WIN = os.name == 'nt'
-state = {'cmd': None, 'cwd': None, 'wanted': True, 'misses': 0, 'starting': 0, 'proc': None}
+CLEAN = os.path.join(HERE, 'close_apps_for_comfy.ps1')
+state = {'cmd': None, 'cwd': None, 'wanted': True, 'clean_apps': True, 'misses': 0, 'starting': 0, 'proc': None}
 lock = threading.Lock()
 
 
@@ -38,7 +43,7 @@ def load():
     try:
         with open(CONF, encoding='utf-8') as f:
             c = json.load(f)
-        state.update({k: c[k] for k in ('cmd', 'cwd', 'wanted') if k in c})
+        state.update({k: c[k] for k in ('cmd', 'cwd', 'wanted', 'clean_apps') if k in c})
     except (OSError, ValueError):
         pass
 
@@ -46,7 +51,7 @@ def load():
 def save():
     try:
         with open(CONF, 'w', encoding='utf-8') as f:
-            json.dump({k: state[k] for k in ('cmd', 'cwd', 'wanted')}, f, indent=1)
+            json.dump({k: state[k] for k in ('cmd', 'cwd', 'wanted', 'clean_apps')}, f, indent=1)
     except OSError:
         pass
 
@@ -115,12 +120,32 @@ def learn():
     return True
 
 
-def start():
+def clean_apps():
+    """Close other apps (Steam, games, launchers...) so ComfyUI gets the RAM and GPU. Runs alongside ComfyUI's own
+    start-up (the script never touches ComfyUI, python or this agent), so it adds no wait."""
+    if not (WIN and state['clean_apps'] and os.path.exists(CLEAN)):
+        return False
+    try:
+        out = open(os.path.join(HERE, 'close_apps.log'), 'a', encoding='utf-8', errors='replace')
+        out.write(time.strftime('\n== %Y-%m-%d %H:%M:%S\n')); out.flush()
+        subprocess.Popen(['powershell', '-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
+                          '-File', CLEAN, '-NoLaunch'], stdout=out, stderr=subprocess.STDOUT,
+                         stdin=subprocess.DEVNULL, creationflags=0x08000000)
+        log('closing other apps before ComfyUI (close_apps.log)')
+        return True
+    except OSError as e:
+        log('could not close other apps:', e)
+        return False
+
+
+def start(clean=False):
     with lock:
         if alive() or (state['starting'] and time.time() - state['starting'] < 120):
             return 'ComfyUI is already running' if alive() else 'ComfyUI is starting'
         if not state['cmd']:
             return "I haven't seen ComfyUI running yet, so I don't know how to start it. Open Comfy Desktop and press Launch once."
+        if clean:
+            clean_apps()
         out = open(os.path.join(HERE, 'comfyui_console.log'), 'a', encoding='utf-8', errors='replace')
         flags = (0x00000008 | 0x00000200 | 0x08000000) if WIN else 0  # detached, own process group, no window
         run = lambda f: subprocess.Popen(state['cmd'], cwd=state['cwd'] or None, stdout=out, stderr=subprocess.STDOUT,
@@ -198,7 +223,7 @@ class Handler(BaseHTTPRequestHandler):
         p = self._path()
         if p == '/start':
             state['wanted'] = True; save()
-            return self._send(200, {'message': start()})
+            return self._send(200, {'message': start(clean=True)})
         if p == '/close':
             state['wanted'] = False; save()
             return self._send(200, {'message': close()})
@@ -209,7 +234,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not alive():
                     break
                 time.sleep(0.5)
-            return self._send(200, {'message': start()})
+            return self._send(200, {'message': start(clean=True)})
         self._send(404, {'error': 'not found'})
 
     def log_message(self, *a):
