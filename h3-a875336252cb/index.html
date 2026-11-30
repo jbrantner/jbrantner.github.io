@@ -486,6 +486,8 @@ const FPS = 24, CTX = 22, HEAD = 1, LEAD = p => p.ctx ? p.ctx + HEAD : 0, MAXREF
 // leaves H3 Deck's own save, its copies on the PCs and its pictures alone.
 const ENGINE = /[?&]engine=1/.test(location.search);
 const KEY = ENGINE ? 'h3reel_engine' : 'h3deck';
+// 🧪 (2026-11-30) Reel opened with ?lab=1 (live tests on the real PCs): its own copies on the PCs (h3reel_lab_*.json), so a test never touches hers
+const LAB = ENGINE && /[?&]lab=1/.test(location.search);
 // 🌙 the hidden copy (Jordan 2026-11-13: "I'd like it to run fully autonomously if possible with the phone off"): Render's helper opens
 // H3 Deck itself, hidden, with ?worker=1, once the phone has been away a while with something still running. It starts from the copy
 // of everything the phone last sent (h3deck_run.json on Render: H3 Deck's state and Films'), carries the work on exactly as the
@@ -630,7 +632,7 @@ function saveNow(){ if(ADOPTING) return; S.tsav = Date.now(); const put = () => 
   pushSoon(); }
 // a copy of the takes list on each PC (ComfyUI's own user files), so 🎬 H3 Film sees them even where it can't share this app's
 // storage (Jordan 2026-11-03: on iPhone each home-screen app keeps its own, so H3 Film saw nothing)
-const TAKES_NAME = ENGINE ? 'h3reel_takes.json' : 'h3deck_takes.json', TAKES_FILE = '/userdata/' + TAKES_NAME + '?overwrite=true';
+const TAKES_NAME = LAB ? 'h3reel_lab_takes.json' : ENGINE ? 'h3reel_takes.json' : 'h3deck_takes.json', TAKES_FILE = '/userdata/' + TAKES_NAME + '?overwrite=true';
 let pushT = 0, pushed = {};
 function pushSoon(){ clearTimeout(pushT); pushT = setTimeout(pushTakes, 4000); }
 // reconnect (Jordan 2026-11-03): a fresh copy of the app (a new home-screen icon) starts empty, so takes it doesn't have are
@@ -665,7 +667,7 @@ async function pushTakes(){ if(HOLD || (ENGINE && !RESCUED)) return; if(!ENGINE 
 // their pictures' media entries and where those pictures are in the PC's input folder. A PC's copy is read and merged in before the
 // phone ever writes to it; a character missing on the phone comes back (pictures fetched back from the PC); the newer edit wins (mt);
 // one deleted in Reel (S.goneChars) stays deleted. The pictures go to every PC's input folder as soon as they're saved.
-const CHARS_NAME = 'h3reel_chars.json', PULLEDC = {}, pushedC = {};
+const CHARS_NAME = LAB ? 'h3reel_lab_chars.json' : 'h3reel_chars.json', PULLEDC = {}, pushedC = {};
 function charsBody(){ const own = (S.lib || []).filter(L => L.reel), gone = S.goneChars || [];
   if(!own.length && !gone.length) return null; // (never an empty copy over the PC's)
   const media = {}, up = {};
@@ -3312,6 +3314,7 @@ function pickPc(job, avoid){
   const urls = S.f.where==='both' || (wildPcs().length && wildJob(job)) ? S.pcs.map(p => p.url) : [S.f.where];
   const ok = urls.filter(u => !canRun(u, job)), extra = avoid || {};
   if(!ok.length) return null;
+  { const ru = roleUrl(job); if(ru && ok.includes(ru)) return ru; } // 🏭 final passes to the finishing PC, her renders to the other
   return ok.sort((a, b) => (busySecs(a) + (extra[a] || 0) + estSecs(job, a)) - (busySecs(b) + (extra[b] || 0) + estSecs(job, b)))[0];
 }
 // ⇄ a free PC takes waiting takes (Jordan 2026-11-13: "it's only queuing up Render with multiple and only doing 1 at a time for Main").
@@ -3340,7 +3343,7 @@ async function moveUp(t, to, why){ const from = t.pc, fl = t.smoothed || t.final
   try{ try{ await fetch(from + '/queue', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({delete:[t.upPid]})}); }catch(e){ return false; }
     let q = null; try{ q = await getJ(from + '/queue', null, 6000); }catch(e){ return false; }
     if([...(q.queue_running || []), ...(q.queue_pending || [])].some(x => x[1]===t.upPid)) return false; // it started just then: it stays
-    t.pc = to; t.upPid = null; t.upSave = null; t.upStage = 'start'; t.t0r = Date.now(); t.moved = (t.moved || 0) + 1;
+    t.pc = to; t.upPid = null; t.upSave = null; t.upStage = 'start'; t.t0r = Date.now(); t.moved = (t.moved || 0) + 1; t.seenAt = Date.now() - 15000; // (it just saw the clip before's video there: no extra wait)
     S.takes.forEach(o => { if(o.up && o.up.chain && o.up.chain.prev===t.id && o.upStage==='start'){ o.pc = to; o.up.chain.pc = to; } }); // (clips lined up to carry on from it follow it)
     if(ch){ if(pv && !ch.from) ch.from = pv.pc; ch.pc = to; } // (its saved ending to carry on from stays in the folder of the PC that made it)
     toast(why || '⇄ ' + pcName(to) + ' was free, so it took a waiting ✨ pass from ' + pcName(from), 4000); tickSoon(300); return true; }
@@ -3362,6 +3365,69 @@ async function rebalance(){
           if(estSecs(t, u) >= ahead + estSecs(t, from)) continue; // it would still finish sooner where it is
           if(!best || at > best.at) best = {t, at, from, up}; } }
       if(best && await (best.up ? moveUp(best.t, u) : moveTake(best.t, u))){ moved++; Q[u] = {queue_running:[[0, 'moved']], queue_pending:[]}; } }
+  }catch(e){ console.warn(e); }
+  MOVING = false; if(moved){ save(); drawTakes(); } return moved;
+}
+// 🏭 Split the work (Reel, Jordan 2026-11-30, her drawings: "I want to make it so that Render is always working on final render work and Main
+// is always freed up for user inputed renders"). Engine (Reel) only, with exactly two PCs, no 🧪 test PC and no 🎲 Wildcards-only PC.
+// - Final-pass work (🪄 smooth, ✨ / ⬆ passes, 🎭 faces, 🧵 seams, ⛓ joins, 🎨 grades, 🔊) goes to the finishing PC (Render); everything she
+//   makes (✍ new, ➕ next, ⇿ insert, ↻ redo…) goes to the other one (Main). A PC that's off or can't run it hands it to the other.
+// - roleSweep, every ~8 s, moves only work that is WAITING in a line (or a ✨ that isn't queued yet), never the job a PC is on:
+//   (a) Render has final work: its waiting renders of hers move to Main.
+//   (b) Main has a render of hers: its waiting final steps move to Render, so hers go next after the one step Main is on.
+//   (c) Render has nothing at all: Main's waiting final steps move to it (oldest pass first), and Main goes back to idle after its step.
+//   (d) Main is off: on Render her renders go ahead of waiting final steps (those are sent again behind them), never stopping the one running.
+// - ⇄ rebalance still lets an idle PC take a waiting job from the other (Main helping with finals, Render helping with renders).
+// - A ✨ chain can change PCs between clips: the next clip reads the saved ending from the folder of the PC that made the clip before
+//   (shared Dropbox output) and waits until that PC's video shows up there.
+const rolesOn = () => ENGINE && S.roles!==false && S.pcs.length===2 && !testPc() && !S.pcs.some(p => p.wild);
+const finUrl = () => { if(S.finPc && S.pcs.some(p => p.url===S.finPc)) return S.finPc; const p = S.pcs.find(x => /render|desktop/i.test((x.name || '') + ' ' + x.url)); return ((p || S.pcs[0]) || {}).url || ''; };
+const userUrl = () => (S.pcs.find(p => p.url!==finUrl()) || {}).url || '';
+const finJob = t => !!t && !!(t.sm || t.up || t.combo || t.snd || t.smClip);
+const roleUp = u => { const P = S.pcs.find(x => x.url===u); return !!P && P.on!==false && !!pcOf(u).online; };
+// the PC a new job should go to under the split, or '' (the usual least-busy pick)
+function roleUrl(job, ok){ if(!rolesOn() || !job) return ''; const F = finUrl(), U = userUrl(), fin = finJob(job), a = fin ? F : U, b = fin ? U : F, can = u => roleUp(u) && (ok ? ok(u) : !canRun(u, job));
+  return can(a) ? a : can(b) ? b : ''; }
+// a take's job is in that PC's line (running or waiting), or it's a ✨ about to be queued there
+function roleIn(t, u, run, order){ if(t.pc!==u || t.state!=='working') return false; if(t.up && t.upStage==='start') return true;
+  if(t.up && t.upStage && t.upStage!=='done') return !!t.upPid && (run.has(t.upPid) || order.includes(t.upPid));
+  return (t.pieces || []).some(x => x.pid && (x.state==='queued' || x.state==='running') && (run.has(x.pid) || order.includes(x.pid))) || (!!t.joinPid && (run.has(t.joinPid) || order.includes(t.joinPid))); }
+let ROLE_AT = 0;
+async function roleSweep(force){
+  if(!rolesOn() || MOVING || (!force && Date.now() - ROLE_AT < 8000)) return 0; ROLE_AT = Date.now(); MOVING = true; let moved = 0;
+  try{
+    const F = finUrl(), U = userUrl(), Q = {}, L = {};
+    for(const u of [F, U]){ if(!pcOf(u).online) continue; try{ Q[u] = await getJ(u + '/queue', null, 6000); pcOf(u).queue = Q[u]; }catch(e){} }
+    for(const u of Object.keys(Q)){ const q = Q[u]; L[u] = {run:new Set((q.queue_running || []).map(x => x[1])), order:(q.queue_pending || []).slice().sort((a, b) => a[0] - b[0]).map(x => x[1])}; }
+    const has = (u, fin) => !!L[u] && S.takes.some(t => finJob(t)===fin && roleIn(t, u, L[u].run, L[u].order));
+    const waiting = (u, fin) => !L[u] ? [] : S.takes.filter(t => finJob(t)===fin && !MOVE_NOW.has(t.id) && (movableUp(t, u, L[u].run, L[u].order) || movable(t, u, L[u].run, L[u].order))).sort((a, b) => (a.t || 0) - (b.t || 0));
+    // ✨ passes not queued yet (waiting for the clip before, or for Dropbox) just change PC: nothing to take out of a line
+    const repoint = (from, to, why) => { let n = 0; for(const t of S.takes){ if(t.pc!==from || t.state!=='working' || !finJob(t) || !t.up || t.upStage!=='start' || MOVE_NOW.has(t.id) || canRun(to, t)) continue;
+        t.pc = to; t.t0r = Date.now(); if(t.up.chain) t.up.chain.pc = to; t.moved = (t.moved || 0) + 1; n++; } if(n){ moved += n; toast(why, 4000); } return n; };
+    // a ✨ waiting in the line right behind the clip it carries on from (that one still running there): taken out and sent to the other PC
+    // as not queued yet, so it waits there for that clip's ending to reach it through Dropbox
+    const pull = async (from, to, why) => { if(!L[from]) return; let n = 0;
+      for(const t of S.takes){ if(t.pc!==from || t.state!=='working' || !finJob(t) || !t.up || t.upStage!=='queued' || !t.upPid || L[from].run.has(t.upPid) || !L[from].order.includes(t.upPid) || !(t.up.chain && t.up.chain.prev) || MOVE_NOW.has(t.id) || canRun(to, t)) continue;
+        MOVE_NOW.add(t.id); try{ try{ await fetch(from + '/queue', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({delete:[t.upPid]})}); }catch(e){ continue; }
+          let q = null; try{ q = await getJ(from + '/queue', null, 6000); }catch(e){ continue; } if((q.queue_running || []).some(x => x[1]===t.upPid)) continue; // (it started just then: it stays)
+          if((q.queue_pending || []).some(x => x[1]===t.upPid)) continue;
+          Object.assign(t, {pc:to, upPid:null, upSave:null, upStage:'start', t0r:Date.now(), moved:(t.moved || 0) + 1}); delete t.seenAt; t.up.chain.pc = to; n++; }
+        finally{ MOVE_NOW.delete(t.id); } }
+      if(n){ moved += n; toast(why, 4000); } };
+    const send = async (list, to, why) => { for(const t of list){ if(t.pc!==to && ((!t.combo || t.combo.seam) ? canRun(to, t) : wildBlock(to, t))) continue; if(await (t.up ? moveUp(t, to, why) : moveTake(t, to, why))) moved++; } };
+    const fOk = roleUp(F) && !!L[F], uOk = roleUp(U) && !!L[U];
+    // (a) Render has final work: renders of hers waiting there go to Main
+    if(fOk && uOk && has(F, true)) await send(waiting(F, false), U, '🏭 ' + pcName(F) + ' is on a final pass, so a waiting render moved to ' + pcName(U));
+    // (b) Main has a render of hers: its waiting final steps go to Render (the step it's on finishes first)
+    if(fOk && uOk && has(U, false)){ await send(waiting(U, true), F, '🏭 Your render goes next on ' + pcName(U) + ', so its waiting final steps moved to ' + pcName(F)); await pull(U, F, '🏭 Your render goes next on ' + pcName(U) + ', so the rest of the final pass moved to ' + pcName(F)); repoint(U, F, '🏭 The rest of the final pass moved to ' + pcName(F)); }
+    // (c) Render has nothing to do: it takes the final steps waiting on Main (the pass Main started first, first)
+    else if(fOk && uOk && !has(F, true) && !has(F, false) && !(Q[F].queue_running || []).length && !(Q[F].queue_pending || []).length){
+      const w = waiting(U, true); if(w.length) await send(w, F, '🏭 ' + pcName(F) + ' is free, so it took the waiting final steps from ' + pcName(U));
+      await pull(U, F, '🏭 ' + pcName(F) + ' is free, so it carries on with the final pass ' + pcName(U) + ' started'); repoint(U, F, '🏭 ' + pcName(F) + ' is free, so it carries on with the final pass ' + pcName(U) + ' started'); }
+    // (d) Main is off: on Render her renders go before the final steps still waiting (the one running carries on)
+    if(fOk && !roleUp(U) && L[F]){ const ord = L[F].order, pos = t => { const ids = t.up ? [t.upPid] : t.pieces.map(x => x.pid); return Math.min(...ids.map(id => { const i = ord.indexOf(id); return i < 0 ? 1e9 : i; })); };
+      const mine = waiting(F, false); if(mine.length){ const first = Math.min(...mine.map(pos)), ahead = waiting(F, true).filter(t => pos(t) < first);
+        if(ahead.length) await send(ahead, F, '🏭 ' + pcName(U) + ' is off, so your render goes ahead of the waiting final steps on ' + pcName(F)); } }
   }catch(e){ console.warn(e); }
   MOVING = false; if(moved){ save(); drawTakes(); } return moved;
 }
@@ -4337,6 +4403,12 @@ async function tickUpscale(t){
       if(pv && (pv.upErr || pv.state==='failed') && pv.redo){ const alt = S.takes.find(x => x.id!==pv.id && x.redo && x.redo.key===pv.redo.key && x.redo.wi===pv.redo.wi && !x.upErr && x.state!=='failed'); if(alt){ pv = alt; ch.prev = alt.id; } }
       if(pv && (pv.upErr || pv.state==='failed')){ t.upErr = 'the clip before it failed, so there was nothing to carry on from'; return upDone(t); }
       if(pv && pv.upStage==='start') return;
+      // 🏭 (2026-11-30) the clip before may have been made on the other PC: read its saved ending from that PC's folder, once its video
+      // shows up here through Dropbox (the ending is saved just before the video)
+      if(pv && pv.pc && ch.prev===pv.id){
+        if(pv.pc!==t.pc){ if(!(pv.state==='done' && pv.final)) return; let seen = false; try{ seen = (await fetch(rawView(t.pc, pv.final), {method:'HEAD'})).ok; }catch(e){}
+          if(!seen){ if(Date.now() - (t.t0r || t.t || 0) < 20 * 60000) return; } else if(!t.seenAt){ t.seenAt = Date.now(); return; } else if(Date.now() - t.seenAt < 15000) return; }
+        if(pv.pc!==t.pc) ch.from = pv.pc; else delete ch.from; }
       delete t.waitPrev; }
     { const fl = t.smoothed || t.final; // a video made on the other PC: wait (up to 15 min) for Dropbox to bring it over before queueing
       if(fl && Date.now() - (t.t0r || t.t || 0) < 15 * 60000){ let seen = true; try{ seen = (await fetch(rawView(t.pc, fl), {method:'HEAD'})).ok; }catch(e){} if(!seen) return; } }
@@ -4627,6 +4699,7 @@ async function tick(){
     }
     if(busy.length) await rescueDown(); // 🔌 a take sent to a PC that then went off moves to one that's on
     if(busy.length) await wildSweep(); // 🎲 Wildcard clips onto the 🎲 Wildcards-only PC, the rest off it
+    if(busy.length) await roleSweep(); // 🏭 final passes onto the finishing PC, her renders onto the other
     if(busy.length && Date.now() - REBAL_AT > 8000){ REBAL_AT = Date.now(); await rebalance(); } // ⇄ a free PC takes a waiting take
     save(); drawTakes();
   }catch(e){ console.warn(e); }
@@ -6409,6 +6482,7 @@ async function redoPc(t, src, fl, extra){
   for(const u of urls){ if(u===src.pc){ ok.push(u); continue; } const k = u + '|' + fl.filename;
     if(SEES[k]==null){ try{ const r = await fetch(rawView(u, fl), {method:'HEAD'}); SEES[k] = r.ok; }catch(e){ SEES[k] = false; } }
     if(SEES[k]) ok.push(u); }
+  { const ru = roleUrl(t); if(ru && ok.includes(ru)) return ru; } // 🏭
   return ok.sort((a, b) => (busySecs(a) + (extra[a] || 0) + estSecs(t, a)) - (busySecs(b) + (extra[b] || 0) + estSecs(t, b)))[0] || null; }
 // ✨👗 a copy of a take with some characters' own per-shot chips replaced (Reel: its attributes and clothing as they are now); [] = none
 function offOver(t, o){ if(!o) return; t.descOff = Object.assign({}, t.descOff || {}); for(const [n, d] of Object.entries(o)){ if(d && d.length) t.descOff[n] = d.slice(); else delete t.descOff[n]; } }
@@ -6815,7 +6889,7 @@ window.H3Combine = async o => { const parts = [];
   const ok = u => { const p = pcOf(u); return onOk(u) && p.online && p.oi && (o.grade ? gradeOk(p.oi) : p.oi.ConcatenateVideo); };
   const ok2 = u => ok(u) && (!o.seam || !o.seam.unet || !!pcOf(u).oi.UNETLoader && combo(pcOf(u).oi, 'UNETLoader', 'unet_name').includes(o.seam.unet));
   const sees = async u => { for(const q of parts.concat(gref ? [gref] : [])){ if(q.pc===u) continue; try{ if(!(await fetch(rawView(u, q.file), {method:'HEAD'})).ok) return false; }catch(e){ return false; } } return true; };
-  const cand = [...new Set([src.pc].concat(S.pcs.map(p => p.url)))], wl = u => (S.pcs.find(x => x.url===u) || {}).wild ? 1e7 : 0, gh = u => o.grade && !(pcOf(u).oi || {}).RenderDeckClipColorMatch ? 1e6 : 0, c2 = cand.filter(ok2).sort((a, b) => (wl(a) + gh(a) + busySecs(a)) - (wl(b) + gh(b) + busySecs(b))); /* (🎨 a PC with the helper's steady one-grade match first) */ /* (a 🎲 Wildcards-only PC last) */
+  const rf = rolesOn() ? finUrl() : '', cand = [...new Set([src.pc].concat(S.pcs.map(p => p.url)))], wl = u => (S.pcs.find(x => x.url===u) || {}).wild ? 1e7 : 0, gh = u => o.grade && !(pcOf(u).oi || {}).RenderDeckClipColorMatch ? 1e6 : 0, rb = u => rf && u!==rf ? 5e5 : 0, c2 = cand.filter(ok2).sort((a, b) => (wl(a) + gh(a) + rb(a) + busySecs(a)) - (wl(b) + gh(b) + rb(b) + busySecs(b))); /* (🏭 the finishing PC first) */ /* (🎨 a PC with the helper's steady one-grade match first) */ /* (a 🎲 Wildcards-only PC last) */
   let pc = null; for(const u of c2){ if(u===src.pc || await sees(u)){ pc = u; break; } } pc = pc || c2[0] || cand.find(ok); if(!pc){ toast("Can't reach a PC that can join videos"); return 0; }
   const t = JSON.parse(JSON.stringify(src)); t.id = uid('t'); t.t = Date.now(); t.pc = pc;
   t.name = 'h3_' + new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '') + '_' + t.id.slice(-4); t.dir = 'H3Deck/' + t.name;
@@ -7166,6 +7240,9 @@ if(ENGINE){
     faceBox,
     ready:() => families().length > 0,
     pcs:() => S.pcs.map(p => ({name:p.name, url:p.url, on:p.on!==false, online:!!pcOf(p.url).online, busy:busySecs(p.url) > 0})),
+    // 🏭 Split the work (Jordan 2026-11-30): on = final passes on the finishing PC, her renders on the other; fin = the finishing PC's url
+    roles:() => ({on:S.roles!==false, active:!!rolesOn(), fin:finUrl(), user:userUrl()}),
+    setRoles:o => { o = o || {}; if(o.on!=null) S.roles = !!o.on; if(o.fin && S.pcs.some(p => p.url===o.fin)) S.finPc = o.fin; save(); setTimeout(() => roleSweep(true).catch(() => {}), 0); return true; },
     pcOn:(url, on) => { const p = S.pcs.find(x => x.url===url); if(!p) return false; p.on = !!on; save(); return true; }, // (Reel ⚙: Jordan 2026-11-24, "none of the renders go to Main tonight")
     // (Jordan 2026-11-22: "Could we add that one to reel?") the vanilla model is offered twice, finishing on PIKA or on Ultima ('#u')
     // (Jordan 2026-11-27: "add it as an option for reel … Remove Ultima") TriPRISM TurboFusion alone; Ultima no longer offered

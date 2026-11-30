@@ -155,7 +155,11 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
       const id = await page.evaluate(async () => { const cs = REEL.clips(), x = await REEL.E().seam({parts:cs.slice(0, 2).map(c => ({take:c.pick, a:0, b:REEL.info(c.pick).secs})), half:8, grade:true}); return x.id; });
       return eng.evaluate(id => { const t = deckTake(id), u = t && t.pc; S.takes = S.takes.filter(x => x.id!==id); return u; }, id); };
     ok(await pc(false, 9999)==='http://render.test', 'a seam job stays off Main while Main is switched off, even with Render busy');
-    ok(await pc(true, 9999)==='http://main.test', 'with Main on and Render busy, Main takes the seam job');
+    // 🏭 (2026-11-30) with Split the work on (the default), a seam is final-pass work: it waits for Render (Main takes it from Render's line if it's idle)
+    ok(await pc(true, 9999)==='http://render.test', '🏭 with Main on and Render busy, the seam still goes to Render (the finishing PC)');
+    await eng.evaluate(() => { S.roles = false; });
+    ok(await pc(true, 9999)==='http://main.test', 'with Split the work off, Main on and Render busy, Main takes the seam job');
+    await eng.evaluate(() => { S.roles = true; });
     ok(await pc(true, 0)==='http://render.test', 'with both free, the clip\'s own PC keeps it');
     await eng.evaluate(() => { busySecs = window._bs; S.pcs = S.pcs.filter(p => p.url!=='http://main.test'); }); }
   // ⇿ Insert that doesn't connect to the clip after (Jordan 2026-11-29): carries on from this clip, own clip, the clip after unlinked
