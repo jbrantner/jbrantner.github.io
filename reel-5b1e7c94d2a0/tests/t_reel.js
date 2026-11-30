@@ -30,7 +30,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     const ch = (ty, d) => { const l = Buffer.alloc(4); l.writeUInt32BE(d.length); const td = Buffer.concat([Buffer.from(ty), d]), c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([l, td, c]); };
     const h = Buffer.alloc(13); h.writeUInt32BE(W, 0); h.writeUInt32BE(W, 4); h[8] = 8; h[9] = 0;
     return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), ch('IHDR', h), ch('IDAT', zlib.deflateSync(Buffer.concat(rows))), ch('IEND', Buffer.alloc(0))]); })();
-  const exps = [], k4s = [];
+  const exps = [], k4s = [], qBusy = {};
   const fake = async rt => { const u = new URL(rt.request().url()), p = u.pathname, J = o => rt.fulfill({status:200, contentType:'application/json', headers:{'Access-Control-Allow-Origin':'*'}, body:JSON.stringify(o)});
     if(p==='/system_stats') return J({devices:[]});
     // 🙂 the face finder: a 64x64 mask with the face box at x 20-35, y 4-19
@@ -40,11 +40,11 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     if(p==='/view' && u.searchParams.get('type')==='temp') return rt.fulfill({status:200, contentType:'image/png', headers:{'Access-Control-Allow-Origin':'*'}, body:MASK});
     if(p==='/object_info' || p.startsWith('/object_info/')){ const c = decodeURIComponent(p.slice(13)); if(!c){ const all = Object.assign({}, SCHEMA); OTHER.forEach(o => all[o] = {input:{required:{}}}); return J(all); } return J(SCHEMA[c] ? {[c]:SCHEMA[c]} : OTHER.includes(c) ? {[c]:{input:{required:{}}}} : {}); }
     if(p==='/agent/status') return J({agent:1, comfy:'up', wanted:true});
-    if(p==='/queue') return J({queue_running:[], queue_pending:[]});
+    if(p==='/queue') return J({queue_running:qBusy[u.origin] ? [[0, 'busy']] : [], queue_pending:[]});
     if(p==='/renderdeck/images') return J({shared:true, pc:'Output_Render', images:[]});
     if(p.startsWith('/userdata/')){ if(rt.request().method()!=='GET') sent.push({userdata:p}); return rt.request().method()==='GET' ? rt.fulfill({status:404, headers:{'Access-Control-Allow-Origin':'*'}, body:''}) : J({}); }
     if(p.startsWith('/renderdeck/h3run')){ sent.push({run:p}); return J({}); }
-    if(p==='/renderdeck/h3finish'){ if(rt.request().method()==='POST'){ k4s.push(JSON.parse(rt.request().postData())); return J({id:'k1', state:'working'}); } return J({id:'k1', state:'done', done:5, total:5, size:'1536x864', fps:48, smoothed:true, file:{filename:'reel_ex1_4K.mp4', subfolder:'H3Film/reel', type:'output'}}); }
+    if(p==='/renderdeck/h3finish'){ if(rt.request().method()==='POST'){ k4s.push(Object.assign(JSON.parse(rt.request().postData()), {_host:u.origin})); return J({id:'k1', state:'working'}); } return J({id:'k1', state:'done', done:5, total:5, size:'1536x864', fps:48, smoothed:true, file:{filename:'reel_ex1_4K.mp4', subfolder:'H3Film/reel', type:'output'}}); }
     if(p==='/renderdeck/h3export'){ if(rt.request().method()==='POST'){ exps.push(Object.assign(JSON.parse(rt.request().postData()), {_host:u.origin})); return J({id:'ex1', state:'working'}); } return J({id:'ex1', state:'done', done:10, total:10, file:{filename:'reel_ex1.mp4', subfolder:'H3Film/reel', type:'output'}}); }
     if(p==='/view') return rt.fulfill({status:200, contentType:'video/webm', headers:{'Access-Control-Allow-Origin':'*'}, body:fs.readFileSync(CLIP)});
     if(p==='/upload/image') return J({name:'up_' + Date.now() + '.png', subfolder:'h3deck', type:'input'});
@@ -378,6 +378,13 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
       const k2 = k4s[k4s.length - 1] || {}; ok(k4s.length===2 && k2.fps===60 && k2.long===3840 && k2.look==='live' && k2.smooth===true, '📺 60 fps / 4K / real upscaler picked are sent (' + JSON.stringify(k2) + ')');
       await page.click('#k4F button[data-v="24"]'); await page.click('#k4Go'); await page.waitForTimeout(2500);
       const k3 = k4s[k4s.length - 1] || {}; ok(k4s.length===3 && k3.smooth===false, '📺 Keep 24 sends no RIFE smoothing (' + JSON.stringify(k3) + ')');
+      // the least busy PC that's on takes it (both see the export through Dropbox): Render busy, Main free → Main; both free → the export's PC
+      qBusy[R] = true; await page.evaluate(() => { const E = REEL.E(); window.__oldPcs = E.pcs; E.pcs = () => [{name:'Render', url:'http://render.test', on:true, online:true}, {name:'Main', url:'http://main.test', on:true, online:true}]; });
+      await page.click('#k4Go'); await page.waitForTimeout(2500); const k4 = k4s[k4s.length - 1] || {};
+      qBusy[R] = false; await page.click('#k4Go'); await page.waitForTimeout(2500); const k5 = k4s[k4s.length - 1] || {};
+      const ex = await page.evaluate(() => REEL.R().exp.pc);
+      ok(k4._host==='http://main.test' && k5._host===ex && await page.evaluate(() => /Finishing on|Save the finished/.test(document.querySelector('#fnK4').textContent)), '📺 Finish goes to the free PC (Render busy → Main), and to the export\'s PC when both are free (' + JSON.stringify({a:k4._host, b:k5._host, ex}) + ')');
+      await page.evaluate(() => { REEL.E().pcs = window.__oldPcs; });
       await page.evaluate(() => { const S = REEL.S(); delete S.k4fps; delete S.k4size; delete S.k4look; }); }
     // the first clip's PC is off: the other (reachable) PC joins them, since both share the Dropbox output folder
     { const x = await page.evaluate(async () => { const E = REEL.E(), p0 = REEL.info(REEL.clips()[0].pick).pcUrl, old = E.pcs;

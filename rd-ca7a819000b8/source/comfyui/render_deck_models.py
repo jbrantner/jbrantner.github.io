@@ -3670,6 +3670,26 @@ def fin_run(src, dst, up_path, vfi_dir=None, long_side=3840, smooth=True, job=No
 
 
 FINISHES = {}
+# (Jordan 2026-11-29, Reel 📺 Finish: "it just needs to wait its turn") a finish runs on the GPU in a thread of ComfyUI's own process, so
+# a render ComfyUI started beside it crashed the NVIDIA driver (Render 19:38: finish began 6 s after an H3 render was taken off the line).
+# While FIN_HOLD is set, ComfyUI's worker takes nothing new off its line: those jobs wait (shown as waiting) and start when it's done.
+FIN_HOLD = {'on': False}
+
+
+def _fin_hold_install():
+    q = PromptServer.instance.prompt_queue
+    if getattr(q, '_rd_fin_hold', False):
+        return
+    orig = q.get
+
+    def get(*a, **kw):
+        if FIN_HOLD['on']:
+            t = kw.get('timeout', a[0] if a else None)
+            time.sleep(1.0 if t is None else max(0.05, min(float(t), 1.0)))
+            return None
+        return orig(*a, **kw)
+    q.get = get
+    q._rd_fin_hold = True
 
 
 def _fin_temp():
@@ -3704,13 +3724,22 @@ def _fin_job(job, src):
     try:
         import comfy.model_management as mm
         job['note'] = 'waiting for ComfyUI to finish what it is rendering'
-        while not job.get('cancel'):  # the card is shared: start once ComfyUI's queue is empty
+        try:
+            _fin_hold_install()
+        except Exception as e:
+            print('[Render Deck] 4K finish: could not hold the queue:', e)
+
+        def left():
             try:
-                busy = PromptServer.instance.prompt_queue.get_tasks_remaining() > 0
+                return PromptServer.instance.prompt_queue.get_tasks_remaining()  # waiting + the one running
             except Exception:
-                busy = False
-            if not busy:
-                break
+                return 0
+        while not job.get('cancel'):  # the card is shared: start once ComfyUI's queue is empty, then hold it
+            if left() == 0:
+                FIN_HOLD['on'] = True
+                if left() == 0:  # (nothing slipped in between: the worker may have just taken one)
+                    break
+                FIN_HOLD['on'] = False
             time.sleep(3)
         if job.get('cancel'):
             raise RuntimeError('Stopped')
@@ -3746,6 +3775,7 @@ def _fin_job(job, src):
         except Exception:
             pass
     finally:
+        FIN_HOLD['on'] = False  # the line moves again
         try:
             import torch
             torch.cuda.empty_cache()
