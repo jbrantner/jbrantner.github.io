@@ -389,6 +389,30 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
       ok(k4._host==='http://main.test' && k5._host===ex && await page.evaluate(() => /Finishing on|Save the finished/.test(document.querySelector('#fnK4').textContent)), '📺 Finish goes to the free PC (Render busy → Main), and to the export\'s PC when both are free (' + JSON.stringify({a:k4._host, b:k5._host, ex}) + ')');
       await page.evaluate(() => { REEL.E().pcs = window.__oldPcs; });
       await page.evaluate(() => { const S = REEL.S(); delete S.k4fps; delete S.k4size; delete S.k4look; }); }
+    // ▶ Run it all: 🪄 smooth → ✨ upscale → 🧵 seams → ⬇ export → 📺 finish, one after another, each waiting for the one before
+    { await page.evaluate(() => { const S = REEL.S(); S.pipe = {sm:true, up:true, seam:true, exp:true, k4:true}; S.finSeam = true; REEL.R().seam = null; });
+      await page.click('[data-close]'); await page.waitForTimeout(300); await page.click('#finBtn'); await page.waitForTimeout(300);
+      const nE = exps.length, nK = k4s.length, cs0 = await page.evaluate(() => REEL.clips().map(c => ({id:c.id, pick:c.pick, in:c.in, out:c.out, up:c.up, upPx:c.upPx})));
+      ok(await page.evaluate(() => document.querySelectorAll('#ppSteps input').length===5 && /Run the ticked/.test(document.querySelector('#ppGo').textContent)), '▶ Run it all shows its 5 steps in the 🎬 Final pass sheet');
+      await page.click('#ppGo'); for(let k = 0; k < 150; k++){ await page.waitForTimeout(1000); if(await page.evaluate(() => { const P = REEL.R().pipe; return P.sm && P.sm.length===REEL.clips().length && !REEL.pipeBusy0(); })) break; } await page.waitForTimeout(500);
+      const smP = await page.evaluate(() => REEL.R().pipe.sm), sm = await page.evaluate(c0 => REEL.clips().map((c, i) => ({kept:c.pick===c0[i].pick, step:REEL.R().pipe.i})), cs0);
+      ok(smP.length===sm.length && smP.every(x => x.id) && sm.every(x => x.kept && x.step===0), '▶ step 1 sends 🪄 Smooth for every clip and waits for them (the picks change only when they\'re done) (' + JSON.stringify({sm, smP}) + ')');
+      const seen = [0]; let st = '';
+      for(let k = 0; k < 40; k++){ await finish(); await page.evaluate(async () => { await REEL.pipeTick(); await REEL.seamTick(); }); await page.waitForTimeout(700);
+        const x = await page.evaluate(() => { const P = REEL.R().pipe; return {i:P.i, st:P.state, err:P.err}; }); if(!seen.includes(x.i)) seen.push(x.i); st = x.st; if(x.st!=='run') break; }
+      const fin = await page.evaluate(() => REEL.clips().every(c => ((c.meta || {})[c.pick] || {}).fin || ((c.meta || {})[c.pick] || {}).seam));
+      // ✨ was made from the smoothed option where the smoothing finished, from the original where it failed (the clip keeps what it had)
+      const srcs = await page.evaluate(sp => REEL.clips().map((c, i) => { const x = sp[i], m = (c.meta || {})[c.pick] || {}, ok = REEL.info(x.id).state==='done'; return {ok, src:m.src, good:m.src===(ok ? x.id : x.from)}; }), smP);
+      ok(srcs.every(x => x.good) && srcs.some(x => x.ok), '▶ ✨ upscales each clip\'s smoothed option (or the original where a smoothing failed) (' + JSON.stringify(srcs) + ')');
+      const P = await page.evaluate(() => REEL.R().pipe), sz = await page.evaluate(() => REEL.R().seam && REEL.R().seam.state);
+      ok(st==='done' && seen[0]===0 && seen[1]===1 && seen[seen.length - 1]===5 && seen.every((x, i) => !i || x > seen[i - 1]) && fin && sz==='done' && exps.length===nE + 1 && k4s.length===nK + 1,
+        '▶ Run it all goes smooth → upscale → seams → export → finish in order and ends done (' + JSON.stringify({st, seen, fin, sz, e:exps.length - nE, k:k4s.length - nK, err:P.err}) + ')');
+      // only some steps: ⬇ export + 📺 finish
+      await page.evaluate(() => { REEL.S().pipe = {sm:false, up:false, seam:false, exp:true, k4:true}; }); await page.click('[data-close]'); await page.waitForTimeout(300); await page.click('#finBtn'); await page.waitForTimeout(300);
+      await page.click('#ppGo'); for(let k = 0; k < 10; k++){ await page.waitForTimeout(800); await page.evaluate(() => REEL.pipeTick()); if(await page.evaluate(() => REEL.R().pipe.state!=='run')) break; }
+      const P2 = await page.evaluate(() => REEL.R().pipe);
+      ok(P2.state==='done' && P2.steps.join()==='exp,k4' && exps.length===nE + 2 && k4s.length===nK + 2, '▶ only the ticked steps run (export + finish) (' + JSON.stringify({s:P2.state, steps:P2.steps, err:P2.err}) + ')');
+      await page.evaluate(b => { delete REEL.S().pipe; const r = REEL.R(); r.pipe = null; r.seam = null; REEL.clips().forEach((c, i) => { c.pick = b[i].pick; c.in = b[i].in; c.out = b[i].out; c.up = b[i].up; if(b[i].upPx==null) delete c.upPx; else c.upPx = b[i].upPx; }); REEL.refresh(); }, cs0); await page.click('[data-close]'); await page.waitForTimeout(300); await page.click('#finBtn'); await page.waitForTimeout(300); }
     // the first clip's PC is off: the other (reachable) PC joins them, since both share the Dropbox output folder
     { const x = await page.evaluate(async () => { const E = REEL.E(), p0 = REEL.info(REEL.clips()[0].pick).pcUrl, old = E.pcs;
         E.pcs = () => [{name:'Render', url:p0, online:false}, {name:'Main', url:'http://main.test', online:true}]; const n = document.querySelector('#fnExp'); REEL.R().exp = null; n.click(); await new Promise(r => setTimeout(r, 1500)); E.pcs = old; return {p0}; });
