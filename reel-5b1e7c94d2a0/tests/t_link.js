@@ -69,11 +69,11 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   await page.evaluate(async () => { const E = REEL.E(), c0 = REEL.clips()[0], r = await E.carry({take:c0.pick, at:REEL.info(c0.pick).secs, words:'Mia sips the coffee', who:['Lmia'], secs:4, n:1}); const c = REEL.addClip(1, {kind:'next', words:'Mia sips the coffee', who:['Lmia']}); REEL.addTakes(c, r.ids, {after:c0.pick}, c.words); });
   await finish();
   await page.evaluate(() => REEL.go(1)); await page.waitForTimeout(600);
-  const row = async () => page.evaluate(() => ({b:(document.querySelector('#linkTg') || {}).textContent || '', n:(document.querySelector('#wheel .wi[data-i="1"] .n') || {}).textContent || ''}));
+  const row = async () => page.evaluate(() => ({b:(j => !j ? '' : j.classList.contains('on') ? '🔗 Linked to clip 1' : 'Not linked to clip 1')(document.querySelector('#joins .jn[data-j="1"]')), n:(document.querySelector('#wheel .wi[data-i="1"] .n') || {}).textContent || ''}));
   let r1 = await row(); ok(/🔗 Linked to clip 1/.test(r1.b) && !/⛓/.test(r1.n), 'clip 2 (➕ Next) starts linked (' + JSON.stringify(r1) + ')');
   ok(/Carries on/.test(await page.evaluate(() => REEL.redoPlan(1).how)), 'linked: ↻ Redo carries on from clip 1');
-  await page.click('#linkTg'); await page.waitForTimeout(400);
-  r1 = await row(); ok(/Not linked to clip 1/.test(r1.b) && /⛓/.test(r1.n) && await page.evaluate(() => REEL.clips()[1].link===false), 'tap: clip 2 is unlinked, the wheel shows ⛓️‍💥 (' + JSON.stringify(r1) + ')');
+  await page.click('#joins .jn[data-j="1"]'); await page.waitForTimeout(400);
+  r1 = await row(); ok(/Not linked to clip 1/.test(r1.b) && !/⛓/.test(r1.n) && await page.evaluate(() => REEL.clips()[1].link===false), 'tap: clip 2 is unlinked, the join shows a circle (' + JSON.stringify(r1) + ')');
   ok(/Unlinked/.test(await page.evaluate(() => REEL.redoPlan(1).how)), 'unlinked: ↻ Redo is made fresh');
   await page.evaluate(() => REEL.go(1)); await page.waitForTimeout(400);
   // ↻ Redo unlinked: no motion context, no first frame from clip 1
@@ -92,7 +92,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   // a ✍ new shot can be linked
   await page.evaluate(() => { REEL.clips()[1].kind = 'new'; REEL.clips()[1].link = undefined; REEL.refresh(); });
   ok(/Not linked/.test((await row()).b), 'a ✍ new shot starts unlinked');
-  await page.click('#linkTg'); await page.waitForTimeout(300);
+  await page.click('#joins .jn[data-j="1"]'); await page.waitForTimeout(300);
   ok(/Carries on/.test(await page.evaluate(() => REEL.redoPlan(1).how)), 'linking a ✍ new shot makes Redo carry on');
   // 🧵 each seam's words are only the two clips around it, timed where they sit in the joined video (Jordan 2026-11-29: the Pilgrim blend
   // dropped a second of the outside scene into the kitchen)
