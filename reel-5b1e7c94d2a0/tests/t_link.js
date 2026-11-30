@@ -161,6 +161,8 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     await page.click('#nextBtn'); await page.waitForTimeout(300);
     const seg = await page.evaluate(() => !!document.querySelector('#nxCon') && document.querySelector('#nxCon .on').dataset.c==='1');
     await page.fill('#nxW', 'She stops at the window.'); await page.click('#nxCon [data-c="0"]'); const note = await page.evaluate(() => document.querySelector('#nxNote').textContent);
+    const len5 = await page.evaluate(() => +document.querySelector('#nxL').value); await page.click('#nxCon [data-c="1"]'); const len2 = await page.evaluate(() => +document.querySelector('#nxL').value); await page.click('#nxCon [data-c="0"]');
+    ok(len5===5 && len2===2, "⛓️‍💥 Doesn't connect starts at 5 s like ➕ Next, 🔗 back to the in-between 2 s (" + len5 + ', ' + len2 + ')');
     await page.click('#nxGo'); await page.waitForTimeout(2500);
     const x = await page.evaluate(b => { const E = REEL.E(), cs = REEL.clips(), I = window.__ins; E.fill = I.of; E.carry = I.oc; const N = cs.find(c => c.id===b.n1);
       return {n:cs.length, fill:I.fill, carry:I.carry, fromC0:I.take===b.c0, kind:cs[1].kind, newClip:cs[1].id!==b.n1, nextAt:cs.indexOf(N), nextLink:N.link}; }, b);
