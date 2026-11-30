@@ -30,7 +30,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     const ch = (ty, d) => { const l = Buffer.alloc(4); l.writeUInt32BE(d.length); const td = Buffer.concat([Buffer.from(ty), d]), c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([l, td, c]); };
     const h = Buffer.alloc(13); h.writeUInt32BE(W, 0); h.writeUInt32BE(W, 4); h[8] = 8; h[9] = 0;
     return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), ch('IHDR', h), ch('IDAT', zlib.deflateSync(Buffer.concat(rows))), ch('IEND', Buffer.alloc(0))]); })();
-  const exps = [], k4s = [], qBusy = {};
+  const exps = [], k4s = [], qBusy = {}, views = [];
   const fake = async rt => { const u = new URL(rt.request().url()), p = u.pathname, J = o => rt.fulfill({status:200, contentType:'application/json', headers:{'Access-Control-Allow-Origin':'*'}, body:JSON.stringify(o)});
     if(p==='/system_stats') return J({devices:[]});
     // 🙂 the face finder: a 64x64 mask with the face box at x 20-35, y 4-19
@@ -46,6 +46,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     if(p.startsWith('/renderdeck/h3run')){ sent.push({run:p}); return J({}); }
     if(p==='/renderdeck/h3finish'){ if(rt.request().method()==='POST'){ k4s.push(Object.assign(JSON.parse(rt.request().postData()), {_host:u.origin})); return J({id:'k1', state:'working'}); } return J({id:'k1', state:'done', done:5, total:5, size:'1536x864', fps:48, smoothed:true, file:{filename:'reel_ex1_4K.mp4', subfolder:'H3Film/reel', type:'output'}}); }
     if(p==='/renderdeck/h3export'){ if(rt.request().method()==='POST'){ exps.push(Object.assign(JSON.parse(rt.request().postData()), {_host:u.origin})); return J({id:'ex1', state:'working'}); } return J({id:'ex1', state:'done', done:10, total:10, file:{filename:'reel_ex1.mp4', subfolder:'H3Film/reel', type:'output'}}); }
+    if(p==='/view') views.push(u.origin);
     if(p==='/view') return rt.fulfill({status:200, contentType:'video/webm', headers:{'Access-Control-Allow-Origin':'*'}, body:fs.readFileSync(CLIP)});
     if(p==='/upload/image') return J({name:'up_' + Date.now() + '.png', subfolder:'h3deck', type:'input'});
     if(p==='/prompt'){ const pid = 'p' + (sent.length + 1); sent.push({pid, host:u.host, g:JSON.parse(rt.request().postData()).prompt}); return J({prompt_id:pid}); }
@@ -389,6 +390,16 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
       ok(k4._host==='http://main.test' && k5._host===ex && await page.evaluate(() => /Finishing on|Save the finished/.test(document.querySelector('#fnK4').textContent)), '📺 Finish goes to the free PC (Render busy → Main), and to the export\'s PC when both are free (' + JSON.stringify({a:k4._host, b:k5._host, ex}) + ')');
       await page.evaluate(() => { REEL.E().pcs = window.__oldPcs; });
       await page.evaluate(() => { const S = REEL.S(); delete S.k4fps; delete S.k4size; delete S.k4look; }); }
+    // 🪄 Smooth when the clip's PC (Render) is off and can't be reached: another PC that's online hands over the same file (shared Dropbox)
+    { const x = await page.evaluate(async () => { const E = REEL.E(), F = document.querySelector('iframe[src*="engine=1"]').contentWindow, H = F.H3, take = REEL.clips()[0].pick;
+        if(!H.S.pcs.some(p => p.url==='http://main.test')) H.S.pcs.push({name:'Main', url:'http://main.test', on:true, speed:1});
+        const R0 = H.pcOf('http://render.test'), M0 = H.pcOf('http://main.test'), keep = {r:R0.online, m:M0.online, moi:M0.oi}; R0.online = false; M0.online = true; M0.oi = M0.oi || R0.oi;
+        const pin = setInterval(() => { R0.online = false; M0.online = true; }, 20);
+        let r = null; try{ r = await E.smooth({take, n:1}); }catch(e){ r = {err:e.message}; } clearInterval(pin); R0.online = keep.r;
+        H.S.pcs = H.S.pcs.filter(p => p.url!=='http://main.test'); return {r, take}; });
+      await page.waitForTimeout(500);
+      ok(x.r && !x.r.err && views.includes('http://main.test'), '🪄 Smooth gets the clip from Main when Render (where it was made) is off (' + JSON.stringify({r:x.r, views:[...new Set(views)]}) + ')');
+      if(x.r && x.r.ids) await page.evaluate(ids => { const E = REEL.E(); try{ E.stop && ids.forEach(id => E.stop(id)); }catch(e){} }, x.r.ids); }
     // ▶ Run it all: 🪄 smooth → ✨ upscale → 🧵 seams → ⬇ export → 📺 finish, one after another, each waiting for the one before
     { await page.evaluate(() => { const S = REEL.S(); S.pipe = {sm:true, up:true, seam:true, exp:true, k4:true}; S.finSeam = true; REEL.R().seam = null; });
       await page.click('[data-close]'); await page.waitForTimeout(300); await page.click('#finBtn'); await page.waitForTimeout(300);
