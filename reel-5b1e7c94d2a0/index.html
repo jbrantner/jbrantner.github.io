@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="reel-build" content="2026-11-29-19">
+<meta name="reel-build" content="2026-11-30-1">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#111217">
@@ -309,7 +309,27 @@ const eng = $('#eng'); eng.src = ENGINE_URL;
 function engOk(){ try{ const w = eng.contentWindow; if(w && w.H3Engine){ E = w.H3Engine; return true; } }catch(e){} return false; }
 // (the engine page can reload: its old H3Engine then never answers, so the new one is picked up)
 eng.addEventListener('load', async () => { for(let i = 0; i < 300; i++){ try{ const w = eng.contentWindow; if(w && w.H3Engine){ E = w.H3Engine; return; } }catch(e){} await new Promise(r => setTimeout(r, 100)); } });
-const info = id => INFO[id] || (E && id ? (INFO[id] = E.info(id)) : {state:'gone'});
+// ⏱ (Jordan 2026-11-30: "Pilgrim part 2" froze for 1.4 s in the ⬇ export but not in Reel) an option's length came from the frames the
+// engine asked for, and a video can come back shorter (clip oaxe: asked for 5.75 s, the file has 104 frames = 4.33 s). Reel's player just
+// moves on when the file ends, but the export held the last frame for the missing 1.4 s. So each option's real length is measured from its
+// video (S.real[id], seconds, whole frames) and an option is never treated as longer than its file: trims, the wheel, Play all, the
+// export and the seams all use it.
+const realOf = id => +((S.real || {})[id]) || 0;
+const info = id => { if(INFO[id]) return INFO[id]; if(!(E && id)) return {state:'gone'}; let I = E.info(id); const r = realOf(id);
+  if(r > 0 && I && I.state==='done' && I.secs && r < I.secs - 0.03) I = Object.assign({}, I, {secs:r, asked:I.secs}); return (INFO[id] = I); };
+// a video's length in whole frames (the browser's figure is the longest track: the sound can run a hair past the last picture)
+const framesSecs = d => Math.floor(d * 24 + 0.05) / 24;
+function learnReal(id, d){ if(!id || !isFinite(d) || d <= 0) return false; const r = framesSecs(d), was = realOf(id); if(Math.abs(was - r) < 0.01) return false;
+  S.real = S.real || {}; delete S.real[id]; S.real[id] = r; const ks = Object.keys(S.real); for(const x of ks.slice(0, Math.max(0, ks.length - 3000))) delete S.real[x]; delete INFO[id]; save(); return true; }
+// measure one option's video (metadata only), at most 8 s; resolves with its length or 0
+function probeReal(id){ const I = info(id); if(!I || I.state!=='done' || !I.url) return Promise.resolve(0); if(realOf(id)) return Promise.resolve(realOf(id));
+  return new Promise(ok => { const v = document.createElement('video'); let done = false; const fin = d => { if(done) return; done = true; clearTimeout(k); try{ v.removeAttribute('src'); v.load(); }catch(e){} ok(d); };
+    const k = setTimeout(() => fin(0), 8000); v.muted = true; v.preload = 'metadata';
+    v.onloadedmetadata = () => { const d = v.duration; if(learnReal(id, d)) realChanged(); fin(realOf(id)); }; v.onerror = () => fin(0); v.src = I.url; }); }
+// the picked options of the open reel that haven't been measured yet, one at a time in the background
+let REALQ = false, REALT = 0;
+async function realSweep(){ if(REALQ || !E) return; REALQ = true; try{ for(const c of clips()) if(c.pick && doneOf(c.pick) && !realOf(c.pick)) await probeReal(c.pick); }catch(e){} REALQ = false; }
+function realChanged(){ clearTimeout(REALT); REALT = setTimeout(() => { VSIG = ''; refresh(); }, 300); }
 const doneOf = id => info(id).state==='done';
 const lenOf = c => { if(!c || !c.pick) return 0; const I = info(c.pick), d = I.secs || 0; return Math.max(0, (c.out != null ? Math.min(c.out, d || c.out) : d) - (c.in || 0)); };
 // (Jordan 2026-11-29: a 🧵 blend failed 3 times: clip 3's ⬆ option had a start of 4.92 s on a 4.92 s video, so the PC got no frames of it)
@@ -568,7 +588,7 @@ function drawView(){ const c = cur(), v = $('#vA'), msg = $('#vmsg');
   const sig = c.pick + '|' + (c.in || 0) + '|' + endOf(c); if(sig===VSIG) return; VSIG = sig;
   if(I.w && I.h) $('#view').style.aspectRatio = I.w + '/' + I.h;
   $('#vB').hidden = true; v.hidden = false; v.dataset.a = c.in || 0; v.dataset.b = endOf(c);
-  if(v.dataset.u!==I.url){ v.dataset.u = I.url; v.dataset.tried = ''; v.src = I.url; }
+  if(v.dataset.u!==I.url){ v.dataset.u = I.url; v.dataset.id = c.pick; v.dataset.tried = ''; v.src = I.url; }
   try{ v.currentTime = c.in || 0; }catch(e){} v.play().catch(() => {}); }
 const untime = s => String(s || '').replace(/\[\s*\d+(?:\.\d+)?\s*s?\s*-\s*(?:\d+(?:\.\d+)?\s*s?)?\s*\]\s*/g, '').replace(/The scene keeps carrying on from the moment before\.\s*/i, '').replace(/<\s*subject\s*\d+\s*>/gi, m => SUBN[m.replace(/\D/g, '')] || 'them').trim();
 let SUBN = {};
@@ -579,6 +599,7 @@ let SCRUB = false;
   const tried = (v.dataset.tried || '').split(' ').filter(Boolean).concat([m[1]]), n = (E.pcs() || []).find(p => p.url && p.online && !tried.includes(p.url)); if(!n) return;
   const at = v.currentTime || 0, play = !v.paused || v.autoplay; v.dataset.tried = tried.join(' '); v.src = n.url + m[2];
   v.addEventListener('loadedmetadata', () => { try{ v.currentTime = at || +v.dataset.a || 0; }catch(er){} if(play) v.play().catch(() => {}); }, {once:true}); }));
+['vA', 'vB'].forEach(k => $('#' + k).addEventListener('loadedmetadata', e => { const v = e.target, id = v.dataset.id; if(id && v.getAttribute('src') && learnReal(id, v.duration)) realChanged(); }));
 ['vA', 'vB'].forEach(k => $('#' + k).addEventListener('timeupdate', e => { const v = e.target; if(ALL){ allTick(v); return; } const a = +v.dataset.a || 0, b = +v.dataset.b || 0;
   // (Jordan 2026-11-20: dragging to the end jumped back to the start) only a playing clip loops; a scrub stops at the end
   if(b && v.currentTime >= b - 0.04 && !v.paused && !SCRUB){ try{ v.currentTime = a; }catch(er){} v.play().catch(() => {}); }
@@ -606,7 +627,7 @@ $('#sndBtn').onclick = () => { const m = !$('#vA').muted; $('#vA').muted = m; $(
 // ▶ Play all: from this clip to the end, two players so there's no gap between clips
 $('#allBtn').onclick = () => { if(ALL){ stopAll(); return; } const cs = clips(); let i = curI(); if(!cs.slice(i).every(c => doneOf(c.pick))){ const k = cs.findIndex((c, j) => j >= i && !doneOf(c.pick)); if(k===i){ toast('This clip is still rendering'); return; } }
   ALL = {i, act:$('#vA'), idle:$('#vB')}; $('#allBtn').textContent = '■ Stop'; loadInto(ALL.act, cs[i]); ALL.act.hidden = false; ALL.idle.hidden = true; ALL.act.play().catch(() => {}); preload(); };
-function loadInto(v, c){ const I = info(c.pick); v.dataset.a = c.in || 0; v.dataset.b = endOf(c); if(v.dataset.u!==I.url){ v.dataset.u = I.url; v.dataset.tried = ''; v.src = I.url; } try{ v.currentTime = c.in || 0; }catch(e){ v.addEventListener('loadedmetadata', () => { v.currentTime = c.in || 0; }, {once:true}); } }
+function loadInto(v, c){ const I = info(c.pick); v.dataset.a = c.in || 0; v.dataset.b = endOf(c); if(v.dataset.u!==I.url){ v.dataset.u = I.url; v.dataset.id = c.pick; v.dataset.tried = ''; v.src = I.url; } try{ v.currentTime = c.in || 0; }catch(e){ v.addEventListener('loadedmetadata', () => { v.currentTime = c.in || 0; }, {once:true}); } }
 function preload(){ const n = clips()[ALL.i + 1] || (S.allRep ? clips()[0] : null); if(n && doneOf(n.pick)){ loadInto(ALL.idle, n); ALL.idle.pause(); } }
 function allTick(v){ if(v!==ALL.act) return; const b = +v.dataset.b || 0; const a = +v.dataset.a || 0; $('#vprog').style.width = clamp((v.currentTime - a) / Math.max(0.1, b - a) * 100, 0, 100) + '%';
   if(!(b && v.currentTime >= b - 0.05)) return; const rep = S.allRep && ALL.i===clips().length - 1, n = rep ? clips()[0] : clips()[ALL.i + 1];
@@ -1531,7 +1552,10 @@ function linkSheet(){ const i = curI(), c = cur(); if(!c || !doneOf(c.pick)) ret
     c.look = cl(L); addTakes(c, ids, Object.assign(m0, {after:P ? P.pick : null, before:N ? N.pick : null, relink:pick, look:cl(L)}), wordsOf(c, pick)); pickOpt(c, ids[0]); VSIG = ''; save(); refresh(); }; }
 // ⬇ Export (the PC helper's /renderdeck/h3export, as Films uses): R().exp = {id, pc, state, done, total, file}
 async function expGo(){ const cs = clips(); let at = 0, W = 0, H = 0; const out = [];
-  for(const c of cs){ const I = info(c.pick); if(I.state!=='done' || !I.file){ toast('Every clip needs a finished option picked first'); return; } const a = c.in || 0, b = endOf(c);
+  if(cs.some(c => !doneOf(c.pick) || !info(c.pick).file)){ toast('Every clip needs a finished option picked first'); return; }
+  // ⏱ every clip's real length first, so a video that came back shorter than asked isn't padded with its last frame (a freeze)
+  await Promise.all(cs.map(c => probeReal(c.pick))); INFO = {};
+  for(const c of cs){ const I = info(c.pick); if(I.state!=='done' || !I.file){ toast('Every clip needs a finished option picked first'); return; } const a = inOf(c), b = endOf(c); if(b - a < 0.05) continue;
     out.push({filename:I.file.filename, subfolder:I.file.subfolder, in:a, out:b, at, track:0}); at += b - a; const d = Math.sqrt(I.px || 0) || 0; if((I.px || 0) > W * H){ const r = (I.w && I.h) ? I.w / I.h : 16 / 9; H = Math.round(Math.sqrt(I.px / r)); W = Math.round(H * r); } }
   // (both PCs share the Dropbox output folder, so a reachable PC can join clips the other one made)
   const P = E && E.pcs ? E.pcs() : [], p0 = info(cs[0].pick).pcUrl, on = u => P.some(p => p.url===u && p.online), pc = on(p0) ? p0 : (P.find(p => p.online) || {}).url || p0;
@@ -1690,6 +1714,7 @@ async function seamTick(){ if(SEAMB || !E || !E.seam || !READY) return; const r 
     z.state = 'done'; save(); refresh(); toast('🧵 Seams blended: each clip has its blended stretch picked (the old option stays)' + (z.skip ? '. ' + z.skip + ' join' + (z.skip===1 ? '' : 's') + ' failed twice and kept what they had' : ''), 6000); }
   finally{ SEAMB = false; if($('#smSt')) $('#smSt').textContent = seamText(); } }
 setInterval(() => { if(!document.hidden && !RHOLD) seamTick(); }, 5000);
+setInterval(() => { if(!document.hidden) realSweep(); }, 5000);
 // 🔁 Loop the whole reel (Jordan 2026-11-25): H3 Deck's 🔁 Loop the whole track. The LAST clip then the FIRST go to the PC joined (that order),
 // with the 🧵 seam repainted at that one join; each of the two picks its own stretch back (seamPlace), the clips in between are untouched.
 // R().loopR = {state:'run'|'done'|'failed', id, half, bounds, err}. One clip: 🔁 Make it loop (E.loop) on it, as in ✂ Edit.
