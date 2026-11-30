@@ -390,6 +390,16 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     { const x = await page.evaluate(async () => { const E = REEL.E(), p0 = REEL.info(REEL.clips()[0].pick).pcUrl, old = E.pcs;
         E.pcs = () => [{name:'Render', url:p0, online:false}, {name:'Main', url:'http://main.test', online:true}]; const n = document.querySelector('#fnExp'); REEL.R().exp = null; n.click(); await new Promise(r => setTimeout(r, 1500)); E.pcs = old; return {p0}; });
       const b2 = exps[exps.length - 1] || {}; ok((b2._host && x.p0.indexOf(b2._host)!==0 && b2.clips.length===b.clips.length), '⬇ Export goes to a reachable PC when the first clip\'s PC is off (' + JSON.stringify({x, host:b2._host}) + ')'); }
+    // ⏱ (2026-11-30, Pilgrim part 2 froze 1.4 s) an option whose video came back shorter than the engine says is exported at the video's own
+    // length, so the PC never pads it with its last frame; the length is measured from the file and kept in S.real
+    { const x = await page.evaluate(async () => { const E = REEL.E(), c = REEL.clips()[0], id = c.pick, old = E.info; delete (REEL.S().real || {})[id]; c.out = null;
+        const real = await new Promise(ok => { const v = document.createElement('video'); v.muted = true; v.preload = 'metadata'; v.onloadedmetadata = () => ok(v.duration); v.src = old(id).url; });
+        E.info = k => { const I = old(k); return k===id ? Object.assign({}, I, {secs:real + 1.5}) : I; }; REEL.refresh();
+        const before = REEL.info(id).secs; REEL.R().exp = null; document.querySelector('#fnExp').click(); await new Promise(r => setTimeout(r, 2500)); E.info = old; REEL.refresh();
+        return {real, before, saved:(REEL.S().real || {})[id], after:REEL.info(id).secs}; });
+      const b3 = exps[exps.length - 1] || {clips:[]}, c0 = b3.clips[0] || {}, f = Math.floor(x.real * 24 + 0.05) / 24;
+      ok(x.before > x.real + 1 && Math.abs(c0.out - f) < 0.01 && Math.abs(x.saved - f) < 0.01 && Math.abs((b3.clips[1] || {}).at - (c0.out - c0.in)) < 1e-6,
+        '⏱ Export uses a clip\'s real video length, not the longer length the engine asked for (no frozen last frame) (' + JSON.stringify({x, c0, at1:(b3.clips[1] || {}).at}) + ')'); }
     await page.click('[data-close]'); await page.waitForTimeout(300); }
   // ▶ Play all
   await page.evaluate(() => REEL.go(0)); await page.waitForTimeout(300); await page.click('#allBtn'); await page.waitForTimeout(300);

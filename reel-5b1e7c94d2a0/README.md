@@ -128,3 +128,7 @@ Uses Restyle's how-closely pick and depth switch (S.rsF, S.rsDepth); S.upAct tur
 - 🧬 Restyle › ⛓ Carry on from the clip before (on by default): carries on from the clip before's pick where that clip ends (its last frames pinned, as ➕ Next), rendered from this clip's trim start; the acting guide's first frame is held over the pinned frames so it lines up. First clip / new-shot cut / unlinked = fresh.
 - 🧬 Restyle › 📦 Show it the original's set and props (off by default): a middle frame of the clip as a <Ref Image> for the place and props (can pull the old look back in).
 - ✨ strengths in 🎬 Final pass and ⬆ Upscale: Light 0.6, Medium 0.75, Strong 0.9, Stronger 0.95, All new 1.0. On H3's shift-12 schedule Strong is 4 of the 8 steps (it skips the layout steps); Stronger is 5; All new is all 8 from pure noise and always follows the acting (🦴 forced on).
+
+### Real clip lengths, no frozen export (2026-11-30)
+- An option's length used to come from the frames the engine asked for. A video can come back shorter (Pilgrim part 2: clip oaxe asked for 5.75 s, its file has 104 frames = 4.33 s). Reel's player just moves on when a file ends, but ⬇ Export held the last frame for the missing time, so the export froze for 1.4 s.
+- Reel now measures each picked option's video (metadata only, in the background and in the viewport) and keeps it in `S.real[id]` (seconds, whole frames at 24 fps). `info()` never reports an option longer than its file, so trims, the wheel, Play all, ⬇ Export and the seams all use the real length. ⬇ Export measures every clip first.
