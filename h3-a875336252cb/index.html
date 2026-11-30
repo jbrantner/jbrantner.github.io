@@ -3392,6 +3392,7 @@ function roleUrl(job, ok){ if(!rolesOn() || !job) return ''; const F = finUrl(),
 function roleIn(t, u, run, order){ if(t.pc!==u || t.state!=='working') return false; if(t.up && t.upStage==='start') return true;
   if(t.up && t.upStage && t.upStage!=='done') return !!t.upPid && (run.has(t.upPid) || order.includes(t.upPid));
   return (t.pieces || []).some(x => x.pid && (x.state==='queued' || x.state==='running') && (run.has(x.pid) || order.includes(x.pid))) || (!!t.joinPid && (run.has(t.joinPid) || order.includes(t.joinPid))); }
+const lineFront = t => !!(rolesOn() && t && t.up && t.up.chain && t.up.chain.dir && roleUp(userUrl()) && t.pc===finUrl());
 let ROLE_AT = 0;
 async function roleSweep(force){
   if(!rolesOn() || MOVING || (!force && Date.now() - ROLE_AT < 8000)) return 0; ROLE_AT = Date.now(); MOVING = true; let moved = 0;
@@ -4409,12 +4410,15 @@ async function tickUpscale(t){
         if(pv.pc!==t.pc){ if(!(pv.state==='done' && pv.final)) return; let seen = false; try{ seen = (await fetch(rawView(t.pc, pv.final), {method:'HEAD'})).ok; }catch(e){}
           if(!seen){ if(Date.now() - (t.t0r || t.t || 0) < 20 * 60000) return; } else if(!t.seenAt){ t.seenAt = Date.now(); return; } else if(Date.now() - t.seenAt < 15000) return; }
         if(pv.pc!==t.pc) ch.from = pv.pc; else delete ch.from; }
+      // 🏭 (assembly line, 2026-11-30) a ✨ chain clip goes next in its PC's line (ahead of waiting smoothings and seams), so the upscale keeps
+      // rolling as each clip is ready; that's only safe once the clip before is running (a later 'front' job would run before it)
+      if(lineFront(t) && pv && pv.pc===t.pc && pv.upStage==='queued') return;
       delete t.waitPrev; }
     { const fl = t.smoothed || t.final; // a video made on the other PC: wait (up to 15 min) for Dropbox to bring it over before queueing
       if(fl && Date.now() - (t.t0r || t.t || 0) < 15 * 60000){ let seen = true; try{ seen = (await fetch(rawView(t.pc, fl), {method:'HEAD'})).ok; }catch(e){} if(!seen) return; } }
     try{ await fetch(t.pc + '/free', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({unload_models:true, free_memory:true})}); }catch(e){}
     try{ const names = {}; if(regenRefsOn(t, p.oi)) for(const r of facesOn(t) ? t.up.faces.flatMap(f => faceRefs(t, f.n)) : upRefSet(t, p.oi)) if(!names[r.id]) names[r.id] = await upload(t.pc, r.id);
-      const G = upGraph(t, p.oi, names); t.upSave = G.save; t.upPid = await queueGraph(t.pc, G); t.tu = Date.now(); t.upStage = 'queued'; }catch(e){ t.upErr = e.message; upDone(t); }
+      const G = upGraph(t, p.oi, names); t.upSave = G.save; t.upPid = await queueGraph(t.pc, G, lineFront(t)); t.tu = Date.now(); t.upStage = 'queued'; }catch(e){ t.upErr = e.message; upDone(t); }
     return; }
   let h = null; try{ h = (await getJ(t.pc + '/history/' + t.upPid))[t.upPid]; }catch(e){ return; }
   if(h && h.status && h.status.completed){ const o = (h.outputs || {})[t.upSave] || {}, f = (o.images || o.videos || o.gifs || [])[0];
@@ -7358,7 +7362,7 @@ if(ENGINE){
         const nw = n ? newIds(b) : []; ids.push(nw[0] || null); }
       save(); return ids.some(Boolean) ? {ids} : {err:'Nothing could be sent. Are the PCs on?'}; },
     gradeSteady:() => S.pcs.some(p => pcOf(p.url).online && (pcOf(p.url).oi || {}).RenderDeckClipColorMatch),
-    final:async o => { const van = o.hm==='minimax', tri = o.hm==='triprism', pk = van ? vanUnet() : tri ? triUnet() : hqUnets().find(x => /prism_?pika/i.test(x)) || '', ids = []; let ch = null; /* (Jordan 2026-11-27) o.hm 'triprism' = TriPRISM does the ✨ pass, on PIKA's 8-step curve */ // (Jordan 2026-11-27: "hires with minimax") o.hm 'minimax' = vanilla H3 Reference does the ✨ pass
+    final:async o => { const van = o.hm==='minimax', tri = o.hm==='triprism', pk = van ? vanUnet() : tri ? triUnet() : hqUnets().find(x => /prism_?pika/i.test(x)) || '', ids = []; let ch = o.chain && o.chain.dir && o.chain.prev ? Object.assign({}, o.chain) : null; /* (🏭 assembly line, 2026-11-30: one clip at a time, carrying on from the chain the call before returned) */ /* (Jordan 2026-11-27) o.hm 'triprism' = TriPRISM does the ✨ pass, on PIKA's 8-step curve */ // (Jordan 2026-11-27: "hires with minimax") o.hm 'minimax' = vanilla H3 Reference does the ✨ pass
       if(van && !pk) return {err:'No PC lists the MiniMax H3 Reference model yet'}; if(tri && !pk) return {err:'No PC lists the TriPRISM model yet'};
       // 🎨 Reel's style LoRAs for the ✨ pass (2026-11-26), on top of the clip's own LoRAs (a same-named one takes the pass's strength)
       const upSl = (Array.isArray(o.sl) ? o.sl : []).filter(l => l && l.name).map(l => ({name:String(l.name), str:l.str != null && l.str!=='' ? +l.str : 1, words:String(l.words || '').trim(), style:true}));
@@ -7371,7 +7375,7 @@ if(ENGINE){
         try{ n = await window.H3Nudge({take:src.id, ...(cw ? {prompt:cw, descOff:DOFF} : {}), a:+c.a || 0, b:+c.b || takeFrames(src) / FPS, scale:1.5, den:+o.den || 0.9, clean:0, look:src.h3 && /^(2d|cartoon|anime)/i.test(src.h3.scene || '') ? 'anime' : 'live', unet:pk, van, str:o.lstr != null ? +o.lstr : 0.8, ctxc, keep:!!ctxc.prev && o.keep!==false, key, quiet:true, ...(act ? {act} : {}), ...(upSl.length ? {loras:lorasOf(src).filter(l => !upSl.some(x => x.name===l.name)).map(l => Object.assign({}, l)).concat(upSl)} : {})}); }catch(e){ console.warn(e); }
         const t = n && S.takes.find(x => x.redo && x.redo.key===key); ids.push(t ? t.id : null);
         ch = t ? {dir:ctxc.dir, idx:ctxc.idx, prev:t.id, pc:t.pc, w:src.w, h:src.h} : null; }
-      save(); return ids.some(Boolean) ? {ids} : {err:'Nothing could be sent. Are the PCs on?'}; },
+      save(); return ids.some(Boolean) ? {ids, chain:ch} : {err:'Nothing could be sent. Are the PCs on?'}; },
     // ⇿ Insert: new seconds between two clips (the end of one pinned at the start, the start of the next pinned at the end)
     fill:async o => { const sets = engSetsM(o.takeB, o.model), b = before(), nb = x => { x = x && setsOf(x); return !!x && (x.boost===false || !!x.styled); }; if(sets && (nb(deckTake(o.takeA)) || nb(deckTake(o.takeB)))) sets.boost = false; /* (Jordan 2026-11-21) between a clip with no ✨ boost LoRAs and one with them, the part leaves them out (they lit her face like a flashlight) */ const n = await window.H3GapFill({takeA:o.takeA, outA:+o.outA, takeB:o.takeB, inB:+o.inB || 0, secs:Math.max(0.5, Math.min(5, +o.secs || 2)), prompt:keepOf(o, KEEP_ALL) + whoWords(o.words, o.who), descOff:DOFF, lines:engLines(), n:nOf(o.n), sets, join:o.join || '', inA:+o.inA || 0, outB:o.outB != null ? +o.outB : null});
       const ids = newIds(b); return n && ids.length ? {ids} : {err:'Not sent'}; },
