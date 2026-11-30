@@ -148,3 +148,12 @@ H3 Deck's PC list (with H3 Deck's own on/off) on every load, so closing Reel or 
 now keeps Reel's own on/off per PC URL and takes only the list itself from H3 Deck. A take sent again (↻ or by itself) while its PC
 is switched off goes to a PC that's on, from its first part (engine `offMove`; ✨ passes, joins and smooths stay on their PC's files).
 Test: `tests/t_pcoff.js`.
+
+## 🏭 Split the work (Jordan 2026-11-30, her drawings)
+"I want to make it so that Render is always working on final render work and Main is always freed up for user inputed renders."
+⚙ › 🏭 Split the work (on by default with two PCs) and *Final passes go to* (Render by default). Engine `rolesOn / finUrl / userUrl / finJob / roleUrl / roleSweep`, API `E.roles()`, `E.setRoles({on, fin})`.
+- Final-pass work (🪄 smooth, ✨ / ⬆ passes, 🎭 faces, 🧵 seams, ⛓ joins, 🎨 grades, 🔊) is sent to the finishing PC; her renders (✍, ➕, ⇿, ↻…) to the other. A PC that's off or can't run it hands it over. 📺 Finish prefers the finishing PC on a tie.
+- `roleSweep` (every ~8 s in the engine's tick, before ⇄ rebalance) only moves work that is waiting, never a running job: (a) the finishing PC has final work → its waiting renders go to the other PC; (b) the other PC has a render of hers → its waiting final steps (and ✨ chain clips lined up behind the one running) go to the finishing PC; (c) the finishing PC has nothing → it takes the other PC's waiting final steps, oldest first, and ✨ chain clips not yet queued; (d) the render PC is off → on the finishing PC her renders go ahead of the waiting final steps (sent again behind them).
+- ⇄ rebalance still lets an idle PC take a waiting job (Main helping with finals, Render with renders).
+- A ✨ chain can change PC between clips: the next clip loads the clip before's saved ending from the folder of the PC that made it (`chain.from`, shared Dropbox output) and is only queued once that clip's video shows up on its PC (+15 s), up to 20 min.
+- Test: `tests/t_roles.js` (fake PCs with real waiting / running lines).
