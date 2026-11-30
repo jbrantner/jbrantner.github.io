@@ -704,7 +704,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     if(oid){ const ord = await page.evaluate(() => [...document.querySelectorAll('#opts [data-o]')].map(e => e.dataset.o)), c0 = await page.evaluate(() => ({pick:REEL.cur().pick, t:REEL.cur().takes.slice()}));
       ok(ord[0]===c0.pick && JSON.stringify(ord.slice(1))===JSON.stringify(c0.t.filter(id => id!==c0.pick).reverse()), '🗂 options: the one in use first, then the rest newest first (' + JSON.stringify({ord, c0}) + ')');
       await page.click(`#opts [data-ar="${oid}"]`); await page.waitForTimeout(300);
-      const ar = await page.evaluate(id => ({arch:REEL.cur().arch.includes(id), has:REEL.cur().takes.includes(id), shown:!!document.querySelector(`#opts [data-o="${id}"]`), folder:!!document.querySelector('#opts [data-archf]')}), oid);
+      const ar = await page.evaluate(id => ({arch:REEL.cur().arch.includes(id), has:REEL.cur().takes.includes(id), shown:!!(document.querySelector(`#opts [data-o="${id}"]`) || {}).offsetParent, folder:!!document.querySelector('#opts [data-archf]')}), oid);
       ok(ar.arch && ar.has && ar.folder && (ar.shown===!!(await page.evaluate(() => REEL.S().archOpen))), '🗂 archived: kept, out of the list, in the 🗂 folder (' + JSON.stringify(ar) + ')');
       await page.click('.toast.und button'); await page.waitForTimeout(300);
       ok(await page.evaluate(id => !REEL.cur().arch.includes(id), oid), '↩ Undo un-archives it');
@@ -828,7 +828,9 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     await page.click('.lsl [data-sx]'); await page.waitForTimeout(150); await page.fill('#rdW', 'Mia sits'); await page.click('#nSeg [data-n="1"]');
     n0 = sent.filter(x => x.g).length; await page.click('#rdGo'); await page.waitForTimeout(2500);
     const g2 = sent.filter(x => x.g).slice(n0), t2 = await eng.evaluate(() => H3.S.takes[0].loras || []);
-    ok(g2.length===1 && !styleOn(g2[0].g).length && !t2.some(l => /anime_style/.test(l.name)), 'with it taken off, the new option has no style LoRA (' + JSON.stringify(t2) + ')');
+    // (the clip's earlier option can get its ⬆ ✨ pass in the same moment; only the Redo's own job carries on with Motion Context)
+    const g2r = g2.filter(x => nodes(x.g, 'MiniMaxH3MotionContext').length);
+    ok(g2r.length===1 && !styleOn(g2r[0].g).length && !t2.some(l => /anime_style/.test(l.name)), 'with it taken off, the new option has no style LoRA (' + JSON.stringify(t2) + ')');
   }
   // ⏱ (Jordan 2026-11-27: "have Lora's start and stop at certain points"): a style LoRA on 25-75% of the run, cut into both models' steps
   { const unetOf = (g, id) => { let n = g[id]; while(n && n.class_type!=='UNETLoader') n = g[(n.inputs.model || [])[0]]; return n ? n.inputs.unet_name : ''; };
