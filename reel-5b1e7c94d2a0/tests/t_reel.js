@@ -401,23 +401,31 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
       ok(x.r && !x.r.err && views.includes('http://main.test'), '🪄 Smooth gets the clip from Main when Render (where it was made) is off (' + JSON.stringify({r:x.r, views:[...new Set(views)]}) + ')');
       if(x.r && x.r.ids) await page.evaluate(ids => { const E = REEL.E(); try{ E.stop && ids.forEach(id => E.stop(id)); }catch(e){} }, x.r.ids); }
     // ▶ Run it all: 🪄 smooth → ✨ upscale → 🧵 seams → ⬇ export → 📺 finish, one after another, each waiting for the one before
-    { await page.evaluate(() => { const S = REEL.S(); S.pipe = {sm:true, up:true, seam:true, exp:true, k4:true}; S.finSeam = true; REEL.R().seam = null; });
+    { await page.evaluate(() => { const S = REEL.S(); S.pipe = {sm:true, up:true, seam:true, exp:true, k4:true}; S.finSeam = true; S.seamMode = 'grade'; REEL.R().seam = null; });
       await page.click('[data-close]'); await page.waitForTimeout(300); await page.click('#finBtn'); await page.waitForTimeout(300);
       const nE = exps.length, nK = k4s.length, cs0 = await page.evaluate(() => REEL.clips().map(c => ({id:c.id, pick:c.pick, in:c.in, out:c.out, up:c.up, upPx:c.upPx})));
       ok(await page.evaluate(() => document.querySelectorAll('#ppSteps input').length===5 && /Run the ticked/.test(document.querySelector('#ppGo').textContent)), '▶ Run it all shows its 5 steps in the 🎬 Final pass sheet');
-      await page.click('#ppGo'); for(let k = 0; k < 150; k++){ await page.waitForTimeout(1000); if(await page.evaluate(() => { const P = REEL.R().pipe; return P.sm && P.sm.length===REEL.clips().length && !REEL.pipeBusy0(); })) break; } await page.waitForTimeout(500);
-      const smP = await page.evaluate(() => REEL.R().pipe.sm), sm = await page.evaluate(c0 => REEL.clips().map((c, i) => ({kept:c.pick===c0[i].pick, step:REEL.R().pipe.i})), cs0);
+      await page.click('#ppGo'); for(let k = 0; k < 150; k++){ await page.waitForTimeout(1000); if(await page.evaluate(() => { const P = REEL.R().pipe, L = P.L || P; return L.sm && L.sm.length===REEL.clips().length && !REEL.pipeBusy0(); })) break; } await page.waitForTimeout(500);
+      const smP = await page.evaluate(() => (REEL.R().pipe.L || REEL.R().pipe).sm), sm = await page.evaluate(c0 => REEL.clips().map((c, i) => ({kept:c.pick===c0[i].pick, step:REEL.R().pipe.i})), cs0);
       ok(smP.length===sm.length && smP.every(x => x.id) && sm.every(x => x.kept && x.step===0), '▶ step 1 sends 🪄 Smooth for every clip and waits for them (the picks change only when they\'re done) (' + JSON.stringify({sm, smP}) + ')');
+      // 🏭 assembly line: only clip 1's smoothing back → clip 1's ✨ goes out at once, clip 2 waits for its own smoothing; then clip 2's ✨ carries on from clip 1's
+      { const one = async id => { await eng.evaluate(id => { const t = H3.S.takes.find(x => x.id===id); if(t){ t.state = 'done'; t.selfAt = 0; t.pieces.forEach(p => { p.state = 'done'; p.file = {filename:t.name + '_p.webm', subfolder:'Output_Render/' + t.dir, type:'output'}; }); t.final = {filename:t.name + '.webm', subfolder:'Output_Render/' + t.dir, type:'output'}; } H3.saveNow(); }, id); await page.evaluate(() => REEL.refresh()); await page.waitForTimeout(800); };
+        await one(smP[0].id); await page.evaluate(async () => { await REEL.pipeTick(); }); await page.waitForTimeout(300);
+        const a = await page.evaluate(() => { const L = REEL.R().pipe.L, cs = REEL.R().clips; return {k:L.k, u:L.order.map(id => L.ups[id] || null), p1:cs.find(c => c.id===L.order[0]).pick}; });
+        ok(a.k===1 && a.u[0] && !a.u[1] && a.p1===a.u[0], '🏭 clip 1\'s ✨ goes out as soon as clip 1 is smoothed, before the other clips\' smoothings are back (' + JSON.stringify({a}) + ')');
+        globalThis.UP1 = a.u[0]; }
       const seen = [0]; let st = '';
-      for(let k = 0; k < 40; k++){ await finish(); await page.evaluate(async () => { await REEL.pipeTick(); await REEL.seamTick(); }); await page.waitForTimeout(700);
+      for(let k = 0; k < 100; k++){ await finish(); await page.evaluate(async () => { await REEL.pipeTick(); await REEL.seamTick(); }); await page.waitForTimeout(700);
         const x = await page.evaluate(() => { const P = REEL.R().pipe; return {i:P.i, st:P.state, err:P.err}; }); if(!seen.includes(x.i)) seen.push(x.i); st = x.st; if(x.st!=='run') break; }
       const fin = await page.evaluate(() => REEL.clips().every(c => ((c.meta || {})[c.pick] || {}).fin || ((c.meta || {})[c.pick] || {}).seam));
       // ✨ was made from the smoothed option where the smoothing finished, from the original where it failed (the clip keeps what it had)
       const srcs = await page.evaluate(sp => REEL.clips().map((c, i) => { const x = sp[i], m = (c.meta || {})[c.pick] || {}, ok = REEL.info(x.id).state==='done'; return {ok, src:m.src, id:x.id, from:x.from, pick:c.pick, takes:c.takes, good:m.src===(ok ? x.id : x.from)}; }), smP);
       ok(srcs.every(x => x.good) && srcs.some(x => x.ok), '▶ ✨ upscales each clip\'s smoothed option (or the original where a smoothing failed) (' + JSON.stringify(srcs) + ')');
+      { const u2 = await page.evaluate(() => { const L = REEL.R().pipe.L; return L.ups[L.order[1]]; }), ch = u2 ? await eng.evaluate(id => { const t = H3.S.takes.find(x => x.id===id); return t && t.up && t.up.chain ? {prev:t.up.chain.prev, idx:t.up.chain.idx} : null; }, u2) : null;
+        ok(ch && ch.prev===globalThis.UP1 && ch.idx===1, '🏭 clip 2\'s ✨ carries on from clip 1\'s (' + JSON.stringify({u2, ch, up1:globalThis.UP1}) + ')'); }
       const P = await page.evaluate(() => REEL.R().pipe), sz = await page.evaluate(() => REEL.R().seam && REEL.R().seam.state);
-      ok(st==='done' && seen[0]===0 && seen[1]===1 && seen[seen.length - 1]===5 && seen.every((x, i) => !i || x > seen[i - 1]) && fin && sz==='done' && exps.length===nE + 1 && k4s.length===nK + 1,
-        '▶ Run it all goes smooth → upscale → seams → export → finish in order and ends done (' + JSON.stringify({st, seen, fin, sz, e:exps.length - nE, k:k4s.length - nK, err:P.err}) + ')');
+      ok(st==='done' && P.steps.join()==='line+,exp,k4' && seen[0]===0 && seen[1]===1 && seen[seen.length - 1]===3 && seen.every((x, i) => !i || x > seen[i - 1]) && fin && sz==='done' && exps.length===nE + 1 && k4s.length===nK + 1,
+        '▶ Run it all goes 🏭 smooth → upscale → seams (clip by clip) → export → finish in order and ends done (' + JSON.stringify({st, steps:P.steps, seen, fin, sz, e:exps.length - nE, k:k4s.length - nK, err:P.err}) + ')');
       // only some steps: ⬇ export + 📺 finish
       await page.evaluate(() => { REEL.S().pipe = {sm:false, up:false, seam:false, exp:true, k4:true}; }); await page.click('[data-close]'); await page.waitForTimeout(300); await page.click('#finBtn'); await page.waitForTimeout(300);
       await page.click('#ppGo'); for(let k = 0; k < 10; k++){ await page.waitForTimeout(800); await page.evaluate(() => REEL.pipeTick()); if(await page.evaluate(() => REEL.R().pipe.state!=='run')) break; }

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="reel-build" content="2026-11-30-11">
+<meta name="reel-build" content="2026-11-30-12">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#111217">
@@ -1469,7 +1469,7 @@ const PIPE_ST = [['sm', '🪄 Smooth every clip', 'evens out the stutter; a new 
   ['exp', '⬇ Export the reel', 'one video of every clip'], ['k4', '📺 Finish', 'smoother frame rate and bigger, with the 📺 options at the bottom']];
 const pipeOn = () => Object.assign({sm:true, up:true, seam:true, exp:true, k4:true}, S.pipe || {});
 const pipeRun = r => !!(r && r.pipe && r.pipe.state==='run');
-function pipeText(){ const r = R(), P = r && r.pipe; if(!P) return ''; const name = k => (PIPE_ST.find(x => x[0]===k) || [])[1] || k;
+function pipeText(){ const r = R(), P = r && r.pipe; if(!P) return ''; const name = k => k==='line' ? '🏭 🪄 Smooth → ✨ Upscale, clip by clip' : k==='line+' ? '🏭 🪄 Smooth → ✨ Upscale → 🧵 Seams, clip by clip' : (PIPE_ST.find(x => x[0]===k) || [])[1] || k;
   if(P.state==='run') return '▶ Step ' + (P.i + 1) + ' of ' + P.steps.length + ': ' + name(P.steps[P.i]) + (P.sub ? ' · ' + P.sub : '');
   if(P.state==='done') return '✓ Run it all finished (' + P.steps.map(name).join(', ') + ')' + (P.note ? '. ' + P.note : '');
   if(P.state==='stopped') return '■ Run it all stopped at ' + name(P.steps[P.i]);
@@ -1486,13 +1486,13 @@ function pipeStart(){ const r = R(), on = pipeOn(), steps = PIPE_ST.map(x => x[0
   if(!clips().some(c => doneOf(c.pick))){ toast('Every clip needs a finished option picked first'); return false; }
   if(steps[0]!=='exp' && steps[0]!=='k4' && pipeBusy(r)){ toast('Wait for what this reel is already making to finish first', 5000); return false; }
   if(steps[0]==='k4' && !(r.exp && r.exp.state==='done')){ toast('⬇ Export the reel first, or tick ⬇ Export too', 5000); return false; }
-  r.pipe = {steps, i:0, state:'run', sub:'', err:'', t0:Date.now()}; save(); toast('▶ Running ' + steps.length + ' step' + (steps.length===1 ? '' : 's') + '. You can lock the phone: 🌙 Render carries it on.', 6000); setTimeout(pipeTick, 50); return true; }
+  r.pipe = {steps:lineSteps(steps), i:0, state:'run', sub:'', err:'', t0:Date.now()}; save(); toast('▶ Running ' + steps.length + ' step' + (steps.length===1 ? '' : 's') + '. You can lock the phone: 🌙 Render carries it on.', 6000); setTimeout(pipeTick, 50); return true; }
 // ■ Stop (Jordan 2026-11-30: "I hit cancel the run on the full final step and it just started the blending seams"): stopping halts the whole
 // chain. Every job the run sent that is still waiting or running is taken off its PC (smoothings, ✨ upscales, 🎭 face passes, 🧵 seams,
 // ⬇ export, 📺 finish), nothing queued after it starts, and a clip whose stopped ✨ option was picked goes back to what it had.
 async function pipeStop(r){ const P = r.pipe; if(!P) return 0; P.state = 'stopped'; P.sub = ''; save();
   const ids = new Set(), add = id => { if(id && info(id).state==='working') ids.add(id); };
-  (P.sm || []).forEach(x => add(x.id)); (P.made || []).forEach(add);
+  (P.sm || []).forEach(x => add(x.id)); (P.made || []).forEach(add); if(P.L){ P.L.sm.forEach(x => add(x.id)); Object.values(P.L.ups || {}).forEach(add); }
   if(P.ufx && r.ufx){ r.ufx.items.forEach(x => { add(x.up); add(x.fx); if(x.st!=='done'){ x.st = 'done'; x.res = null; } }); r.ufx.told = true; }
   if(P.seamOwn && r.seam && /wait|A|B/.test(r.seam.state || '')){ (r.seam.jobs || []).forEach(j => add(j.id)); r.seam.state = 'failed'; r.seam.err = 'Stopped'; }
   let n = 0; const x = r.exp; if(P.expSent && x && x.state==='working'){ n++; try{ await fetch(x.pc + '/renderdeck/h3export/cancel', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({id:x.id})}); }catch(e){} x.state = 'failed'; x.error = 'Stopped'; clearTimeout(EXPT); }
@@ -1507,10 +1507,73 @@ async function pipeStop(r){ const P = r.pipe; if(!P) return 0; P.state = 'stoppe
 const pipeBusy = r => ufxBusy(r) || !!(r.seam && /wait|A|B/.test(r.seam.state || '')) || r.clips.some(c => c.pick && !/done|failed|gone/.test(info(c.pick).state))
   || r.clips.some(c => Object.values(c.meta || {}).some(m => m && m.upAfter && !m.upAfter.sent));
 let PIPEB = false;
+// 🏭 Assembly line (Jordan 2026-11-30, stage 2 of "Split the work"): with 🪄 Smooth and ✨ Upscale both ticked (and no 🎭 face pass), Run it all
+// moves each clip on as soon as it's ready instead of waiting for the whole reel to finish a step: every clip's smoothing goes out at once
+// (a free PC takes some of them), clip 1's ✨ goes out the moment clip 1 is smoothed, clip 2's ✨ carries on from clip 1's (H3 Motion
+// Context, the same chain as before, sent one clip at a time and queued next on its PC), and with 🧵 ticked (🎯 Graded) a seam goes out as
+// soon as both its clips are upscaled: joins 1-2, 3-4… first, then 2-3, 4-5… once the joins on either side are back.
+// P.L = {sm:[{cid, from, id}], k (next clip to upscale), chain, ups:{cid: id}, seam:true|false, A:[[cid, cid]], B:[[cid, cid]]}
+const lineOk = steps => steps.includes('sm') && steps.includes('up') && !S.upFx;
+function lineSteps(steps){ if(!lineOk(steps)) return steps; const seam = steps.includes('seam') && seamMode()==='grade';
+  return ['line'].concat(steps.filter(k => !['sm', 'up'].concat(seam ? ['seam'] : []).includes(k))).map(k => k==='line' ? (seam ? 'line+' : 'line') : k); }
+function upPlace(c, id){ addTakes(c, [id], Object.assign({}, (c.meta || {})[c.pick] || {}, {fin:true, src:c.pick, reup:0, whole:false, srcIn:c.in || 0, srcOut:c.out != null ? c.out : null, trim:{in:0, out:null}}), wordsOf(c, c.pick)); c.pick = id; c.in = 0; c.out = null; c.up = true; }
+function lineText(P){ const L = P.L; if(!L) return 'sending the smoothings'; const cs = L.order.length, sm = L.sm.filter(x => !x.id || smSet(x)).length, up = Object.values(L.ups).filter(id => id && doneOf(id)).length;
+  const z = R().seam, sj = L.seam && z && z.jobs ? z.jobs.filter(j => !j.dead) : [];
+  return sm + '/' + cs + ' smoothed · ' + up + '/' + cs + ' upscaled' + (L.seam ? ' · ' + sj.filter(j => j.placed).length + '/' + L.nSeams + ' seams' : ''); }
+// a smoothing is settled once it's done, or failed for 90 s in a row (the engine sends a failed take again by itself, and a smoothing that
+// just ended can read as failed until its video is in), or the engine hasn't listed it for 2 minutes
+const smSet = x => { const st = info(x.id).state; if(st==='done') return true;
+  if(st==='failed'){ x.nv = x.nv || Date.now(); return Date.now() - x.nv > 90000; } delete x.nv;
+  return st==='gone' && Date.now() - (x.at || 0) > 120000; };
+async function lineTick(r, P, off, fail, next){ const seam = P.steps[P.i]==='line+';
+  if(!P.L){ const cs = clips().filter(c => doneOf(c.pick)); if(!cs.length){ fail('no clip has a finished option'); return; }
+    const L = {sm:[], k:0, chain:null, ups:{}, order:cs.map(c => c.id), seam, A:[], B:[], nSeams:0}; P.L = L; save(); let n = 0, why = '';
+    for(const c of cs){ const from = c.pick, ids = await send(document.createElement('button'), async () => { const x = await E.smooth({take:from, n:1}); if(x && x.err) why = x.err; return x; }, '🪄 Smoothing clip ' + (r.clips.indexOf(c) + 1));
+      if(off()){ if(ids && ids[0]){ try{ await E.stop(ids[0]); }catch(e){} } return; }
+      if(!ids || !ids[0]){ L.sm.push({cid:c.id, from, id:null}); continue; } n++;
+      addTakes(c, [ids[0]], Object.assign({}, (c.meta || {})[from] || {}, {fin:false, src:null, same:from, upAfter:null}), wordsOf(c, from)); L.sm.push({cid:c.id, from, id:ids[0], at:Date.now()}); save(); }
+    if(!n && why) P.note = 'no clip could be smoothed (' + why + '), so they were upscaled as they were';
+    if(seam){ // the joins, as 🧵 Blend the seams pairs them (new-shot cuts and unlinked joins left out)
+      const ids = new Set(L.order); for(const g of seamGroups()){ const gi = g.filter(c => ids.has(c.id)).map(c => c.id); for(let i = 0; i + 1 < gi.length; i++) (i % 2 ? L.B : L.A).push([gi[i], gi[i + 1]]); }
+      L.nSeams = L.A.length + L.B.length; if(L.nSeams){ r.seam = {state:'A', line:true, half:S.seamHalf || 8, mode:'grade', sl:cl(slOn(upLook())), jobs:[], B:null, err:'', n:L.nSeams, skip:0}; P.seamOwn = true; } }
+    save(); VSIG = ''; refresh(); return; }
+  const L = P.L, clip = id => r.clips.find(c => c.id===id);
+  // 1. each clip in order: its smoothing back (picked if it worked) → its ✨, carrying on from the clip before's ✨
+  while(L.k < L.order.length){ const c = clip(L.order[L.k]); if(!c){ L.k++; L.chain = null; continue; }
+    const x = L.sm.find(y => y.cid===c.id); if(x && x.id && !smSet(x)) break;
+    if(x && x.id && !x.placed){ x.placed = true; if(doneOf(x.id) && c.pick===x.from && c.takes.includes(x.id)) pickOpt(c, x.id); else L.kept = (L.kept || 0) + 1; }
+    if(!doneOf(c.pick)){ L.ups[c.id] = null; L.k++; L.chain = null; continue; }
+    const cut = isCut(c), was = c.pick; let res = null;
+    await send(document.createElement('button'), async () => { const y = await E.final({clips:[{take:c.pick, a:inOf(c), b:endOf(c), cut}], den:S.finDen || 0.9, lstr:0, sl:cl(slOn(upLook())), hm:upHm(), chain:cut ? null : L.chain, ...actSend()}); res = y; return y && y.ids ? {ids:y.ids.filter(Boolean)} : y; }, '✨ Upscaling clip ' + (r.clips.indexOf(c) + 1));
+    if(off()){ const id = res && res.ids && res.ids[0]; if(id){ try{ await E.stop(id); }catch(e){} } return; }
+    const id = res && res.ids && res.ids[0]; L.ups[c.id] = id || null; L.chain = id && res.chain ? res.chain : null; if(id && c.pick===was) upPlace(c, id); L.k++; save(); VSIG = ''; refresh(); }
+  // 2. 🧵 a seam as soon as its two clips are upscaled (round 1 joins), or once the round 1 joins on either side are back (round 2)
+  const z = r.seam; if(L.seam && z && z.line && z.state==='A'){
+    const upDone = id => { const u = L.ups[id], c = clip(id); return u ? (/done|failed|gone/.test(info(u).state) ? (doneOf(u) && c && c.pick ? 'ok' : 'bad') : '') : u===null && L.order.indexOf(id) < L.k ? 'bad' : ''; };
+    const jobOf = (a, b) => z.jobs.filter(j => j.bounds.length===2 && j.bounds[0].clip===a && j.bounds[1].clip===b);
+    const send2 = async (pair, round) => { const cs = pair.map(clip); if(!cs.every(c => c && c.pick && doneOf(c.pick))) return false; return !!await seamSend(r, z, [cs], round); };
+    for(const [a, b] of L.A){ if(jobOf(a, b).length) continue; const s1 = upDone(a), s2 = upDone(b); if(!s1 || !s2) continue;
+      if(s1==='bad' || s2==='bad' || !await send2([a, b], 'A')){ z.jobs.push({id:'', round:'A', dead:true, skipped:true, bounds:[{clip:a}, {clip:b}]}); z.skip++; } save(); }
+    const settled = (a, b) => { const js = jobOf(a, b); return !js.length ? null : js.every(j => j.dead || j.placed); };
+    for(const [a, b] of L.B){ if(jobOf(a, b).length) continue; const s1 = upDone(a), s2 = upDone(b); if(!s1 || !s2) continue;
+      const before = L.A.find(p => p[1]===a), after = L.A.find(p => p[0]===b); if((before && !settled(...before)) || (after && !settled(...after))) continue;
+      if(s1==='bad' || s2==='bad' || !await send2([a, b], 'B')){ z.jobs.push({id:'', round:'B', dead:true, skipped:true, bounds:[{clip:a}, {clip:b}]}); z.skip++; } save(); }
+    for(const j of z.jobs.filter(j => j.id && !j.dead && !j.placed)){ const s = info(j.id).state;
+      if(s==='done'){ seamPlace(r, j); j.placed = true; VSIG = ''; save(); continue; }
+      if(/failed|gone/.test(s)){ j.dead = true; const cs = j.bounds.map(b => clip(b.clip));
+        if(!j.retry && !info(j.id).cut && cs.every(c => c && c.pick && doneOf(c.pick))){ const n0 = z.jobs.length; if(await seamSend(r, z, [cs], j.round)){ z.jobs.slice(n0).forEach(x => x.retry = true); save(); continue; } }
+        z.skip++; save(); } }
+    if(z.jobs.length >= L.nSeams && L.A.concat(L.B).every(([a, b]) => settled(a, b))){ z.state = 'done'; save(); } }
+  P.sub = lineText(P);
+  if(L.k < L.order.length) { save(); return; }
+  if(Object.values(L.ups).some(id => id && !/done|failed|gone/.test(info(id).state))){ save(); return; }
+  if(L.seam && r.seam && r.seam.line && r.seam.state==='A'){ save(); return; }
+  if(L.kept) P.note = L.kept + ' clip' + (L.kept===1 ? '' : 's') + ' kept the unsmoothed version'; VSIG = ''; refresh(); next(); }
 async function pipeTick(){ if(PIPEB || !E || !READY) return; const r = R(), P = r && r.pipe; if(!pipeRun(r)) return; PIPEB = true;
   const off = () => P.state!=='run' || r.pipe!==P; // (■ stopped while this tick was waiting on a PC)
   const fail = e => { if(off()) return; P.state = 'failed'; P.err = e; save(); toast('⚠ Run it all: ' + e, 7000); }, next = () => { if(off()) return; P.i++; P.sub = ''; if(P.i >= P.steps.length){ P.state = 'done'; toast('✓ Run it all finished', 6000); } save(); };
   try{ const k = P.steps[P.i];
+    if(k==='line' || k==='line+'){ await lineTick(r, P, off, fail, next); return; }
     if(k==='sm'){
       if(!P.sm){ const cs = clips().filter(c => doneOf(c.pick)); P.sm = []; save(); let n = 0;
         let why = ''; for(const c of cs){ const from = c.pick, ids = await send(document.createElement('button'), async () => { const x = await E.smooth({take:from, n:1}); if(x && x.err) why = x.err; return x; }, '🪄 Smoothing clip ' + (r.clips.indexOf(c) + 1));
@@ -1945,6 +2008,7 @@ const modeArgs = m => ({keys:m==='keys', grade:m==='grade' || m==='soft'});
 const SEAM_MAX = 3, SEAM_LEN = [[4, 'Short (⅓ s)'], [8, 'Medium (⅔ s)'], [12, 'Long (1 s)']];
 function seamText(){ const z = R() && R().seam; if(!z) return '';
   if(z.state==='wait') return '🧵 Waiting for every clip to finish, then the seams are blended.';
+  if(z.line && z.state==='A'){ const js = z.jobs.filter(j => j.id && !j.dead); return '🧵 Blending each seam as its two clips are upscaled: ' + js.filter(j => j.placed).length + ' of ' + (z.n || 0) + ' done.'; }
   if(z.state==='A' || z.state==='B'){ const js = z.jobs.filter(j => j.round===z.state && !j.dead), d = js.filter(j => doneOf(j.id)).length; return '🧵 Blending the seams' + (z.B && z.B.length ? ' (round ' + (z.state==='A' ? 1 : 2) + ' of 2)' : '') + ': ' + d + ' of ' + js.length + ' done.'; }
   if(z.state==='failed') return '🧵 The seams didn\'t blend: ' + (z.err || 'a job failed') + '. The clips keep what they had.';
   return z.state==='done' ? '🧵 Seams blended' + (z.n ? ': ' + (z.n - (z.skip || 0)) + ' join' + (z.n - (z.skip || 0)===1 ? '' : 's') : '') + (z.skip ? ' (' + z.skip + ' failed twice and kept what they had)' : '') + (z.bad ? '. ' + z.bad + ' clip' + (z.bad===1 ? '' : 's') + ' had no finished option, so the joins next to ' + (z.bad===1 ? 'it' : 'them') + ' were left' : '') + '.' : ''; }
@@ -1974,7 +2038,7 @@ function seamPlace(r, j, any){ let n = 0;
     if(P && (P.meta || {})[j.id]){ m.after = j.id; delete m.upCtx; } if(N && (N.meta || {})[j.id]) m.before = j.id; }
   if(n < j.bounds.length) toast('🧵 Some clips changed while the seams were blending, so ' + (j.bounds.length - n) + ' kept what they had', 6000); return n; }
 let SEAMB = false;
-async function seamTick(){ if(SEAMB || !E || !E.seam || !READY) return; const r = R(), z = r && r.seam; if(!z || z.state==='done' || z.state==='failed') return;
+async function seamTick(){ if(SEAMB || !E || !E.seam || !READY) return; const r = R(), z = r && r.seam; if(!z || z.state==='done' || z.state==='failed' || z.line) return; // (🏭 the assembly line sends its own seams)
   SEAMB = true; try{
     // (Jordan 2026-11-29, one 🎬 run overnight: upscale, then blend every seam) a clip whose ✨ option failed no longer stops every seam: the
     // joins on either side of it are left as they are (z.bad) and the rest are blended
