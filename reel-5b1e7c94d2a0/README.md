@@ -149,6 +149,21 @@ now keeps Reel's own on/off per PC URL and takes only the list itself from H3 De
 is switched off goes to a PC that's on, from its first part (engine `offMove`; ✨ passes, joins and smooths stay on their PC's files).
 Test: `tests/t_pcoff.js`.
 
+## 🤝 Teamwork: both PCs on ▶ Run it all (Jordan 2026-12-01, build 2026-12-01-13)
+
+From her hand-drawn pages ("computer coop upscaling") and the plan agreed in the project chat. The 🛤 lanes below became ⚙ › **🤝 Teamwork**, **on for everyone** (engine `teamInit`, `S.teamV`), plus **🙋 Main helps with final renders** (`S.help`, off by default).
+- **Routing** (engine `roleUrl`, `roleSweep`, `rebalance`, `H3Combine`): final steps go to Render (`finUrl`), her shots to Main. With 🙋 on and none of her shots on Main, a final step goes to the less busy PC and ⇄ lets the idle Main take one. A new shot of hers on Main while Main has final work: Main keeps the step it's on, her shot goes next, the waiting final steps go to Render and 🙋 **turns itself off** (`S.helpOffAt`). 🙋 off: Main's waiting final steps go back to Render. Main off: Render keeps final steps ahead of her shots; Render off: Main does her shots first (`roleSweep` (d), generalised). A ✨ chain stays on its PC only while `chainStay` allows it.
+- **The run** (`lineTick`, steps `line` / `line+`, now on whenever Teamwork is active): 1 🪄 every clip smoothed at once (`E.smooth({base:true})`: an upscaled pick is smoothed back at its clip's normal size); 2 ✨ clip by clip as one chain from the moment clip 1 is smoothed; 3 🧵 each seam as soon as both its clips are upscaled; 4 ⬇ export; 5 📺 finish on one PC (no split). Settings locked at the start (`P.lock` = `lineLock()`).
+- **🔧 Failure steps** (`lineFix`): per piece (`sm:clip`, `up:clip`, `seam:a-b`): again on the same PC → that PC's ComfyUI restarted through the agent (`E.restartPc`, agent v2 `{"clean": false}`, so her other apps stay open) and again there once it answers (`lineHeld`) → the other PC (`E.force`, `FORCE_PC`) → the run pauses with why. A failed ✨ goes again from that clip (`lineRewind`); the chain after it follows. The engine puts every job a restart lost back into that PC's line, oldest first, without using up its tries (`RESTARTS`, `ourRestart`).
+- **⏸ Pause** (`pipePause`): ■ Stop and a run that kept failing both pause: unfinished jobs come off the PCs, finished pieces stay hidden, the bar stays frozen with ▶ (`pipeResume`, unfinished pieces go again) and 🗑 (`pipeDelete` = the old `pipeStop`), and shows the pieces' size (`runBytes`, HEAD on each video).
+- **🔄 A clip redone mid-run** (`lineRedo`): only its smoothing, its ✨ and the chained ✨ after it, and the seams touching them are made again; a run already past the upscale steps steps back.
+- **⏳ One run at a time**: a second ▶ Run it all is `queued` until the running one is done or paused.
+- **🔌 A PC gone 4 min**: engine `rescueDown` now also starts its ✨ passes over on the other PC.
+- **🧠 Two brains**: the hidden copy on Render beats Main's helper as if it were the phone and leaves Main a copy of everything (`pushRunTo`); if Render goes, Main's helper opens its own hidden copy after 90 s. A hidden copy opening on Render asks Main's to stop and carries on from its copy (`takeBack`). The phone, back, looks at both PCs and takes the newest copy. No helper update needed.
+- **🔁 Same setup**: ⚙ lists the nodes / models / LoRAs only one PC has (`E.syncCheck`, the full `/object_info` of each, every 10 min); ▶ Run it all warns when they differ.
+- **☕ Awake**: every 4 min during a run each PC's agent gets `POST /agent/awake {"secs": 900}` (agent v2).
+Test `tests/t_team.js` (port 8076); `t_lanes`, `t_runtidy` and the ⏸ check in `t_reel` updated.
+
 ## 🛤 Run it all on one PC, shots on the other (Jordan 2026-12-01)
 "Can we have a toggle where render all goes to render and normal shots go to Main? Then i can turn it off when I want both working on a render all together or if I want Render to help with normal shots."
 ⚙ › 🛤 switch, **off by default**, and *▶ Run it all goes to* (Render by default, `S.finPc`). Engine `lanesOn()` (two PCs, no 🧪 test or 🎲 Wildcards-only PC) turns on the split's routing (`rolesOn / roleUrl / roleSweep`) even while `ROLES_OFF`, but strictly:

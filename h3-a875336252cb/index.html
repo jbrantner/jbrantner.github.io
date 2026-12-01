@@ -3378,7 +3378,7 @@ async function rebalance(){
       let best = null;
       for(const from of Object.keys(Q)){ if(from===u) continue; const oq = Q[from], run = new Set((oq.queue_running || []).map(x => x[1])), order = (oq.queue_pending || []).slice().sort((a, b) => a[0] - b[0]).map(x => x[1]);
         const est = id => { for(const t of S.takes){ if(t.upPid===id) return estSecs(t, from); for(const x of t.pieces) if(x.pid===id) return x.est || 300; } return 300; };
-        for(const t of S.takes){ const up = movableUp(t, from, run, order); if(!(up || movable(t, from, run, order)) || (lanesOn() && u!==(finJob(t) ? finUrl() : userUrl())) || ((!t.combo || t.combo.seam) ? canRun(u, t) : wildBlock(u, t))) continue; // (a plain ⛓ join only needs Concatenate Video: moveTake checks it)
+        for(const t of S.takes){ const up = movableUp(t, from, run, order); if(!(up || movable(t, from, run, order)) || (lanesOn() && u!==(finJob(t) ? finUrl() : userUrl()) && !(finJob(t) && u===userUrl() && helpOn() && !userBusy(u))) || ((!t.combo || t.combo.seam) ? canRun(u, t) : wildBlock(u, t))) continue; // (a plain ⛓ join only needs Concatenate Video: moveTake checks it)
           const at = up ? order.indexOf(t.upPid) : Math.min(...t.pieces.map(x => order.indexOf(x.pid)));
           const ahead = [...run].reduce((s, id) => s + runLeft(id, est(id)), 0) + order.slice(0, at).reduce((s, id) => s + est(id), 0);
           if(estSecs(t, u) >= ahead + estSecs(t, from)) continue; // it would still finish sooner where it is
@@ -3406,14 +3406,29 @@ const ROLES_OFF = (() => { try{ return localStorage.getItem('reel_split')!=='1';
 // both working on a render all together or if I want Render to help with normal shots"): a ⚙ switch in Reel, off by default. On, it uses
 // the split's routing (final passes / ▶ Run it all → the finishing PC, her shots → the other) but strictly: ⇄ never moves a waiting job into
 // the other PC's lane and 📺 finish isn't split across both. A PC that's off or can't be reached hands its lane to the other one.
-const lanesOn = () => ENGINE && S.lanes===true && S.pcs.length===2 && !testPc() && !S.pcs.some(p => p.wild);
+// 🤝 Teamwork (Jordan 2026-12-01, her pages for "computer coop" ▶ Run it all): the lanes are how Reel works now with two PCs, so they're
+// switched on once for everyone (S.teamV); the ⚙ switch can still turn them off. Render always puts final renders first; Main does her shots
+// and only helps with final renders while its 🙋 Help switch (S.help) is on.
+const teamInit = () => { if(ENGINE && !S.teamV){ S.teamV = 1; S.lanes = true; } };
+const lanesOn = () => { teamInit(); return ENGINE && S.lanes===true && S.pcs.length===2 && !testPc() && !S.pcs.some(p => p.wild); };
+// 🙋 Main helps with final renders (her page: "Has a Help on/off switch whether it should help with final renders or not. If it's turned on
+// while it's rendering it finishes the render and then helps. If it's turned off during a final render it finishes the final render and then
+// starts on its regular job or goes idle"): on, a final step can go to whichever PC is less busy while Main has none of her shots to do
+const helpOn = () => lanesOn() && S.help===true;
+// 🔧 Reel's failure steps (retry on the same PC after a ComfyUI restart, then the other PC) send a job to one PC on purpose: FORCE_PC
+let FORCE_PC = '', SYNC = null;
+const userBusy = u => S.takes.some(t => t.state==='working' && t.pc===u && !finJob(t));
+// a ✨ chain stays on the PC it's on, unless that PC is off, or it's Main with 🙋 Help off (or one of her shots waiting there) and Render is up
+const chainStay = u => !!u && roleUp(u) && !(lanesOn() && u===userUrl() && roleUp(finUrl()) && (!helpOn() || userBusy(u)));
 const rolesOn = () => lanesOn() || (!ROLES_OFF && ENGINE && S.roles!==false && S.pcs.length===2 && !testPc() && !S.pcs.some(p => p.wild));
 const finUrl = () => { if(S.finPc && S.pcs.some(p => p.url===S.finPc)) return S.finPc; const p = S.pcs.find(x => /render|desktop/i.test((x.name || '') + ' ' + x.url)); return ((p || S.pcs[0]) || {}).url || ''; };
 const userUrl = () => (S.pcs.find(p => p.url!==finUrl()) || {}).url || '';
 const finJob = t => !!t && !!(t.sm || t.up || t.combo || t.snd || t.smClip);
 const roleUp = u => { const P = S.pcs.find(x => x.url===u); return !!P && P.on!==false && !!pcOf(u).online; };
 // the PC a new job should go to under the split, or '' (the usual least-busy pick)
-function roleUrl(job, ok){ if(!rolesOn() || !job) return ''; const F = finUrl(), U = userUrl(), fin = finJob(job), a = fin ? F : U, b = fin ? U : F, can = u => roleUp(u) && (ok ? ok(u) : !canRun(u, job));
+function roleUrl(job, ok){ if(FORCE_PC && job && roleUp(FORCE_PC) && (ok ? ok(FORCE_PC) : !canRun(FORCE_PC, job))) return FORCE_PC;
+  if(!rolesOn() || !job) return ''; const F = finUrl(), U = userUrl(), fin = finJob(job), a = fin ? F : U, b = fin ? U : F, can = u => roleUp(u) && (ok ? ok(u) : !canRun(u, job));
+  if(fin && helpOn() && can(F) && can(U) && !userBusy(U)) return ''; // 🙋 Main is helping: the less busy of the two
   return can(a) ? a : can(b) ? b : ''; }
 // a take's job is in that PC's line (running or waiting), or it's a ✨ about to be queued there
 function roleIn(t, u, run, order){ if(t.pc!==u || t.state!=='working') return false; if(t.up && t.upStage==='start') return true;
@@ -3444,6 +3459,13 @@ async function roleSweep(force){
       if(n){ moved += n; toast(why, 4000); } };
     const send = async (list, to, why) => { for(const t of list){ if(t.pc!==to && ((!t.combo || t.combo.seam) ? canRun(to, t) : wildBlock(to, t))) continue; if(await (t.up ? moveUp(t, to, why) : moveTake(t, to, why))) moved++; } };
     const fOk = roleUp(F) && !!L[F], uOk = roleUp(U) && !!L[U];
+    // 🙋 (Jordan 2026-12-01, step 5) a new shot of hers lands on Main while it's helping with a final render: Main finishes the clip it's on,
+    // does her shot, the final steps still waiting there go to Render, and its Help switch turns itself off (she turns it back on)
+    if(lanesOn() && helpOn() && fOk && uOk && has(U, false) && (has(U, true) || S.takes.some(t => t.pc===U && t.state==='working' && finJob(t) && t.up && t.upStage==='start'))){ S.help = false; S.helpOffAt = Date.now();
+      toast('🙋 Your shot goes next on ' + pcName(U) + ', so it stopped helping with the final render (turn 🙋 Help back on in ⚙ when you want)', 7000); }
+    // 🙋 Help off (by her or by itself): Main keeps only the final step it's on; the ones waiting there go back to Render
+    if(lanesOn() && !helpOn() && fOk && uOk && !has(U, false) && waiting(U, true).length + S.takes.filter(t => t.pc===U && t.state==='working' && finJob(t) && t.up && t.upStage==='start').length){
+      await send(waiting(U, true), F, '🙋 ' + pcName(U) + "'s Help is off, so the final steps waiting there went to " + pcName(F)); await pull(U, F, '🙋 The rest of the final render went to ' + pcName(F)); repoint(U, F, '🙋 The rest of the final render went to ' + pcName(F)); }
     // (a) Render has final work: renders of hers waiting there go to Main
     if(fOk && uOk && has(F, true)) await send(waiting(F, false), U, '🏭 ' + pcName(F) + ' is on a final pass, so a waiting render moved to ' + pcName(U));
     // (b) Main has a render of hers: its waiting final steps go to Render (the step it's on finishes first)
@@ -3453,9 +3475,13 @@ async function roleSweep(force){
       const w = waiting(U, true); if(w.length) await send(w, F, '🏭 ' + pcName(F) + ' is free, so it took the waiting final steps from ' + pcName(U));
       await pull(U, F, '🏭 ' + pcName(F) + ' is free, so it carries on with the final pass ' + pcName(U) + ' started'); repoint(U, F, '🏭 ' + pcName(F) + ' is free, so it carries on with the final pass ' + pcName(U) + ' started'); }
     // (d) Main is off: on Render her renders go before the final steps still waiting (the one running carries on)
-    if(fOk && !roleUp(U) && L[F]){ const ord = L[F].order, pos = t => { const ids = t.up ? [t.upPid] : t.pieces.map(x => x.pid); return Math.min(...ids.map(id => { const i = ord.indexOf(id); return i < 0 ? 1e9 : i; })); };
-      const mine = waiting(F, false); if(mine.length){ const first = Math.min(...mine.map(pos)), ahead = waiting(F, true).filter(t => pos(t) < first);
-        if(ahead.length) await send(ahead, F, '🏭 ' + pcName(U) + ' is off, so your render goes ahead of the waiting final steps on ' + pcName(F)); } }
+    // 🤝 Teamwork (Jordan 2026-12-01) turns it round: with Main off, Render keeps the final render first and her shots wait until it's done;
+    // with Render off, Main does her shots first and the final render waits until her shots are done (the job each PC is on always finishes)
+    const only = lanesOn() ? (fOk && !roleUp(U) ? F : uOk && !roleUp(F) ? U : '') : (fOk && !roleUp(U) ? F : '');
+    if(only && L[only]){ const ord = L[only].order, pos = t => { const ids = t.up ? [t.upPid] : t.pieces.map(x => x.pid); return Math.min(...ids.map(id => { const i = ord.indexOf(id); return i < 0 ? 1e9 : i; })); };
+      const finFirst = lanesOn() && only===F, lead = waiting(only, finFirst), back = waiting(only, !finFirst);
+      if(lead.length && back.length){ const last = Math.max(...lead.map(pos)), ahead = back.filter(t => pos(t) < last);
+        if(ahead.length) await send(ahead, only, finFirst ? '🤝 ' + pcName(U) + ' is off, so your shot waits on ' + pcName(F) + ' until the final render is done' : lanesOn() ? '🤝 ' + pcName(F) + ' is off, so your shot goes ahead of the final render on ' + pcName(U) : '🏭 ' + pcName(U) + ' is off, so your render goes ahead of the waiting final steps on ' + pcName(F)); } }
   }catch(e){ console.warn(e); }
   MOVING = false; if(moved){ save(); drawTakes(); } return moved;
 }
@@ -3488,6 +3514,17 @@ async function rescueDown(){ if(RESCUING || MOVING || S.pcs.length < 2) return 0
       MOVE_NOW.add(t.id); try{ t.pieces.forEach(x => { x.pid = null; x.state = 'new'; }); t.pc = to; await sendPieces(t, 0); t.moved = (t.moved || 0) + 1; moved++;
         toast('🔌 ' + pcName(from) + ' is off, so ' + pcName(to) + ' took over a take it was making', 5000); }
       catch(e){ t.pc = from; t.pieces.forEach(x => { x.pid = null; x.state = 'new'; }); } finally{ MOVE_NOW.delete(t.id); } }
+    // 🤝 (Jordan 2026-12-01: "If a PC is working on a project and it goes offline for any reason, the step it was on should be started on the
+    // free pc") a ✨ pass on a PC that's been gone 4 min starts again from its beginning on one that's on; a chain clip still reads the saved
+    // ending of the clip before from the folder of the PC that made it (shared Dropbox), and the clips lined up after it follow it
+    for(const t of S.takes){ if(t.state!=='working' || !t.up || !t.upStage || t.upStage==='done' || isCut(t) || MOVE_NOW.has(t.id) || !t.pc) continue;
+      const since = L[t.pc]; if(!since || Date.now() - since < RESCUE_MS || pcOf(t.pc).online) continue;
+      const to = S.pcs.filter(p => p.url!==t.pc && p.on!==false && pcOf(p.url).online && !canRun(p.url, t)).map(p => p.url).sort((a, b) => busySecs(a) - busySecs(b))[0]; if(!to) continue;
+      const from = t.pc, ch = t.up.chain, pv = ch && ch.prev && S.takes.find(x => x.id===ch.prev);
+      Object.assign(t, {pc:to, upPid:null, upSave:null, upStage:'start', t0r:Date.now(), moved:(t.moved || 0) + 1}); delete t.seenAt;
+      if(ch){ if(pv && pv.pc && pv.pc!==to) ch.from = pv.pc; ch.pc = to; }
+      S.takes.forEach(o => { if(o!==t && o.up && o.up.chain && o.up.chain.prev===t.id && o.upStage==='start' && o.pc===from){ o.pc = to; o.up.chain.pc = to; } });
+      moved++; toast('🔌 ' + pcName(from) + ' is off, so ' + pcName(to) + ' started over the ✨ pass it was on', 5000); }
   }catch(e){ console.warn(e); }
   RESCUING = false; if(moved){ save(); drawTakes(); } return moved; }
 // ⛓ / 🧵 joins and seams can run on a PC once it sees every clip in them through Dropbox and has the seams' model
@@ -4470,7 +4507,7 @@ async function tickUpscale(t){
 // again by itself, twice at most (Jordan 2026-11-16: Take 3's regenerate left the queue when she restarted Render and the take kept the
 // original). Her own ✕ Cancel never gets here (it ends the pass itself); a real ComfyUI error is not retried.
 const UP_TRIES = 2;
-function upAgain(t){ if((t.upTries || 0) >= UP_TRIES) return false; t.upTries = (t.upTries || 0) + 1;
+function upAgain(t){ if((t.upTries || 0) >= UP_TRIES && !ourRestart(t.pc)) return false; if(!ourRestart(t.pc)) t.upTries = (t.upTries || 0) + 1;
   Object.assign(t, {upStage:'start', upPid:null, upErr:'', t0r:Date.now()}); if(t.up && t.up.chain && t.up.chain.prev) t.waitPrev = 1; toast('↻ The regenerate of a take left ' + pcName(t.pc) + "'s line, so it was sent again (try " + t.upTries + ' of ' + UP_TRIES + ')', 5000); save(); return true; }
 function upDone(t){ delete t.waitPrev; t.upStage = 'done'; t.state = 'done'; t.t1 = Date.now(); notify(t); finStart(t); }
 // 📺 4K at 60 fps (Jordan 2026-11-07: "a smoothing pass that upscales, refines, and adds the 60fps 4k look and feel"): the last step of a
@@ -4662,6 +4699,10 @@ async function sendPieces(t, from){
 // ↻ a piece that vanished from a PC's line or was stopped there (not by a cancel here, not a real error) is sent again by itself,
 // 45 s later, at most twice (Jordan 2026-11-14: "Main keeps failing"; 2026-11-13: "restarting part if it fails rather than waiting for me")
 const SELF_TRIES = 2, SELF_WAIT = 45000;
+// 🔧 (Jordan 2026-12-01: "Can we save the queue info somewhere while it restarts and have it re-add to the queue?") a ComfyUI restart that
+// Reel asked for (its failure steps): every job of the engine's that was in that PC's line is still in the takes here, so each one that the
+// restart lost goes back into that PC's line as soon as it's up again, oldest first (the order it was in), without using up its tries
+const RESTARTS = {}; const ourRestart = u => !!u && Date.now() - (RESTARTS[u] || 0) < 15 * 60e3;
 // ✋ (Jordan 2026-11-29, Reel: "if I cancel a job it doesn't retry … it only retries if it fails") a job stopped in ComfyUI itself (its ✕ on the
 // running job, ☰ / the queue's ✕ on a waiting one, Cancel / Clear queue) is a cancel, the same as Reel's own ✕: it isn't sent again by itself,
 // moved to the other PC or retried by a seam run. ComfyUI marks a stopped running job "interrupted"; a waiting job taken out of the line just
@@ -4687,7 +4728,7 @@ async function tick(){
   if(!lead()){ tickT = setTimeout(tick, 4000); return; } // another tab of H3 Deck on this phone is following the takes
   try{
     for(const t of S.takes) if(t.state==='failed' && t.selfAt && isCut(t)) t.selfAt = 0; // ✋ a cancel is never sent again by itself
-    for(const t of S.takes) if(t.state==='failed' && t.selfAt && Date.now() >= t.selfAt && (offMove(t) || pcOf(t.pc).online)){ t.selfAt = 0; t.selfTries = (t.selfTries || 0) + 1;
+    for(const t of S.takes.slice().sort((a, b) => (a.t || 0) - (b.t || 0))) if(t.state==='failed' && t.selfAt && Date.now() >= t.selfAt && (offMove(t) || pcOf(t.pc).online)){ t.selfAt = 0; t.selfTries = (t.selfTries || 0) + (ourRestart(t.pc) ? 0 : 1);
       if(await retryTake(t)) toast('↻ ' + pcName(t.pc) + ' lost a take, so it was sent again by itself (try ' + t.selfTries + ' of ' + SELF_TRIES + ')', 5000); }
     for(const t of S.takes) if(t.k4 && (t.k4.state==='wait' || t.k4.state==='working')) await tickFin(t);
     await lateFinish();
@@ -4714,7 +4755,7 @@ async function tick(){
           else if(at >= 0){ pc.state = (q.queue_running || []).some(x => x[1]===pc.pid) ? 'running' : 'queued'; } }
       }
       if(t.pieces.some(x => x.state==='failed')){ t.state = 'failed'; const bad = t.pieces.findIndex(x => x.state==='failed');
-        if(t.pieces[bad].lost && (t.selfTries || 0) < SELF_TRIES){ t.selfAt = Date.now() + SELF_WAIT; t.pieces[bad].lost = false; }
+        if(t.pieces[bad].lost && ((t.selfTries || 0) < SELF_TRIES || ourRestart(t.pc))){ t.selfAt = Date.now() + (ourRestart(t.pc) ? 5000 : SELF_WAIT); t.pieces[bad].lost = false; }
         const later = t.pieces.slice(bad + 1).filter(x => x.pid && (x.state==='queued' || x.state==='running')).map(x => x.pid);
         if(later.length){ try{ await fetch(t.pc + '/queue', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({delete:later})}); }catch(e){} }
         t.pieces.slice(bad + 1).forEach(x => { if(x.state==='queued' || x.state==='running') x.state = 'new'; }); }
@@ -6890,7 +6931,7 @@ window.H3Nudge = async o => { const src = deckTake(o.take), fl = takeFile(src);
     // the pass always runs on the official (vanilla) MiniMax H3 model + the regenerate LoRA, never the take's own model or LoRAs
     // (Jordan 2026-11-07: the card said Pika because the copy kept its source's model name)
     Object.assign(t, {model:famKey(t.up.refs ? 'minimax_h3_ref2va_pruned_int8_convrot.safetensors' : 'minimax_h3_fl2va_pruned_int8_convrot.safetensors'), turbo:false, loras:(Array.isArray(o.loras) ? JSON.parse(JSON.stringify(o.loras)).filter(l => l && l.name) : lorasOf(t)).filter(l => !/turbo|regenerate|lightning|4.?step|8.?step/i.test(l.name))}); // (🎭 Faces' own LoRA list, Jordan 2026-11-14)
-    t.pc = chn && chn.pc && !canRun(chn.pc, t) ? chn.pc : await redoPc(t, src, fl, extra) || S.pcs.map(p => p.url).find(u => !canRun(u, t)) || src.pc; extra[t.pc] = (extra[t.pc] || 0) + 120; // (🔗 a chain stays on one PC) // (no PC sees the video yet: one that can run it waits for Dropbox)
+    t.pc = chn && chn.pc && !(FORCE_PC && FORCE_PC!==chn.pc) && chainStay(chn.pc) && !canRun(chn.pc, t) ? chn.pc : await redoPc(t, src, fl, extra) || S.pcs.map(p => p.url).find(u => !canRun(u, t)) || src.pc; extra[t.pc] = (extra[t.pc] || 0) + 120; // (🔗 a chain stays on one PC) // (no PC sees the video yet: one that can run it waits for Dropbox)
     S.takes.unshift(t); sent++; }
   save(); drawTakes(); tickSoon(200); if(o.quiet) return sent;
   toast('⬆ ' + sent + (sent > 1 ? ' nudges' : ' nudge') + ' of ' + fmtS(part.a / FPS) + '–' + fmtS(part.b / FPS) + ' sent to ' + [...new Set(S.takes.filter(x => x.redo && x.redo.key===key).map(x => pcName(x.pc)))].join(' and '));
@@ -6934,7 +6975,7 @@ window.H3Combine = async o => { const parts = [];
   const ok = u => { const p = pcOf(u); return onOk(u) && p.online && p.oi && (o.grade ? gradeOk(p.oi) : p.oi.ConcatenateVideo); };
   const ok2 = u => ok(u) && (!o.seam || !o.seam.unet || !!pcOf(u).oi.UNETLoader && combo(pcOf(u).oi, 'UNETLoader', 'unet_name').includes(o.seam.unet));
   const sees = async u => { for(const q of parts.concat(gref ? [gref] : [])){ if(q.pc===u) continue; try{ if(!(await fetch(rawView(u, q.file), {method:'HEAD'})).ok) return false; }catch(e){ return false; } } return true; };
-  const rf = rolesOn() ? finUrl() : '', cand = [...new Set([src.pc].concat(S.pcs.map(p => p.url)))], wl = u => (S.pcs.find(x => x.url===u) || {}).wild ? 1e7 : 0, gh = u => o.grade && !(pcOf(u).oi || {}).RenderDeckClipColorMatch ? 1e6 : 0, rb = u => rf && u!==rf ? 5e5 : 0, c2 = cand.filter(ok2).sort((a, b) => (wl(a) + gh(a) + rb(a) + busySecs(a)) - (wl(b) + gh(b) + rb(b) + busySecs(b))); /* (🏭 the finishing PC first) */ /* (🎨 a PC with the helper's steady one-grade match first) */ /* (a 🎲 Wildcards-only PC last) */
+  const rf = rolesOn() && !(helpOn() && !userBusy(userUrl())) ? finUrl() : '', cand = [...new Set([src.pc].concat(S.pcs.map(p => p.url)))], wl = u => (S.pcs.find(x => x.url===u) || {}).wild ? 1e7 : 0, gh = u => o.grade && !(pcOf(u).oi || {}).RenderDeckClipColorMatch ? 1e6 : 0, rb = u => FORCE_PC ? (u===FORCE_PC ? -1e8 : 0) : rf && u!==rf ? 5e5 : 0, /* (🙋 Main helping: no lean to Render; 🔧 a forced PC first) */ c2 = cand.filter(ok2).sort((a, b) => (wl(a) + gh(a) + rb(a) + busySecs(a)) - (wl(b) + gh(b) + rb(b) + busySecs(b))); /* (🏭 the finishing PC first) */ /* (🎨 a PC with the helper's steady one-grade match first) */ /* (a 🎲 Wildcards-only PC last) */
   let pc = null; for(const u of c2){ if(u===src.pc || await sees(u)){ pc = u; break; } } pc = pc || c2[0] || cand.find(ok); if(!pc){ toast("Can't reach a PC that can join videos"); return 0; }
   const t = JSON.parse(JSON.stringify(src)); t.id = uid('t'); t.t = Date.now(); t.pc = pc;
   t.name = 'h3_' + new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '') + '_' + t.id.slice(-4); t.dir = 'H3Deck/' + t.name;
@@ -7290,8 +7331,29 @@ if(ENGINE){
     ready:() => families().length > 0,
     pcs:() => S.pcs.map(p => ({name:p.name, url:p.url, on:p.on!==false, online:!!pcOf(p.url).online, busy:busySecs(p.url) > 0})),
     // 🏭 Split the work (Jordan 2026-11-30): on = final passes on the finishing PC, her renders on the other; fin = the finishing PC's url
-    roles:() => ({off:ROLES_OFF, on:!ROLES_OFF && S.roles!==false, active:!!rolesOn(), fin:finUrl(), user:userUrl(), lanes:S.lanes===true, lanesActive:!!lanesOn()}),
-    setRoles:o => { o = o || {}; if(o.on!=null) S.roles = !!o.on; if(o.lanes!=null) S.lanes = !!o.lanes; if(o.fin && S.pcs.some(p => p.url===o.fin)) S.finPc = o.fin; save(); setTimeout(() => roleSweep(true).catch(() => {}), 0); return true; },
+    roles:() => { const a = !!lanesOn(); return {off:ROLES_OFF, on:!ROLES_OFF && S.roles!==false, active:!!rolesOn(), fin:finUrl(), user:userUrl(), lanes:S.lanes===true, lanesActive:a, help:S.help===true, helpOffAt:+S.helpOffAt || 0}; },
+    setRoles:o => { o = o || {}; if(o.on!=null) S.roles = !!o.on; if(o.lanes!=null) S.lanes = !!o.lanes; if(o.help!=null){ S.help = !!o.help; if(S.help) S.helpOffAt = 0; } if(o.fin && S.pcs.some(p => p.url===o.fin)) S.finPc = o.fin; save(); setTimeout(() => roleSweep(true).catch(() => {}), 0); return true; },
+    // 🔧 the PC the next send goes to ('' = the usual pick), for Reel's failure steps
+    force:u => { FORCE_PC = u && S.pcs.some(p => p.url===u) ? u : ''; return FORCE_PC; },
+    // 🔧 restart a PC's ComfyUI through its Render Deck agent, without closing her other apps (needs agent v2); the engine's jobs it was holding
+    // go back into its line, oldest first, once it's up (see ourRestart)
+    restartPc:async u => { let st = null; try{ st = await getJ(u + '/agent/status', null, 6000); }catch(e){} if(!st || !st.agent) return {err:'no Render Deck agent answers on ' + pcName(u)};
+      if(!(+st.v >= 2)) return {err:pcName(u) + "'s Render Deck agent is too old to restart ComfyUI quietly"};
+      RESTARTS[u] = Date.now(); try{ const r = await fetch(u + '/agent/restart', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({clean:false})}); if(!r.ok) return {err:pcName(u) + "'s agent said " + r.status}; }catch(e){ return {err:"couldn't reach " + pcName(u) + "'s agent"}; }
+      pcOf(u).online = false; return {ok:true}; },
+    // 🔁 (Jordan 2026-12-01: "I want both PC's to be in sync completely from now on") what one PC has that the other doesn't: node types, and the
+    // models / LoRAs / upscalers each loader lists
+    // (the full node list of each PC, fetched at most every 10 min: the engine itself only asks for the nodes it uses)
+    syncCheck:async force => { if(!force && SYNC && Date.now() - SYNC.at < 600000) return SYNC; const ps = S.pcs.filter(p => pcOf(p.url).online).slice(0, 2); if(ps.length < 2) return null;
+      const all = await Promise.all(ps.map(p => getJ(p.url + '/object_info', null, 30000).catch(() => null))); if(all.some(x => !x || !Object.keys(x).length)) return null;
+      const LD = [['UNETLoader', 'unet_name'], ['LoraLoaderModelOnly', 'lora_name'], ['CLIPLoader', 'clip_name'], ['VAELoader', 'vae_name'], ['UpscaleModelLoader', 'model_name'], ['ModelPatchLoader', 'name'], ['MinimaxH3LatentUpscaler3D', 'model_name'], ['CheckpointLoaderSimple', 'ckpt_name']];
+      const have = oi => { const s = new Set(Object.keys(oi).map(k => 'node ' + k)); for(const [c, k] of LD) for(const n of combo(oi, c, k)) s.add(c.replace(/Loader.*$|Simple$/, '') + ' ' + n); return s; };
+      const A = have(all[0]), B = have(all[1]); SYNC = {at:Date.now(), a:ps[0].name, b:ps[1].name, onlyA:[...A].filter(x => !B.has(x)).sort(), onlyB:[...B].filter(x => !A.has(x)).sort()}; return SYNC; },
+    syncDiff:() => { if(SYNC) return SYNC; const ps = S.pcs.filter(p => pcOf(p.url).oi && Object.keys(pcOf(p.url).oi).length); if(ps.length < 2) return null;
+      const LD = [['UNETLoader', 'unet_name'], ['LoraLoaderModelOnly', 'lora_name'], ['CLIPLoader', 'clip_name'], ['VAELoader', 'vae_name'], ['UpscaleModelLoader', 'model_name'], ['ModelPatchLoader', 'name'], ['MinimaxH3LatentUpscaler3D', 'model_name']];
+      const have = u => { const oi = pcOf(u).oi, s = new Set(Object.keys(oi).map(k => 'node ' + k)); for(const [c, k] of LD) for(const n of combo(oi, c, k)) s.add(c + ' ' + n); return s; };
+      const [a, b] = ps, A = have(a.url), B = have(b.url);
+      return {a:a.name, b:b.name, onlyA:[...A].filter(x => !B.has(x)).sort(), onlyB:[...B].filter(x => !A.has(x)).sort()}; },
     pcOn:(url, on) => { const p = S.pcs.find(x => x.url===url); if(!p) return false; p.on = !!on; save(); return true; }, // (Reel ⚙: Jordan 2026-11-24, "none of the renders go to Main tonight")
     // (Jordan 2026-11-22: "Could we add that one to reel?") the vanilla model is offered twice, finishing on PIKA or on Ultima ('#u')
     // (Jordan 2026-11-27: "add it as an option for reel … Remove Ultima") TriPRISM TurboFusion alone; Ultima no longer offered
@@ -7359,7 +7421,9 @@ if(ENGINE){
       // a ✨ / ⬆ pick: smooth with its source take's model, LoRAs, steps, PIKA finish and size, not the vanilla pass model at the upscaled size
       const b0 = setsOf(t); if(b0 && b0 !== t){ Object.assign(S.f, {model:b0.model, turbo:b0.turbo, loras:lorasOf(b0).map(l => Object.assign({}, l)), steps:b0.steps || '', mp:Math.round(b0.w * b0.h / 1e4) / 100, smWH:{w:b0.w, h:b0.h}}); if(finAble(b0.model)) Object.assign(S.f, {finOn:!!b0.fin, finAt:b0.fin && b0.fin.at ? +b0.fin.at : (+S.f.finAt || 0.5)}); else S.f.finOn = false; }
       // (the upscaled video itself: made at its own size, so its frames are pinned as they are)
-      if(upd){ const m = S.media[id] || {}; if(m.w && m.h) Object.assign(S.f, {mp:Math.round(m.w * m.h / 1e4) / 100, smWH:{w:m.w, h:m.h}}); }
+      // 🤝 (Jordan 2026-12-01, ▶ Run it all step 2: "All clips are upscaled to keep continuity, even if they're already upscaled") o.base: an
+      // upscaled pick is smoothed back at its clip's normal size, so every clip goes into the ✨ pass at the same size
+      if(upd && !o.base){ const m = S.media[id] || {}; if(m.w && m.h) Object.assign(S.f, {mp:Math.round(m.w * m.h / 1e4) / 100, smWH:{w:m.w, h:m.h}}); }
       Object.assign(S.f, {smUp:false, smSpc:true, smLoop:false, smBlend:null, smBack:null, smFin:false, smPunch:+o.punch || 0});
       let R = await measureSpacing(); for(let i = 0; i < 120 && R && R.busy; i++){ await new Promise(r => setTimeout(r, 500)); R = SPC[spcKey()]; }
       // (Reel 2026-12-01 bug pass) only this send's own new takes are marked as smoothed from it, never one another send made meanwhile

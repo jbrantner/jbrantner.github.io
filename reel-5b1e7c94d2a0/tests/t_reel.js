@@ -472,8 +472,9 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
         await page.click('#ppGo'); await page.waitForTimeout(1500);
         for(let k = 0; k < 4; k++){ await finish(); await page.evaluate(async () => { await REEL.pipeTick(); await REEL.seamTick(); await REEL.ufxTick(); }); await page.waitForTimeout(500); }
         const y = await page.evaluate(p0 => { const r = REEL.R(), P = r.pipe; return {st:P.state, i:P.i, back:REEL.clips().every((c, i) => c.pick===p0[i]), gone:(P.made || []).every(id => !REEL.clips().some(c => c.takes.includes(id))), seam:r.seam && r.seam.state, txt:document.querySelector('#ppGo').textContent}; }, p0);
-        ok(made.length && made.every(x => x==='working') && !sz0 && y.st==='stopped' && y.i===0 && y.back && y.gone && !y.seam && exps.length===nE2 && /Run the ticked/.test(y.txt),
-          '■ Stop during ✨ halts the run: its ✨ jobs are taken off, the clips keep what they had, no 🧵 seams or export start (' + JSON.stringify({made, sz0, y, e:exps.length - nE2}) + ')'); }
+        ok(made.length && made.every(x => x==='working') && !sz0 && y.st==='paused' && y.i===0 && y.back && y.gone && !y.seam && exps.length===nE2 && /Carry on the paused run/.test(y.txt),
+          '⏸ Pause during ✨ halts the run: its unfinished ✨ jobs are taken off, the clips keep what they had, no 🧵 seams or export start, ▶ carries on (' + JSON.stringify({made, sz0, y, e:exps.length - nE2}) + ')');
+        await page.evaluate(() => REEL.pipeStop(REEL.R())); await page.waitForTimeout(300); }
       await page.evaluate(b => { delete REEL.S().pipe; const r = REEL.R(); r.pipe = null; r.seam = null; REEL.clips().forEach((c, i) => { c.pick = b[i].pick; c.in = b[i].in; c.out = b[i].out; c.up = b[i].up; if(b[i].upPx==null) delete c.upPx; else c.upPx = b[i].upPx; }); REEL.refresh(); }, cs0); await page.click('[data-close]'); await page.waitForTimeout(300); await page.click('#finBtn'); await page.waitForTimeout(300); }
     // the first clip's PC is off: the other (reachable) PC joins them, since both share the Dropbox output folder
     { const x = await page.evaluate(async () => { const E = REEL.E(), p0 = REEL.info(REEL.clips()[0].pick).pcUrl, old = E.pcs;

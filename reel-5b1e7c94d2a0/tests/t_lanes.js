@@ -66,9 +66,12 @@ const OTHER = ['ColorMatch','ConditioningSetTimestepRange','ConditioningCombine'
   const settle = () => eng.evaluate(() => { for(const t of H3.S.takes){ if(t.state==='working') t.state = 'done'; (t.pieces || []).forEach(p => p.state = 'done'); } for(const p of H3.S.pcs) pcOf(p.url).queue = {queue_running:[], queue_pending:[]}; });
   const sheet = () => page.evaluate(() => { setSheet(); const r = {lane:!!document.querySelector('#stLane'), laneFin:!!document.querySelector('#stLaneFin'), split:!!document.querySelector('#stRole'), on:(document.querySelector('#stLane .on') || {}).textContent || ''}; closeSheet(); return r; });
 
-  // 0. off by default, the old Split the work stays hidden, and jobs go to the less busy PC as before
+  // 0. 🤝 Teamwork (2026-12-01) turns the lanes on by default; switched off, the old Split the work stays hidden, and jobs go to the less busy PC as before
+  const rD = await page.evaluate(() => REEL.E().roles());
+  ok(rD.lanes && rD.lanesActive && !rD.help, '🤝 teamwork (lanes) on by default, 🙋 Help off (' + JSON.stringify(rD) + ')');
+  await page.evaluate(() => { setSheet(); document.querySelector('#stLane [data-l="0"]').click(); closeSheet(); });
   const r0 = await page.evaluate(() => REEL.E().roles());
-  ok(!r0.lanes && !r0.lanesActive && !r0.active, 'lanes off by default (' + JSON.stringify(r0) + ')');
+  ok(!r0.lanes && !r0.lanesActive && !r0.active, 'lanes off after tapping Off (' + JSON.stringify(r0) + ')');
   const s0 = await sheet(); ok(s0.lane && !s0.laneFin && !s0.split && s0.on==='Off', '⚙ shows the 🛤 switch (Off), not the old 🏭 split (' + JSON.stringify(s0) + ')');
   const u0 = await mk('Mia walks in'); ok((await T(u0)).pc===R, 'off: her shot goes to the faster idle PC, Render (' + (await T(u0)).pc + ')');
   reset(); await done(u0, R, 'u0.mp4'); const v0 = await mk('Mia sits'); reset(); await done(v0, M, 'v0.mp4'); await settle();
