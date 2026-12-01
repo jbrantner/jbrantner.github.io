@@ -1,0 +1,25 @@
+# 🧍 Pose Collage
+
+Thumbnailing helper (Jordan 2026-12-01): pick a pose + a character, Qwen-Image-Edit 2511 draws the character in that pose,
+BiRefNet cuts it out, and the see-through result goes on a canvas to arrange. Export = the transparent canvas PNG plus every
+character PNG, together through the phone's share sheet.
+App: https://jbrantner.github.io/pose-2ae5a445be03/ (add it to the home screen). The whole app is `index.html`; no build step.
+
+## Screen (from Jordan's sketch)
+- **Canvas**: 16:9 / 9:16 / 1:1 / 4:5 (exports 1920x1080, 1080x1920, 1080x1080, 1080x1350), transparent. Drag moves; two fingers
+  (or the yellow corner dot, or the mouse wheel / shift+wheel) size and turn. ⇆ flip, ⬆ ⬇ layer order, ⧉ duplicate, 🗑 remove.
+- **Pose** slot: the pose library. 📷 From a photo or sketch, or ✨ describe a pose (Qwen draws 4 grey mannequins; tap one to keep).
+  Poses live on the phone (IndexedDB `posecollage`) with a copy on each PC (input/posecollage + user file posecollage_poses.json).
+- **Character** slot: Reel's characters (Reel's engine save `h3reel_engine` + H3 Deck's Library + the PCs' h3reel_chars.json); tap
+  the picture to draw from. Its PC copy (input/h3deck) is used as it is.
+- **✨ Generate 4**: 4 jobs spread over the PCs that have everything, Render first. Options keep per run (‹ ›).
+- Tap an option, ＋ Add to canvas. With a canvas character selected, tapping an option swaps its picture and keeps size, place,
+  turn and flip. Selecting a canvas character shows the run it came from.
+
+## The job
+UNETLoader qwen_image_edit_2511 → Lightning 4-step LoRA → ModelSamplingAuraFlow 3 → CFGNorm; TextEncodeQwenImageEditPlus with
+Picture 1 = the character, Picture 2 = the pose; latent = VAEEncode of a light grey page at the pose's shape (~1 MP); KSampler
+4 steps CFG 1 euler/simple → VAEDecode → RemoveBackground (BiRefNet) → JoinImageWithAlpha → SaveImage RenderDeck/posecollage/opt.
+The phone trims the empty edges off each result.
+
+Test: `NODE_PATH=$(npm root -g) node pose-2ae5a445be03/tests/t_pose.js`
