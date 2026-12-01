@@ -4883,8 +4883,10 @@ function regenSheet(t){
 }
 // 🪄⬆ Smooth & regenerate (Jordan 2026-11-02): the take's video, prompt, model, LoRAs and size go into 🪄 Smooth with
 // ⬆ Then regenerate bigger on, and its reference pictures go to the regenerate step. Nothing runs until Render is pressed.
-async function toSmooth(t, blend, loop, quiet){
-  const src = t.smoothed || t.final; if(!src) return;
+async function toSmooth(t, blend, loop, quiet, upd){
+  // (Jordan 2026-12-01 "The chosen pic is an already upscaled clip. So smooth that") upd: a finished ✨ take is smoothed from its own upscaled
+  // video, not from the video it was upscaled from (t.smoothed on a ✨ take is that source)
+  const src = upd && t.final ? t.final : t.smoothed || t.final; if(!src) return;
   // (Reel ▶ Run it all, Jordan 2026-11-30: Render off and offline, Main on → "no clip could be sent to 🪄 Smooth") the PCs share the Dropbox
   // output folder, so when the PC that made the clip can't be reached, another one that's online hands over the same file
   const from = pcOf(t.pc).online ? t.pc : (S.pcs.map(p => p.url).find(u => u && u!==t.pc && pcOf(u).online) || '');
@@ -7318,12 +7320,16 @@ if(ENGINE){
     // move frame to frame, its keyframes kept at full strength and MiniMax redraws the in-betweens. The first and last frames are always
     // pinned to themselves, so it still lines up with the clips around it. No regenerate, no loop.
     smooth:async o => { const t = deckTake(o.take); if(!t || !(t.smoothed || t.final)) return {err:'That clip has no finished video yet'};
-      fresh(); const look0 = lookNow(); const id = await toSmooth(t, null, false, true); if(!id || !S.f.sm){ lookBack(look0); return {err:"Couldn't get the clip's video from " + pcName(t.pc)}; }
+      const upd = !!(t.up && t.upStage==='done' && t.final && !t.upErr && !t.cut);
+      fresh(); const look0 = lookNow(); const id = await toSmooth(t, null, false, true, upd); if(!id || !S.f.sm){ lookBack(look0); return {err:"Couldn't get the clip's video from " + pcName(t.pc)}; }
       // a ✨ / ⬆ pick: smooth with its source take's model, LoRAs, steps, PIKA finish and size, not the vanilla pass model at the upscaled size
       const b0 = setsOf(t); if(b0 && b0 !== t){ Object.assign(S.f, {model:b0.model, turbo:b0.turbo, loras:lorasOf(b0).map(l => Object.assign({}, l)), steps:b0.steps || '', mp:Math.round(b0.w * b0.h / 1e4) / 100, smWH:{w:b0.w, h:b0.h}}); if(finAble(b0.model)) Object.assign(S.f, {finOn:!!b0.fin, finAt:b0.fin && b0.fin.at ? +b0.fin.at : (+S.f.finAt || 0.5)}); else S.f.finOn = false; }
+      // (the upscaled video itself: made at its own size, so its frames are pinned as they are)
+      if(upd){ const m = S.media[id] || {}; if(m.w && m.h) Object.assign(S.f, {mp:Math.round(m.w * m.h / 1e4) / 100, smWH:{w:m.w, h:m.h}}); }
       Object.assign(S.f, {smUp:false, smSpc:true, smLoop:false, smBlend:null, smBack:null, smFin:false, smPunch:+o.punch || 0});
       let R = await measureSpacing(); for(let i = 0; i < 120 && R && R.busy; i++){ await new Promise(r => setTimeout(r, 500)); R = SPC[spcKey()]; }
-      try{ return await go(o.n); } finally { lookBack(look0); } },
+      const was = new Set(S.takes.map(x => x.id));
+      try{ return await go(o.n); } finally { lookBack(look0); S.takes.forEach(x => { if(!was.has(x.id)) x.smOf = t.id; }); } },
     // 🔁 Make it loop (Reel's ✂ Edit, 2026-11-22): H3 Deck's 🔁 Make it loop on a finished clip, quiet: 🔍 the stretch that loops best,
     // halves swapped and the seam redrawn, 📐 spacing on, no regenerate; keeps the clip's model and 🔀 PIKA finish like 🪄 Smooth
     loop:async o => { const t = deckTake(o.take); if(!t || !(t.smoothed || t.final)) return {err:'That clip has no finished video yet'};
@@ -7373,7 +7379,11 @@ if(ENGINE){
     gradeSteady:() => S.pcs.some(p => pcOf(p.url).online && (pcOf(p.url).oi || {}).RenderDeckClipColorMatch),
     final:async o => { const van = o.hm==='minimax', tri = o.hm==='triprism', pk = van ? vanUnet() : tri ? triUnet() : hqUnets().find(x => /prism_?pika/i.test(x)) || '', ids = []; let ch = o.chain && o.chain.dir && o.chain.prev ? Object.assign({}, o.chain) : null; /* (🏭 assembly line, 2026-11-30: one clip at a time, carrying on from the chain the call before returned) */ /* (Jordan 2026-11-27) o.hm 'triprism' = TriPRISM does the ✨ pass, on PIKA's 8-step curve */ // (Jordan 2026-11-27: "hires with minimax") o.hm 'minimax' = vanilla H3 Reference does the ✨ pass
       if(van && !pk) return {err:'No PC lists the MiniMax H3 Reference model yet'}; if(tri && !pk) return {err:'No PC lists the TriPRISM model yet'};
-      // 🎨 Reel's style LoRAs for the ✨ pass (2026-11-26), on top of the clip's own LoRAs (a same-named one takes the pass's strength)
+      // (Jordan 2026-12-01: a smoothed upscale came back with the 📷 realistic ✨ recipe, its original ✨ had 🎨 anime) a ✨ keeps the look of the
+    // ✨ that the clip was smoothed from (smOf), else the clip's own scene
+    const upOf = src => { for(let x = src, i = 0; x && i < 10; i++){ if(x.up && x.upStage==='done' && !x.upErr) return x; x = x.smOf ? deckTake(x.smOf) : null; } return null; };
+    const lookFrom = src => { const u = upOf(src); if(u && /^(anime|live)$/.test(u.up.look || '')) return u.up.look; return src && src.h3 && /^(2d|cartoon|anime)/i.test(src.h3.scene || '') ? 'anime' : 'live'; };
+    // 🎨 Reel's style LoRAs for the ✨ pass (2026-11-26), on top of the clip's own LoRAs (a same-named one takes the pass's strength)
       const upSl = (Array.isArray(o.sl) ? o.sl : []).filter(l => l && l.name).map(l => ({name:String(l.name), str:l.str != null && l.str!=='' ? +l.str : 1, words:String(l.words || '').trim(), style:true}));
       for(const c of o.clips || []){ const src = deckTake(c.take); if(c.cut) ch = null; /* (a new shot: no ✨ context over the cut) */ if(!src || !takeFile(src)){ ids.push(null); ch = null; continue; }
         const on = !!ch && ch.w===src.w && ch.h===src.h, pv = !on && c.ctx && deckTake(c.ctx.take), pvf = pv && takeFile(pv), key = uid('k');
@@ -7381,8 +7391,9 @@ if(ENGINE){
         const ctxc = on ? {dir:ch.dir, idx:ch.idx + 1, prev:ch.prev, pc:ch.pc} : {dir:'H3Deck/hqctx_' + uid('r'), idx:0, prev:pvf ? pv.id : '', pc:'', vid:pvf ? {f:pvf, at:+c.ctx.at || 0} : null};
         const act = o.act ? actFor(o.act) : +o.den >= 0.99 ? actFor({}) : null; /* (🦴 read inside the ✨ job itself: nothing to wait for here; ✨ All new (Jordan 2026-11-29: "100% Denoise redraw") keeps nothing of the video, so it always follows the acting) */
         let n = 0; const cw = String(c.words || '').trim() ? whoWords(c.words, c.who) : ''; /* (Reel's ⬆ Upscale this option with changed words, 2026-11-28) */
-        try{ n = await window.H3Nudge({take:src.id, ...(cw ? {prompt:cw, descOff:DOFF} : {}), a:+c.a || 0, b:+c.b || takeFrames(src) / FPS, scale:1.5, den:+o.den || 0.9, clean:0, look:src.h3 && /^(2d|cartoon|anime)/i.test(src.h3.scene || '') ? 'anime' : 'live', unet:pk, van, str:o.lstr != null ? +o.lstr : 0.8, ctxc, keep:!!ctxc.prev && o.keep!==false, key, quiet:true, ...(act ? {act} : {}), ...(upSl.length ? {loras:lorasOf(src).filter(l => !upSl.some(x => x.name===l.name)).map(l => Object.assign({}, l)).concat(upSl)} : {})}); }catch(e){ console.warn(e); }
+        try{ n = await window.H3Nudge({take:src.id, ...(cw ? {prompt:cw, descOff:DOFF} : {}), a:+c.a || 0, b:+c.b || takeFrames(src) / FPS, scale:1.5, den:+o.den || 0.9, clean:0, look:lookFrom(src), unet:pk, van, str:o.lstr != null ? +o.lstr : 0.8, ctxc, keep:!!ctxc.prev && o.keep!==false, key, quiet:true, ...(act ? {act} : {}), ...(upSl.length ? {loras:lorasOf(src).filter(l => !upSl.some(x => x.name===l.name)).map(l => Object.assign({}, l)).concat(upSl)} : {})}); }catch(e){ console.warn(e); }
         const t = n && S.takes.find(x => x.redo && x.redo.key===key); ids.push(t ? t.id : null);
+        { const u = t && src.smOf && upOf(src); if(u){ t.boost = u.boost; if(u.styled) t.styled = u.styled; else delete t.styled; } } // (and its ✨ boost LoRAs on or off, as that ✨ had them)
         ch = t ? {dir:ctxc.dir, idx:ctxc.idx, prev:t.id, pc:t.pc, w:src.w, h:src.h} : null; }
       save(); return ids.some(Boolean) ? {ids, chain:ch} : {err:'Nothing could be sent. Are the PCs on?'}; },
     // ⇿ Insert: new seconds between two clips (the end of one pinned at the start, the start of the next pinned at the end)

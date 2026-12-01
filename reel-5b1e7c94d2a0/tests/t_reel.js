@@ -30,7 +30,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     const ch = (ty, d) => { const l = Buffer.alloc(4); l.writeUInt32BE(d.length); const td = Buffer.concat([Buffer.from(ty), d]), c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([l, td, c]); };
     const h = Buffer.alloc(13); h.writeUInt32BE(W, 0); h.writeUInt32BE(W, 4); h[8] = 8; h[9] = 0;
     return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), ch('IHDR', h), ch('IDAT', zlib.deflateSync(Buffer.concat(rows))), ch('IEND', Buffer.alloc(0))]); })();
-  const exps = [], k4s = [], qBusy = {}, views = [];
+  const exps = [], k4s = [], qBusy = {}, views = [], viewsF = [];
   const fake = async rt => { const u = new URL(rt.request().url()), p = u.pathname, J = o => rt.fulfill({status:200, contentType:'application/json', headers:{'Access-Control-Allow-Origin':'*'}, body:JSON.stringify(o)});
     if(p==='/system_stats') return J({devices:[]});
     // 🙂 the face finder: a 64x64 mask with the face box at x 20-35, y 4-19
@@ -46,7 +46,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     if(p.startsWith('/renderdeck/h3run')){ sent.push({run:p}); return J({}); }
     if(p==='/renderdeck/h3finish'){ if(rt.request().method()==='POST'){ k4s.push(Object.assign(JSON.parse(rt.request().postData()), {_host:u.origin})); return J({id:'k1', state:'working'}); } return J({id:'k1', state:'done', done:5, total:5, size:'1536x864', fps:48, smoothed:true, file:{filename:'reel_ex1_4K.mp4', subfolder:'H3Film/reel', type:'output'}}); }
     if(p==='/renderdeck/h3export'){ if(rt.request().method()==='POST'){ exps.push(Object.assign(JSON.parse(rt.request().postData()), {_host:u.origin})); return J({id:'ex1', state:'working'}); } return J({id:'ex1', state:'done', done:10, total:10, file:{filename:'reel_ex1.mp4', subfolder:'H3Film/reel', type:'output'}}); }
-    if(p==='/view') views.push(u.origin);
+    if(p==='/view'){ views.push(u.origin); viewsF.push(u.searchParams.get('filename')); }
     if(p==='/view') return rt.fulfill({status:200, contentType:'video/webm', headers:{'Access-Control-Allow-Origin':'*'}, body:fs.readFileSync(CLIP)});
     if(p==='/upload/image') return J({name:'up_' + Date.now() + '.png', subfolder:'h3deck', type:'input'});
     if(p==='/prompt'){ const pid = 'p' + (sent.length + 1); sent.push({pid, host:u.host, g:JSON.parse(rt.request().postData()).prompt}); return J({prompt_id:pid}); }
@@ -269,8 +269,8 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
       await page.click('#editBtn'); await page.waitForTimeout(300); await page.click('#edM [data-m="smooth"]'); await page.click('#edSGo');
       await page.waitForFunction(n => REEL.cur().takes.length > n, c0.n, {timeout:40000}).catch(() => {}); await page.waitForTimeout(1500);
       const r = await page.evaluate(() => { const c = REEL.cur(), id = c.takes[c.takes.length - 1], m = c.meta[id] || {}; return {id, fin:!!m.fin, src:m.src || null, reup:m.reup}; });
-      const t = await eng.evaluate(x => { const T = id => H3.S.takes.find(t => t.id===id) || {}, up = T(x.pick), root = T(up.redo && up.redo.src), s = H3.S.takes[0]; return {root:{m:root.model, w:root.w, fin:!!root.fin}, up:{m:up.model, w:up.w}, s:{m:s.model, w:s.w, fin:!!s.fin, sm:!!s.sm}}; }, c0);
-      ok(t.s.sm && t.s.m===t.root.m && t.s.w===t.root.w && t.s.fin===t.root.fin && !r.fin && !r.src && !r.reup, '🪄 Smooth on a ✨ pick uses the original take\'s model, size and finish, and isn\'t upscaled by itself (' + JSON.stringify({r, t}) + ')');
+      const t = await eng.evaluate(x => { const T = id => H3.S.takes.find(t => t.id===id) || {}, up = T(x.pick), root = T(up.redo && up.redo.src), s = H3.S.takes[0]; return {root:{m:root.model, w:root.w, fin:!!root.fin}, up:{m:up.model, w:up.w}, s:{m:s.model, w:s.w, vw:(H3.S.media[(s.sm || {}).vid] || {}).w, fin:!!s.fin, sm:!!s.sm}}; }, c0);
+      ok(t.s.sm && t.s.m===t.root.m && t.s.vw && t.s.w===t.s.vw && t.s.fin===t.root.fin && !r.fin && !r.src && !r.reup, '🪄 Smooth on a ✨ pick uses the original take\'s model and finish at the upscaled video\'s own size (2026-12-01), and isn\'t upscaled by itself (' + JSON.stringify({r, t}) + ')');
       await page.evaluate(x => { const c = REEL.cur(); c.takes = c.takes.filter(id => id!==x.id); delete c.meta[x.id]; c.pick = x.pick; REEL.refresh(); }, Object.assign({}, c0, {id:r.id}));
       await eng.evaluate(n => { H3.S.takes = H3.S.takes.slice(H3.S.takes.length - n); }, n1); await page.keyboard.press('Escape').catch(() => {}); await page.click('[data-close]').catch(() => {}); }
     // ⬆ (Jordan 2026-11-24: upscaling by hand only) a new option of an upscaled clip is NOT upscaled by itself; ⬆ Upscale this option makes
@@ -392,6 +392,12 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
       ok(k4._host==='http://main.test' && k5._host===ex && await page.evaluate(() => /Finishing on|Save the finished/.test(document.querySelector('#fnK4').textContent)), '📺 Finish goes to the free PC (Render busy → Main), and to the export\'s PC when both are free (' + JSON.stringify({a:k4._host, b:k5._host, ex}) + ')');
       await page.evaluate(() => { REEL.E().pcs = window.__oldPcs; });
       await page.evaluate(() => { const S = REEL.S(); delete S.k4fps; delete S.k4size; delete S.k4look; }); }
+    // 🪄 Smooth of an upscaled option smooths that upscaled video itself (Jordan 2026-12-01: "The chosen pic is an already upscaled clip. So smooth that")
+    { const take = await eng.evaluate(() => { const t = H3.S.takes.find(x => x.up && x.upStage==='done' && x.final && !x.upErr && x.smoothed && x.smoothed.filename!==x.final.filename); return t ? {id:t.id, fin:t.final.filename, sm:t.smoothed.filename} : null; });
+      const v0 = viewsF.length; const r = take ? await page.evaluate(async id => { try{ return await REEL.E().smooth({take:id, n:1}); }catch(e){ return {err:e.message}; } }, take.id) : null; await page.waitForTimeout(500);
+      const got = viewsF.slice(v0), so = r && r.ids ? await eng.evaluate(id => (H3.S.takes.find(x => x.id===id) || {}).smOf, r.ids[0]) : null;
+      ok(take && r && !r.err && got.includes(take.fin) && !got.includes(take.sm) && so===take.id, '🪄 Smooth of an upscaled option loads its upscaled video, not the one it was upscaled from (' + JSON.stringify({take, r, got, so}) + ')');
+      if(r && r.ids) await page.evaluate(ids => { const E = REEL.E(); ids.forEach(id => E.stop(id)); }, r.ids); }
     // 🪄 Smooth when the clip's PC (Render) is off and can't be reached: another PC that's online hands over the same file (shared Dropbox)
     { const x = await page.evaluate(async () => { const E = REEL.E(), F = document.querySelector('iframe[src*="engine=1"]').contentWindow, H = F.H3, take = REEL.clips()[0].pick;
         if(!H.S.pcs.some(p => p.url==='http://main.test')) H.S.pcs.push({name:'Main', url:'http://main.test', on:true, speed:1});
