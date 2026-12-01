@@ -204,3 +204,18 @@ Jordan: "an extensive bug fix pass on Reels … a code cleaning and optimization
   every reel, as the sender does.
 - Tidy: unused `firstUp` and a stray variable gone; picked pictures reuse one preview link; 📲 save links let go of the video after a minute.
 - Test: `tests/t_bugpass.js` (port 8069).
+
+## ▶ Runs on every reel + tidy Run it all (2026-12-01, build 2026-12-01-9)
+Jordan 2026-12-01: "Yes" (make runs keep going on every reel), then: "final render … creates a lot of shots that I don't quite know what to
+do with. Can we have the final render have its files hidden … and have just a total progress bar so I can see how long it has, what stage
+it's at, and if it's canceled or something goes wrong I don't have all these extra videos".
+- Every reel, open or not: ▶ Run it all, 🎭 face passes, 🧵 seams, 🔁 loop, 🧵 blends and 🔗 keep going tick for every reel, the open one
+  first (`eachReel` / `allReels`), with the reel passed in (`pipeTick(r)`, `seamTick(r)`, `send(…, r)`, `finSend(…, r)`, `expGo(r)`, …).
+  A background reel's export / 📺 finish is polled from its run tick (`expPoll1`, `k4Poll1`). 🌙 counts work on any reel (`reelBusy`).
+  The "⏸ waits while another reel is open" toast is gone.
+- Run it all keeps its in-between videos to itself: `P.base` = the reel when it started, `runMade` = the options it sent. While it runs
+  those aren't shown under the clips, and one bar over the options (`#runBox`, `drawRun`) shows the step, overall % (steps weighted by
+  rough length, `RUN_W`) and a rough time left, with ■ Stop (tap twice). Finished: each clip keeps its final version picked and the in-between
+  ones go into its 🗂 Archive. ■ Stopped or failed: everything it made is stopped and deleted (`runTidy` → `stopForget`, files too) and
+  each clip goes back to the option it had.
+- Test: `tests/t_runtidy.js` (port 8070); `t_bugpass` now checks a run finishing with another reel open.
