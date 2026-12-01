@@ -150,6 +150,8 @@ is switched off goes to a PC that's on, from its first part (engine `offMove`; �
 Test: `tests/t_pcoff.js`.
 
 ## 🏭 Split the work (Jordan 2026-11-30, her drawings)
+**Switched off 2026-12-01 (build 2026-12-01-6)** at Jordan's ask ("I'm not sure if the split is actually working. Could we roll back part 1 and part 2"): engine `ROLES_OFF` and Reel `LINE_OFF` are on unless localStorage `reel_split` = `'1'` (the tests set it). The ⚙ Split the work switch is hidden; Run it all goes step by step and every job goes to whichever PC is less busy, as before.
+
 "I want to make it so that Render is always working on final render work and Main is always freed up for user inputed renders."
 ⚙ › 🏭 Split the work (on by default with two PCs) and *Final passes go to* (Render by default). Engine `rolesOn / finUrl / userUrl / finJob / roleUrl / roleSweep`, API `E.roles()`, `E.setRoles({on, fin})`.
 - Final-pass work (🪄 smooth, ✨ / ⬆ passes, 🎭 faces, 🧵 seams, ⛓ joins, 🎨 grades, 🔊) is sent to the finishing PC; her renders (✍, ➕, ⇿, ↻…) to the other. A PC that's off or can't run it hands it over. 📺 Finish prefers the finishing PC on a tie.
