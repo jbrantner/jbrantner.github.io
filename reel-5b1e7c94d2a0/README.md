@@ -170,4 +170,5 @@ Test: `tests/t_pcoff.js`.
 - 🪄 Smooth / 🔁 loop of a ✨ pick borrowed that take's model, steps and size, and the next Reel render kept them (PIKA only at 8 steps). Engine `lookNow`/`lookBack` puts the look back after the job is sent.
 - ✨ Upscale with defaults to MiniMax (vanilla) and is switched to it once for everyone (`S.upHmMx`, build 2026-12-01-2; Jordan: "I will always want Minimax vanilla to be the final upscale model").
 - ▶ Run it all uses each clip's picked option as it is, even an upscaled one (build 2026-12-01-4; Jordan: "I need it to use the chosen clip"; build -3 had gone back to the option before its ✨, undone).
+- 🪄 Smooth of a finished ✨ option smooths that upscaled video itself at its own size (engine `toSmooth(..., upd)`), not the 640 video it was upscaled from; the smoothed take remembers it (`smOf`), and the ✨ after it keeps that ✨'s look (anime/live upscaler) and boost LoRAs on/off (build 2026-12-01-5; checked on the PCs: clip 1's smoothing had loaded the raw dckf render and its ✨ used the realism recipe).
 - Test: the 🏭 and ■ checks in `tests/t_reel.js`.
