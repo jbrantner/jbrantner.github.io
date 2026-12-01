@@ -85,12 +85,12 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   await page.evaluate(() => { const S = REEL.S(); S.reels.push({id:'rB', name:'Other reel', clips:[], cur:0, t:Date.now()}); document.querySelector('#reelBtn').click(); });
   await page.waitForTimeout(200); await page.click('[data-open="rB"]'); await page.waitForTimeout(300);
   const said = await page.evaluate(() => [...document.querySelectorAll('.toast')].map(d => d.textContent).join(' | '));
-  ok(/⏸ ▶ Run it all on .* waits while another reel is open/.test(said), 'opening another reel mid-run says the run waits (' + said.slice(0, 160) + ')');
-  await page.waitForTimeout(4500);
+  ok(!/⏸/.test(said), 'opening another reel mid-run no longer pauses it (' + said.slice(0, 160) + ')');
+  // (Jordan 2026-12-01: runs keep going on every reel) the run finishes while the other reel is the open one
+  await page.waitForFunction(a => { const r = REEL.S().reels.find(x => x.id===a); return REEL.R().id==='rB' && r.pipe && r.pipe.state!=='run'; }, A, {timeout:25000}).catch(() => {});
+  const st = await page.evaluate(a => { const r = REEL.S().reels.find(x => x.id===a); return {open:REEL.R().id, pipe:r.pipe && r.pipe.state, exp:r.exp && r.exp.state}; }, A);
+  ok(st.open==='rB' && st.pipe==='done' && st.exp==='done', '⬇ ▶ Run it all and its export finish while another reel is open (' + JSON.stringify(st) + ')');
   await page.evaluate(a => { REEL.S().open = a; REEL.refresh(); }, A);
-  await page.waitForFunction(() => REEL.R().pipe && REEL.R().pipe.state!=='run', null, {timeout:20000}).catch(() => {});
-  const st = await page.evaluate(() => ({pipe:REEL.R().pipe && REEL.R().pipe.state, exp:REEL.R().exp && REEL.R().exp.state}));
-  ok(st.pipe==='done' && st.exp==='done', '⬇ the export picks up again when the reel is open again, and ▶ Run it all finishes (' + JSON.stringify(st) + ')');
   // ⬇ the export's progress also picks up after a reload (the 🎬 sheet polls it again)
   await page.evaluate(() => { const r = REEL.R(); r.exp = {id:'ex1', pc:'http://render.test', state:'working', done:0, total:0}; delete r.pipe; });
   await page.evaluate(() => REEL.flushUndo()); EXPN = 0;
