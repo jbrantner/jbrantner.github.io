@@ -219,3 +219,17 @@ it's at, and if it's canceled or something goes wrong I don't have all these ext
   ones go into its 🗂 Archive. ■ Stopped or failed: everything it made is stopped and deleted (`runTidy` → `stopForget`, files too) and
   each clip goes back to the option it had.
 - Test: `tests/t_runtidy.js` (port 8070); `t_bugpass` now checks a run finishing with another reel open.
+
+## ↻ Run it all retries a step (build 2026-12-01-10)
+Jordan 2026-12-01: "it should delete everything, but do the usual retry so it doesn't get to the last stage and fail and then delete all the
+progress". A step that goes wrong (couldn't send, ⬇ export or 📺 finish failed, …) is sent again from its start after 1 minute, then
+3 minutes (`RUN_TRIES` = 3, `P.tries[step]`, `P.wait`, `runRedo`). Only a third failure of the same step stops the run and deletes what it
+made. Steps already done stay done. Test: `t_runtidy.js` checks 4 and 5.
+
+## 🗜 Packed saves (build 2026-12-01-11)
+Jordan 2026-12-01 got "H3 Deck's own save space in Safari is full". Safari gives the whole site (Reel, its engine, H3 Deck, Render
+Deck) about 5 MB of localStorage, and the engine's save (`h3reel_engine`) inside Reel had filled it. `LZ` (inline in Reel, the engine
+and keys/) packs a save over 20,000 characters: LZW over its UTF-8 bytes, one code per character, skipping surrogates. That makes it
+about 5-15 times smaller. `LZ.get` unpacks anything starting with `\u0001lz1` and reads everything else as it is, so old saves still load.
+Packed keys: `h3reel`, `h3reel_th`, `h3reel_face`, and `h3reel_engine` (engine mode only). `h3deck` stays plain because Film and Touch-up
+read it. Inside Reel, only the Reel toast shows now. Test: `tests/t_lz.js` (port 8071).

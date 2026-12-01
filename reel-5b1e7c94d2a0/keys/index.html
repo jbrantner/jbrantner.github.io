@@ -160,7 +160,26 @@ window.ReelToast = (t, ms) => { if(/settings are back in the form|Its settings/i
 
 // ---------- state ----------
 const RID = new URLSearchParams(location.search).get('reel');
-const reels = () => { try{ return JSON.parse(localStorage.getItem(RKEY) || '{}') || {}; }catch(e){ return {}; } };
+// 🗜 (2026-12-01, Jordan's "save space in Safari is full"): Safari gives the whole site about 5 MB of this kind of save, shared by Reel, its
+// engine, H3 Deck and Render Deck. A big save is packed (LZW over its UTF-8 bytes, one code per character, about 3-5 times smaller); one that
+// starts with the tag is unpacked when read, anything else is read as it is, so older saves and other apps' saves read as before.
+const LZ = (() => { const TAG = '\u0001lz1', MAX = 0xF7B0, ch = k => k < 0xD7C0 ? k + 0x40 : k + 0x840, un = c => c < 0xD800 ? c - 0x40 : c - 0x840;
+  function pack(s){ const b = new TextEncoder().encode(s), out = []; let D = new Map(), next = 256, p = -1;
+    for(let i = 0; i < b.length; i++){ const c = b[i]; if(p < 0){ p = c; continue; } const k = p * 256 + c, v = D.get(k); if(v!==undefined){ p = v; continue; }
+      out.push(ch(p)); if(next < MAX) D.set(k, next++); p = c; }
+    if(p >= 0) out.push(ch(p)); let r = TAG; for(let i = 0; i < out.length; i += 8192) r += String.fromCharCode.apply(null, out.slice(i, i + 8192)); return r; }
+  function unpack(s){ const pre = new Int32Array(MAX), byt = new Uint8Array(MAX), fst = new Uint8Array(MAX), len = new Int32Array(MAX);
+    for(let i = 0; i < 256; i++){ pre[i] = -1; byt[i] = i; fst[i] = i; len[i] = 1; }
+    let next = 256, prev = -1, o = 0, buf = new Uint8Array(Math.max(1024, s.length * 4));
+    for(let i = TAG.length; i < s.length; i++){ const code = un(s.charCodeAt(i));
+      if(prev >= 0 && next < MAX){ pre[next] = prev; fst[next] = fst[prev]; len[next] = len[prev] + 1; byt[next] = code < next ? fst[code] : fst[prev]; next++; }
+      const L = len[code]; if(o + L > buf.length){ const nb = new Uint8Array(Math.max(buf.length * 2, o + L)); nb.set(buf); buf = nb; }
+      for(let j = L - 1, c = code; j >= 0; j--){ buf[o + j] = byt[c]; c = pre[c]; } o += L; prev = code; }
+    return new TextDecoder().decode(buf.subarray(0, o)); }
+  const get = k => { const v = localStorage.getItem(k); return v && v.startsWith(TAG) ? unpack(v) : v; };
+  const set = (k, s) => { let v = s; if(s.length > 20000){ const z = pack(s); if(z.length < s.length) v = z; } localStorage.setItem(k, v); };
+  return {pack, unpack, get, set, TAG}; })();
+const reels = () => { try{ return JSON.parse(LZ.get(RKEY) || '{}') || {}; }catch(e){ return {}; } };
 const RS = reels(), REEL = (RS.reels || []).find(r => r.id===(RID || RS.open)) || null;
 // Phase 2's save lives in the phone's IndexedDB, not localStorage (Jordan 2026-11-25 "phone space error"): localStorage is ~5 MB
 // shared with Render Deck, H3 Deck and Reel, and keyframe masks/thumbnails filled it. The old localStorage copy moves over once and is removed.
@@ -639,7 +658,7 @@ async function finGo(){ const btn = $('#fGo'), st = stretches(), note = t => { i
     if(SEND() + 1 / FPS - at > 0.5 / FPS) nr.clips.push(...gapClips(at, SEND() + 1 / FPS));
     if(!sent) throw new Error('nothing could be sent');
     if(nr.clips[0]) nr.clips[0].kind = nr.clips[0].kind || 'new';
-    const S0 = reels(); S0.reels = S0.reels || []; S0.reels.push(nr); S0.open = nr.id; localStorage.setItem(RKEY, JSON.stringify(S0)); P.out = nr.id; save();
+    const S0 = reels(); S0.reels = S0.reels || []; S0.reels.push(nr); S0.open = nr.id; LZ.set(RKEY, JSON.stringify(S0)); P.out = nr.id; save();
     note(''); $('#sheet').hidden = true; toast('🎬 ' + sent + ' of ' + st.length + ' chunks sent. Opening the new reel…', 4000); Promise.all([saveNow(), new Promise(r => setTimeout(r, 1500))]).then(() => { location.href = '../'; }); }
   catch(e){ note('⚠ ' + e.message); btn.disabled = false; } }
 

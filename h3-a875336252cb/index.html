@@ -500,12 +500,31 @@ if(WORKER && !/[?&]deck=1/.test(location.search)){ const rt = f => { try{ const 
 if(WORKER){ try{ const x = new XMLHttpRequest(); x.open('GET', location.origin + '/userdata/h3deck_run.json?t=' + Date.now(), false); x.send();
   if(x.status===200){ const j = JSON.parse(x.responseText); localStorage.clear(); if(j.deck) localStorage.setItem(KEY, JSON.stringify(j.deck)); if(j.edit) localStorage.setItem('h3edit', JSON.stringify(j.edit)); } }catch(e){} }
 const DEFAULT_PCS = [{name:'Render', url:'https://jordo-desktop.tailadee9a.ts.net', on:true, speed:1}, {name:'Main', url:'https://jordo-main.tailadee9a.ts.net', on:true, speed:1.26}];
+// 🗜 (2026-12-01, Jordan's "save space in Safari is full"): Safari gives the whole site about 5 MB of this kind of save, shared by Reel, its
+// engine, H3 Deck and Render Deck. A big save is packed (LZW over its UTF-8 bytes, one code per character, about 3-5 times smaller); one that
+// starts with the tag is unpacked when read, anything else is read as it is, so older saves and other apps' saves read as before.
+const LZ = (() => { const TAG = '\u0001lz1', MAX = 0xF7B0, ch = k => k < 0xD7C0 ? k + 0x40 : k + 0x840, un = c => c < 0xD800 ? c - 0x40 : c - 0x840;
+  function pack(s){ const b = new TextEncoder().encode(s), out = []; let D = new Map(), next = 256, p = -1;
+    for(let i = 0; i < b.length; i++){ const c = b[i]; if(p < 0){ p = c; continue; } const k = p * 256 + c, v = D.get(k); if(v!==undefined){ p = v; continue; }
+      out.push(ch(p)); if(next < MAX) D.set(k, next++); p = c; }
+    if(p >= 0) out.push(ch(p)); let r = TAG; for(let i = 0; i < out.length; i += 8192) r += String.fromCharCode.apply(null, out.slice(i, i + 8192)); return r; }
+  function unpack(s){ const pre = new Int32Array(MAX), byt = new Uint8Array(MAX), fst = new Uint8Array(MAX), len = new Int32Array(MAX);
+    for(let i = 0; i < 256; i++){ pre[i] = -1; byt[i] = i; fst[i] = i; len[i] = 1; }
+    let next = 256, prev = -1, o = 0, buf = new Uint8Array(Math.max(1024, s.length * 4));
+    for(let i = TAG.length; i < s.length; i++){ const code = un(s.charCodeAt(i));
+      if(prev >= 0 && next < MAX){ pre[next] = prev; fst[next] = fst[prev]; len[next] = len[prev] + 1; byt[next] = code < next ? fst[code] : fst[prev]; next++; }
+      const L = len[code]; if(o + L > buf.length){ const nb = new Uint8Array(Math.max(buf.length * 2, o + L)); nb.set(buf); buf = nb; }
+      for(let j = L - 1, c = code; j >= 0; j--){ buf[o + j] = byt[c]; c = pre[c]; } o += L; prev = code; }
+    return new TextDecoder().decode(buf.subarray(0, o)); }
+  const get = k => { const v = localStorage.getItem(k); return v && v.startsWith(TAG) ? unpack(v) : v; };
+  const set = (k, s) => { let v = s; if(s.length > 20000){ const z = pack(s); if(z.length < s.length) v = z; } localStorage.setItem(k, v); };
+  return {pack, unpack, get, set, TAG}; })();
 let S = load();
 let MOCAP = {list:[], looked:[], busy:false, err:''}; // 🦴 every Mocap clip the PCs' notes list, newest first
 function F_DEF(){ return {quality:true, qstyle:'', shuffle:0, prompt:'', seconds:5, fl:false, last:false, first:null, lastImg:null, ref:false, imgs:[], vids:[], auds:[],
     model:'', turbo:true, loras:[], boost:true, nsfw:false, aspect:'16:9', mp:0.41, takes:1, where:'both', steps:'', seed:'', maxPiece:5, pieceText:{}, sm:false, smVid:null, smStart:0, smEvery:4, smSound:true, smBridge:true, smFin:false, smFinLook:'live', smSpc:true, smEase:0.5, smPunch:0, smLoop:false, smSeam:12, smUp:false, smUpX:1.5, smUpRep:'medium', smUpStr:0.8, smRefs:[], smUpRefs:true, ctl:false, ctlVid:null, follow:0.7, ctlStr:1, ctlEnd:0.75, ctl2Vid:null, ctl2Str:0.5, ctl2End:0.65, h3:true, h3Style:'', h3Sound:'', h3Music:''}; }
 function load(){
-  let s = {}; try{ s = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; }catch(e){}
+  let s = {}; try{ s = JSON.parse(LZ.get(KEY) || '{}') || {}; }catch(e){}
   if(ENGINE) engineImport(s);
   if(window.H3_PCS) s.pcs = window.H3_PCS; // tests
   // a take whose sending broke off (nothing reached ComfyUI) shows as stopped, so ↻ Try again can send it
@@ -627,8 +646,8 @@ function fixThumbs(){ const form = JSON.stringify(S.f), shown = JSON.stringify([
       shownThumb(m).then(u => { delete THUMBING[m.id]; if(u && !m.thumb){ m.thumb = u; drawAll(); try{ drawLib(); }catch(e){} } }).catch(() => { delete THUMBING[m.id]; }); } }
   for(const m of Object.values(S.media)) if(m.tc && !m.thumb && !THUMBING[m.id] && form.includes('"' + m.id + '"')){ THUMBING[m.id] = 1; if(m.remote){ remoteThumb(m); continue; }
     blobOf(m.id).then(async b => { if(!b) return; if(m.kind==='img') m.thumb = thumbOf(await imgOf(b)); else { const t = await vidThumb(b); if(t) m.thumb = t.url; } if(m.thumb){ delete m.tc; save(); drawInputs(); } }).catch(() => {}); } }
-function saveNow(){ if(ADOPTING) return; S.tsav = Date.now(); const put = () => localStorage.setItem(KEY, JSON.stringify(ENGINE ? engSlim() : S, (k, v) => k==='thumb' && typeof v==='string' && v.startsWith('blob:') ? '' : v));
-  try{ put(); }catch(e){ try{ tidyMedia(true); put(); }catch(e2){ if(ENGINE){ try{ window.parent.toast("Reel's save space on this phone is full, so the newest options aren't kept on the phone. They're still kept on the PCs.", 8000); }catch(e3){} } toast("H3 Deck's own save space in Safari is full (about 5 MB; not your phone's storage), so the newest changes aren't kept. Tap Clear finished to make room.", 6000); } }
+function saveNow(){ if(ADOPTING) return; S.tsav = Date.now(); const put = () => (ENGINE ? LZ.set : (k, v) => localStorage.setItem(k, v))(KEY, JSON.stringify(ENGINE ? engSlim() : S, (k, v) => k==='thumb' && typeof v==='string' && v.startsWith('blob:') ? '' : v));
+  try{ put(); }catch(e){ try{ tidyMedia(true); put(); }catch(e2){ if(ENGINE){ try{ window.parent.toast("Reel's save space on this phone is full (Safari's ~5 MB for this site, shared with Render Deck and H3 Deck), so the newest options aren't kept on the phone. They're still kept on the PCs.", 8000); }catch(e3){} } else toast("H3 Deck's own save space in Safari is full (about 5 MB; not your phone's storage), so the newest changes aren't kept. Tap Clear finished to make room.", 6000); } }
   pushSoon(); }
 // a copy of the takes list on each PC (ComfyUI's own user files), so 🎬 H3 Film sees them even where it can't share this app's
 // storage (Jordan 2026-11-03: on iPhone each home-screen app keeps its own, so H3 Film saw nothing)

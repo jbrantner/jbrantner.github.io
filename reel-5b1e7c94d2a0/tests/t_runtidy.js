@@ -30,7 +30,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     const ch = (ty, d) => { const l = Buffer.alloc(4); l.writeUInt32BE(d.length); const td = Buffer.concat([Buffer.from(ty), d]), c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([l, td, c]); };
     const h = Buffer.alloc(13); h.writeUInt32BE(W, 0); h.writeUInt32BE(W, 4); h[8] = 8; h[9] = 0;
     return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), ch('IHDR', h), ch('IDAT', zlib.deflateSync(Buffer.concat(rows))), ch('IEND', Buffer.alloc(0))]); })();
-  const exps = [], drops = [], dels = []; let OLD = false, EXPN = 0;
+  const exps = [], drops = [], dels = []; let OLD = false, EXPN = 0, EXPFAIL = 0;
   const fake = async rt => { const u = new URL(rt.request().url()), p = u.pathname, J = o => rt.fulfill({status:200, contentType:'application/json', headers:{'Access-Control-Allow-Origin':'*'}, body:JSON.stringify(o)});
     if(p==='/system_stats') return J({devices:[]});
     // 🙂 the face finder: a 64x64 mask with the face box at x 20-35, y 4-19
@@ -44,7 +44,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     if(p==='/renderdeck/images') return J({shared:true, pc:'Output_Render', images:[]});
     if(p.startsWith('/userdata/')){ if(rt.request().method()!=='GET') sent.push({userdata:p}); return rt.request().method()==='GET' ? rt.fulfill({status:404, headers:{'Access-Control-Allow-Origin':'*'}, body:''}) : J({}); }
     if(p.startsWith('/renderdeck/h3run')){ sent.push({run:p}); return J({}); }
-    if(p==='/renderdeck/h3export'){ if(rt.request().method()==='POST'){ exps.push(Object.assign(JSON.parse(rt.request().postData()), {_host:u.origin})); EXPN = 0; return J({id:'ex1', state:'working'}); } EXPN++; return J(EXPN <= 3 ? {id:'ex1', state:'working', done:EXPN, total:10} : {id:'ex1', state:'done', done:10, total:10, file:{filename:'reel_ex1.mp4', subfolder:'H3Film/reel', type:'output'}}); }
+    if(p==='/renderdeck/h3export'){ if(rt.request().method()==='POST'){ exps.push(Object.assign(JSON.parse(rt.request().postData()), {_host:u.origin})); EXPN = 0; return J({id:'ex1', state:'working'}); } EXPN++; if(EXPFAIL && EXPN > 1){ EXPFAIL--; EXPN = 0; return J({id:'ex1', state:'failed', error:'ffmpeg went away'}); } return J(EXPN <= 3 ? {id:'ex1', state:'working', done:EXPN, total:10} : {id:'ex1', state:'done', done:10, total:10, file:{filename:'reel_ex1.mp4', subfolder:'H3Film/reel', type:'output'}}); }
     if(p==='/renderdeck/h3drop'){ drops.push(Object.assign(JSON.parse(rt.request().postData()), {_host:u.origin})); return OLD ? rt.fulfill({status:404, headers:{'Access-Control-Allow-Origin':'*'}, body:''}) : J({dropped:1}); }
     if(p==='/renderdeck/delete'){ dels.push(JSON.parse(rt.request().postData())); return J({moved:1}); }
     if(p==='/view') return rt.fulfill({status:200, contentType:'video/webm', headers:{'Access-Control-Allow-Origin':'*'}, body:fs.readFileSync(CLIP)});
@@ -105,5 +105,20 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   await page.waitForFunction(a => { const r = REEL.S().reels.find(x => x.id===a); return r.pipe.state!=='run'; }, A, {timeout:20000}).catch(() => {});
   const bg = await page.evaluate(a => { const r = REEL.S().reels.find(x => x.id===a); return {open:REEL.R().id, P:Object.assign({}, r.pipe, {base:0}), st:r.clips.map(c => c.takes.map(id => REEL.info(id).state)), state:r.pipe.state, arch:r.clips.map(c => (c.arch || []).length), box:document.querySelector('#runBox').innerHTML}; }, A);
   ok(bg.open==='rB' && bg.state==='done' && !bg.box, '▶ a run finishes while another reel is open, and its bar stays on its own reel (' + JSON.stringify(bg) + ')');
+  // 4. ↻ a step that goes wrong is tried again (Jordan 2026-12-01: "do the usual retry so it doesn't get to the last stage and fail and then
+  // delete all the progress"): the export fails twice, the third try works, and the run finishes with the clips' smoothed versions kept
+  await page.evaluate(a => { REEL.S().open = a; REEL.refresh(); }, A); EXPFAIL = 2;
+  await page.evaluate(() => { REEL.S().pipe = {sm:true, up:false, seam:false, exp:true, k4:false}; REEL.pipeStart(); });
+  const seen = new Set();
+  for(let k = 0; k < 40; k++){ await finish(); const q = await page.evaluate(() => { const P = REEL.R().pipe; P.wait = 0; return {st:P.state, sub:P.sub || '', i:P.i}; }); if(/trying this step again/.test(q.sub)) seen.add(q.sub.slice(0, 40)); if(q.st!=='run') break; await page.evaluate(() => REEL.pipeTick()); await page.waitForTimeout(700); }
+  const rt = await page.evaluate(() => { const P = REEL.R().pipe; return {state:P.state, tries:P.tries, exp:REEL.R().exp && REEL.R().exp.state, picks:REEL.clips().map(c => !!P.sm.find(x => x.id===c.pick))}; });
+  ok(rt.state==='done' && rt.exp==='done' && rt.tries && rt.tries[1]===2 && rt.picks.every(Boolean) && seen.size >= 1, '↻ the export failed twice and was tried again; the third try worked and the smoothed clips were kept (' + JSON.stringify({rt, seen:[...seen]}) + ')');
+  // 5. …and a third failure of the same step stops the run and deletes what it made
+  EXPFAIL = 9; const b5 = await page.evaluate(() => REEL.clips().map(c => c.pick));
+  await page.evaluate(() => { REEL.S().pipe = {sm:true, up:false, seam:false, exp:true, k4:false}; REEL.pipeStart(); });
+  for(let k = 0; k < 40; k++){ await finish(); const st = await page.evaluate(() => { const P = REEL.R().pipe; P.wait = 0; return P.state; }); if(st!=='run') break; await page.evaluate(() => REEL.pipeTick()); await page.waitForTimeout(700); }
+  await page.waitForTimeout(1200);
+  const f5 = await page.evaluate(() => ({state:REEL.R().pipe.state, tries:REEL.R().pipe.tries, picks:REEL.clips().map(c => c.pick)}));
+  ok(f5.state==='failed' && f5.tries[1]===3 && JSON.stringify(f5.picks)===JSON.stringify(b5), '↻ three failures of the same step: the run stops and the clips are back as they were (' + JSON.stringify(f5) + ')');
   await br.close(); srv.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);
 })();

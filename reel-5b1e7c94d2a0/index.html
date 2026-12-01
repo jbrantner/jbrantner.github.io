@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="reel-build" content="2026-12-01-9">
+<meta name="reel-build" content="2026-12-01-11">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#111217">
@@ -290,16 +290,35 @@ window.ReelToast = (t, ms) => { if(/settings are back in the form|Its settings/i
 // 🌙 the copy Render carried on with while the phone was away (see 🌙 below), taken over before anything is read
 try{ const u = sessionStorage.getItem('reel_adopt'); if(u){ sessionStorage.removeItem('reel_adopt'); const x = new XMLHttpRequest(); x.open('GET', u + '/userdata/h3reel_run.json?t=' + Date.now(), false); x.send();
   if(x.status===200){ const j = JSON.parse(x.responseText); for(const k of ['h3reel', 'h3reel_engine', 'h3reel_face']) if(j.ls && typeof j.ls[k]==='string') try{ localStorage.setItem(k, j.ls[k]); }catch(e){} sessionStorage.setItem('reel_adopted', '1'); } } }catch(e){}
-function load(){ let s = {}; try{ s = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; }catch(e){}
+// 🗜 (2026-12-01, Jordan's "save space in Safari is full"): Safari gives the whole site about 5 MB of this kind of save, shared by Reel, its
+// engine, H3 Deck and Render Deck. A big save is packed (LZW over its UTF-8 bytes, one code per character, about 3-5 times smaller); one that
+// starts with the tag is unpacked when read, anything else is read as it is, so older saves and other apps' saves read as before.
+const LZ = (() => { const TAG = '\u0001lz1', MAX = 0xF7B0, ch = k => k < 0xD7C0 ? k + 0x40 : k + 0x840, un = c => c < 0xD800 ? c - 0x40 : c - 0x840;
+  function pack(s){ const b = new TextEncoder().encode(s), out = []; let D = new Map(), next = 256, p = -1;
+    for(let i = 0; i < b.length; i++){ const c = b[i]; if(p < 0){ p = c; continue; } const k = p * 256 + c, v = D.get(k); if(v!==undefined){ p = v; continue; }
+      out.push(ch(p)); if(next < MAX) D.set(k, next++); p = c; }
+    if(p >= 0) out.push(ch(p)); let r = TAG; for(let i = 0; i < out.length; i += 8192) r += String.fromCharCode.apply(null, out.slice(i, i + 8192)); return r; }
+  function unpack(s){ const pre = new Int32Array(MAX), byt = new Uint8Array(MAX), fst = new Uint8Array(MAX), len = new Int32Array(MAX);
+    for(let i = 0; i < 256; i++){ pre[i] = -1; byt[i] = i; fst[i] = i; len[i] = 1; }
+    let next = 256, prev = -1, o = 0, buf = new Uint8Array(Math.max(1024, s.length * 4));
+    for(let i = TAG.length; i < s.length; i++){ const code = un(s.charCodeAt(i));
+      if(prev >= 0 && next < MAX){ pre[next] = prev; fst[next] = fst[prev]; len[next] = len[prev] + 1; byt[next] = code < next ? fst[code] : fst[prev]; next++; }
+      const L = len[code]; if(o + L > buf.length){ const nb = new Uint8Array(Math.max(buf.length * 2, o + L)); nb.set(buf); buf = nb; }
+      for(let j = L - 1, c = code; j >= 0; j--){ buf[o + j] = byt[c]; c = pre[c]; } o += L; prev = code; }
+    return new TextDecoder().decode(buf.subarray(0, o)); }
+  const get = k => { const v = localStorage.getItem(k); return v && v.startsWith(TAG) ? unpack(v) : v; };
+  const set = (k, s) => { let v = s; if(s.length > 20000){ const z = pack(s); if(z.length < s.length) v = z; } localStorage.setItem(k, v); };
+  return {pack, unpack, get, set, TAG}; })();
+function load(){ let s = {}; try{ s = JSON.parse(LZ.get(KEY) || '{}') || {}; }catch(e){}
   s.reels = s.reels || []; if(!s.reels.length) s.reels.push(newReel('Reel 1')); if(!s.reels.find(r => r.id===s.open)) s.open = s.reels[0].id;
   s.n = s.n || 2; return s; }
 function newReel(name){ return {id:uid('r'), name, clips:[], cur:0, t:Date.now()}; }
-let S = load(), TH = {}; try{ TH = JSON.parse(localStorage.getItem(THK) || '{}') || {}; }catch(e){}
+let S = load(), TH = {}; try{ TH = JSON.parse(LZ.get(THK) || '{}') || {}; }catch(e){}
 // (Jordan 2026-11-30: "I will always want Minimax vanilla to be the final upscale model") ✨ Upscale with starts on MiniMax, once for everyone
 if(!S.upHmMx){ S.upHm = 'minimax'; S.upHmMx = 1; }
-let saveT = 0; const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { stampReels(); const j = JSON.stringify(S); try{ localStorage.setItem(KEY, j); }catch(e){
+let saveT = 0; const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { stampReels(); const j = JSON.stringify(S); try{ LZ.set(KEY, j); }catch(e){
     // (the reels come first: the saved preview pictures share the phone's space, so they go and it tries again; they're made again when needed)
-    try{ localStorage.removeItem(THK); localStorage.setItem(KEY, j); }catch(e2){ toast("Couldn't save: the phone's space for this app is full. Your reels are still kept on the PCs.", 6000); } } pushReelsSoon(); }, 120); };
+    try{ localStorage.removeItem(THK); LZ.set(KEY, j); }catch(e2){ toast("Couldn't save on the phone: Safari's save space for this site (about 5 MB, shared with Render Deck and H3 Deck) is full. Your reels are still kept on the PCs.", 8000); } } pushReelsSoon(); }, 120); };
 // 🛟 the reels get a copy on each PC too, like H3 Deck's (Jordan 2026-11-22: "This doesn't happen on render deck H3 how do we keep it from happening on Reel?"):
 // the phone can lose a site's saved data, so the reels (clips, options, picks, trims) are kept in ComfyUI's user files (h3reel_reels.json)
 // and brought back when Reel opens without them. Nothing is sent before Reel has looked for a copy, so an empty phone never writes over a good one.
@@ -346,7 +365,7 @@ function stampReels(){ for(const r of S.reels){ const sig = JSON.stringify(r, (k
 // preview pictures: at most about 1.5 MB kept (newest), so they never crowd out the reels themselves
 const saveTh = () => { let ks = Object.keys(TH); if(ks.length > 500) ks.slice(0, ks.length - 500).forEach(k => delete TH[k]);
   let j = JSON.stringify(TH); while(j.length > 1.5e6 && (ks = Object.keys(TH)).length){ ks.slice(0, Math.ceil(ks.length / 4)).forEach(k => delete TH[k]); j = JSON.stringify(TH); }
-  try{ localStorage.setItem(THK, j); }catch(e){ try{ localStorage.removeItem(THK); }catch(e2){} } };
+  try{ LZ.set(THK, j); }catch(e){ try{ localStorage.removeItem(THK); }catch(e2){} } };
 const R = () => S.reels.find(r => r.id===S.open);
 const clips = () => R().clips;
 const curI = () => clamp(R().cur || 0, 0, Math.max(0, clips().length - 1));
@@ -454,9 +473,9 @@ $('#tabs').onclick = e => { const b = e.target.closest('[data-tab]'); if(b) setT
 const PICS = {}; // media id -> picture link (from the phone's copy)
 // 🙂 character thumbnails centred on the face (Jordan 2026-11-20): the engine finds the face on a PC once per picture, and a square
 // around it is kept here (h3reel_face). Until then, or with no face found, the picture shows from its top part.
-const FACEK = 'h3reel_face'; let FACE = {}; try{ FACE = JSON.parse(localStorage.getItem(FACEK) || '{}') || {}; }catch(e){}
+const FACEK = 'h3reel_face'; let FACE = {}; try{ FACE = JSON.parse(LZ.get(FACEK) || '{}') || {}; }catch(e){}
 const FTRY = {};
-function faceSave(){ try{ localStorage.setItem(FACEK, JSON.stringify(FACE)); }catch(e){} }
+function faceSave(){ try{ LZ.set(FACEK, JSON.stringify(FACE)); }catch(e){} }
 async function faceCrop(id, thumb){ if(FTRY[id] || !E || !E.faceBox) return; FTRY[id] = 1;
   const b = await E.faceBox(id).catch(() => undefined);
   if(b===undefined){ setTimeout(() => { delete FTRY[id]; }, 30000); return; }
@@ -1665,9 +1684,24 @@ async function lineTick(r, P, off, fail, next){ const seam = P.steps[P.i]==='lin
   if(Object.values(L.ups).some(id => id && !/done|failed|gone/.test(info(id).state))){ save(); return; }
   if(L.seam && r.seam && r.seam.line && r.seam.state==='A'){ save(); return; }
   if(L.kept) P.note = L.kept + ' clip' + (L.kept===1 ? '' : 's') + ' kept the unsmoothed version'; VSIG = ''; refresh(); next(); }
-async function pipeTick(r0){ if(PIPEB || !E || !READY) return; const r = r0 || R(), P = r && r.pipe; if(!pipeRun(r)) return; PIPEB = true;
+const RUN_TRIES = 3;
+// a step sent again from its start (what it had sent that's still on a PC is stopped first; its finished options stay until the run ends)
+function runRedo(r, P, k){ const stop = id => { if(id && info(id).state==='working'){ try{ E.stop(id); }catch(e){} } };
+  if(k==='sm'){ (P.sm || []).forEach(x => stop(x.id)); delete P.sm; }
+  else if(k==='line' || k==='line+'){ if(P.L){ P.L.sm.forEach(x => stop(x.id)); Object.values(P.L.ups || {}).forEach(stop); } delete P.L; }
+  else if(k==='up'){ (P.made || []).forEach(stop); P.upSent = false; }
+  else if(k==='seam'){ P.seamSent = false; if(r.seam && P.seamOwn) r.seam = null; }
+  else if(k==='exp'){ P.expSent = false; delete r.exp; }
+  else if(k==='k4'){ P.k4Sent = false; delete r.k4; } }
+async function pipeTick(r0){ if(PIPEB || !E || !READY) return; const r = r0 || R(), P = r && r.pipe; if(!pipeRun(r)) return; if(P.wait && Date.now() < P.wait) return; PIPEB = true;
   const off = () => P.state!=='run' || r.pipe!==P; // (■ stopped while this tick was waiting on a PC)
-  const fail = e => { if(off()) return; P.err = e; pipeStop(r, e).then(() => toast('⚠ Run it all' + onReel(r) + ': ' + e + (P.base ? '. The videos it had made were removed, so the clips are as they were.' : ''), 8000)); },
+  // ↻ (Jordan 2026-12-01: "it should delete everything, but do the usual retry so it doesn't get to the last stage and fail and then delete
+  // all the progress"): a step that goes wrong is tried again from the start of that step, after 1 then 3 minutes; only a third failure of the
+  // same step stops the run (and deletes what it made). The steps before it stay done. (Single jobs inside a step already retry on their own.)
+  const fail = e => { if(off()) return; const T = P.tries = P.tries || {}, n = T[P.i] = (T[P.i] || 0) + 1;
+      if(n < RUN_TRIES){ const k = P.steps[P.i]; runRedo(r, P, k); P.wait = Date.now() + (n===1 ? 60000 : 180000); P.sub = '↻ trying this step again (' + (n + 1) + ' of ' + RUN_TRIES + '): ' + e; P.lastErr = e; save();
+        toast('↻ Run it all' + onReel(r) + ': ' + e + '. Trying that step again in ' + (n===1 ? 'a minute' : '3 minutes') + '.', 7000); return; }
+      P.err = e; pipeStop(r, e).then(() => toast('⚠ Run it all' + onReel(r) + ': ' + e + (P.base ? '. The videos it had made were removed, so the clips are as they were.' : ''), 8000)); },
     next = () => { if(off()) return; P.i++; P.sub = ''; P.ts = Date.now(); if(P.i >= P.steps.length){ P.state = 'done'; runTidy(r, P, true); toast('✓ Run it all finished' + onReel(r), 6000); } save(); };
   try{ const k = P.steps[P.i];
     if(k==='line' || k==='line+'){ await lineTick(r, P, off, fail, next); return; }
@@ -1750,7 +1784,7 @@ const PHASE2 = /[?&]p2=1\b/.test(location.search);
 if(!PHASE2) $('#p2Btn').hidden = true;
 // 🔑 Phase 2 (Jordan 2026-11-24): the reel as one video with keyframes, on its own page (keys/), same storage and engine
 function phase2(){ const cs = clips(); if(!cs.length){ toast('Make some clips first'); return; } if(cs.some(c => !doneOf(c.pick))){ toast('Every clip needs a finished option picked before Phase 2'); return; }
-  if(ALL) stopAll(); clearTimeout(saveT); stampReels(); try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){} location.href = 'keys/?reel=' + encodeURIComponent(R().id); }
+  if(ALL) stopAll(); clearTimeout(saveT); stampReels(); try{ LZ.set(KEY, JSON.stringify(S)); }catch(e){} location.href = 'keys/?reel=' + encodeURIComponent(R().id); }
 $('#p2Btn').onclick = e => { e.stopPropagation(); phase2(); };
 document.addEventListener('click', e => { if(e.target.closest('[data-p2]')) phase2(); });
 // ⬆ Upscale this option (Jordan 2026-11-24: "the option to just upscale a take individually and have multiple upscales like a batch so I can
@@ -1963,7 +1997,7 @@ async function expGo(r){ const r0 = r || R(), cs = r0.clips; let at = 0, W = 0, 
   catch(e){ toast('Export: ' + e.message, 6000); } }
 let EXPT = 0, EXPB = null, EXPB0 = false;
 async function expPoll(){ clearTimeout(EXPT); EXPT = 0; if(EXPB0) return; const r = R(), x = r && r.exp; if(!x || x.state!=='working') return; EXPB0 = true;
-  try{ await expPoll1(r); if(R()===r) expDraw0(); }
+  try{ await expPoll1(r); if(R()===r){ if(x.state==='working') expDraw0(); else expDraw(); } } // (done: 📺 Finish below wakes up too)
   finally{ EXPB0 = false; } if(x.state==='working' && R()===r) EXPT = setTimeout(expPoll, 1500); }
 // one look at how a reel's export is doing (the open reel polls every 1.5 s; the others from their ▶ Run it all tick)
 async function expPoll1(r){ const x = r && r.exp; if(!x || x.state!=='working') return;
@@ -2324,7 +2358,7 @@ function reelWork(){ let w = false; try{ w = !!(E && E.work && E.work()); }catch
 function reelBusy(r){ return ufxBusy(r) || pipeRun(r) || !!r.chain || !!(r.seam && !/done|failed/.test(r.seam.state || '')) || !!(r.loopR && r.loopR.state==='run') || (r.pairs || []).some(x => x.state==='run') || S.reels.some(x => (x.clips || []).some(c => Object.values(c.meta || {}).some(m => m && m.upAfter && !m.upAfter.sent))); }
 async function rpost(u, body, ms){ try{ const c = new AbortController(), tm = setTimeout(() => c.abort(), ms || 8000); const r = await fetch(u, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body), signal:c.signal}); clearTimeout(tm); return r.ok ? await r.json().catch(() => ({})) : null; }catch(e){ return null; } }
 // everything the other copy needs, as this copy has it now
-function runLs(){ clearTimeout(saveT); stampReels(); try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){} try{ eng.contentWindow.H3.saveNow(); }catch(e){}
+function runLs(){ clearTimeout(saveT); stampReels(); try{ LZ.set(KEY, JSON.stringify(S)); }catch(e){} try{ eng.contentWindow.H3.saveNow(); }catch(e){}
   const ls = {}; for(const k of [KEY, 'h3reel_engine', 'h3deck', FACEK]){ const v = localStorage.getItem(k); if(v!=null) ls[k] = v; } return ls; }
 async function pushRun(by, force){ const u = runHost(); if(!u) return false; const ls = runLs(), sig = JSON.stringify(ls); if(!force && sig===RUNSIG) return true;
   try{ const r = await fetch(u + RUNF + '?overwrite=true', {method:'POST', headers:{'Content-Type':'text/plain'}, body:JSON.stringify({v:1, t:Date.now(), by, ls})}); if(r.ok) RUNSIG = sig; return r.ok; }catch(e){ return false; } }
@@ -2348,6 +2382,6 @@ else if(!LAB){ // the phone
     if(j && j.by==='worker' && +j.t > HIDE_AT && j.ls && j.ls[KEY]){ try{ sessionStorage.setItem('reel_adopt', u); }catch(e){} location.reload(); return; }
     holdAll(false); RUNOK = !!await rpost(u + '/renderdeck/h3run/beat', {who:'phone', want:reelWork(), farm:u}); }); }
 if((() => { try{ const a = sessionStorage.getItem('reel_adopted'); sessionStorage.removeItem('reel_adopted'); return a; }catch(e){ return null; } })()) setTimeout(() => toast('🌙 Picked up where Render left off', 5000), 1500);
-window.REEL = {send, eOne, runMade, runFrac, runTidy, expWhy, k4Poll, k4Stop, pipeTick, pipeStart, pipeStop, pipeBusy, pipeBusy0:() => PIPEB, finSend, expGo, k4Go, castOf:() => castOf(), folders, mergeReels, modeArgs, inOf, reelWork, gradeSheet, pushRun, holdAll, RHOLD:() => RHOLD, seamTick, seamStart, pairTick, upAfterTick, loopReel, loopTick, seamGroups, setTab, S:() => S, R, cur, clips, go, info:id => info(id), redoPlan, addClip, refresh, E:() => E, TH:() => TH, addTakes, reup:reupTick, isUp, saveTh, flushUndo, chainTick, ufxTick, ufxFaces, faceAssign, faceWho, fapi};
+window.REEL = {send, eOne, save, LZ, runMade, runFrac, runTidy, expWhy, k4Poll, k4Stop, pipeTick, pipeStart, pipeStop, pipeBusy, pipeBusy0:() => PIPEB, finSend, expGo, k4Go, castOf:() => castOf(), folders, mergeReels, modeArgs, inOf, reelWork, gradeSheet, pushRun, holdAll, RHOLD:() => RHOLD, seamTick, seamStart, pairTick, upAfterTick, loopReel, loopTick, seamGroups, setTab, S:() => S, R, cur, clips, go, info:id => info(id), redoPlan, addClip, refresh, E:() => E, TH:() => TH, addTakes, reup:reupTick, isUp, saveTh, flushUndo, chainTick, ufxTick, ufxFaces, faceAssign, faceWho, fapi};
 </script>
 </body></html>

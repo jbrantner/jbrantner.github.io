@@ -5,6 +5,8 @@ const { chromium } = require('playwright');
 const path = require('path'), http = require('http'), fs = require('fs');
 const R = 'http://render.test', CLIP = process.env.CLIP;
 if(!CLIP || !fs.existsSync(CLIP)){ console.log('set CLIP to a short video'); process.exit(2); }
+// (saves over 20,000 characters are packed since build 2026-12-01-11: unpacked with Reel's own LZ)
+const unz = v => { if(!v || !v.startsWith('\u0001lz1')) return v; const src = require('fs').readFileSync(require('path').join(__dirname, '..', 'index.html'), 'utf8'); const m = src.match(/const LZ = \(\(\) => \{[\s\S]*?return \{pack, unpack, get, set, TAG\}; \}\)\(\);/); return new Function(m[0] + '; return LZ;')().unpack(v); };
 let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if(!c) fails++; };
 const SCHEMA = {
   UNETLoader:{input:{required:{unet_name:[['DaSiWa-MiniMaxH3-Hybrid-Turbo-V2.safetensors', 'DaSiWa-MiniMaxH3-Hybrid-V2.safetensors', 'minimax_h3_ref2va_pruned_int8_convrot.safetensors', 'singularityV2X10eros_prismPIKA.safetensors']], weight_dtype:[['default']]}}},
@@ -83,7 +85,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   await page.evaluate(() => { Object.defineProperty(document, 'hidden', {configurable:true, get:() => true}); document.dispatchEvent(new Event('visibilitychange')); });
   await page.waitForTimeout(1500);
   const run = UD['h3reel_run.json'] && JSON.parse(UD['h3reel_run.json']);
-  ok(run && run.by==='phone' && run.ls && run.ls.h3reel && run.ls.h3reel_engine && run.ls.h3deck && JSON.parse(run.ls.h3reel_engine).takes.some(t => t.id===id), 'going away, the phone leaves Render a copy of the reels, the takes and the Library');
+  ok(run && run.by==='phone' && run.ls && run.ls.h3reel && run.ls.h3reel_engine && run.ls.h3deck && JSON.parse(unz(run.ls.h3reel_engine)).takes.some(t => t.id===id), 'going away, the phone leaves Render a copy of the reels, the takes and the Library');
   ok(beats.some(b => b.who==='phone' && b.away && b.want), 'and says it is going away with work left');
   ok(await page.evaluate(() => REEL.RHOLD()) && await eng.evaluate(() => H3.HOLD_()), 'the phone holds (Reel and its engine) while it is away');
   // Render's hidden copy
@@ -108,7 +110,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   // the phone comes back: the hidden copy is told to stop, saves and says bye
   RUN.go = false; await wp.waitForTimeout(6500);
   const run2 = UD['h3reel_run.json'] && JSON.parse(UD['h3reel_run.json']);
-  ok(byes.length===1 && run2.by==='worker' && JSON.parse(run2.ls.h3reel).reels.some(r => r.name==='Changed on Render'), 'told to stop, it leaves its copy and says bye (' + JSON.stringify({byes, by:run2 && run2.by}) + ')');
+  ok(byes.length===1 && run2.by==='worker' && JSON.parse(unz(run2.ls.h3reel)).reels.some(r => r.name==='Changed on Render'), 'told to stop, it leaves its copy and says bye (' + JSON.stringify({byes, by:run2 && run2.by}) + ')');
   await page.evaluate(() => { Object.defineProperty(document, 'hidden', {configurable:true, get:() => false}); document.dispatchEvent(new Event('visibilitychange')); });
   await page.waitForTimeout(3000);
   await page.waitForFunction(() => window.REEL && REEL.E() && REEL.E().ready(), null, {timeout:40000}); await page.waitForTimeout(1500);
