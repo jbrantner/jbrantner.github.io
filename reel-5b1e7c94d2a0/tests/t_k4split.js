@@ -62,6 +62,7 @@ const OTHER = ['ColorMatch','ConditioningSetTimestepRange','ConditioningCombine'
   await page.waitForFunction(() => window.REEL && REEL.E() && REEL.E().ready(), null, {timeout:30000});
   await page.waitForTimeout(800);
   const eng = page.frames().find(f => /engine=1/.test(f.url()));
+  await page.evaluate(() => REEL.E().setRoles({lanes:false})); // (🤝 Teamwork keeps the 📺 finish on one PC; this tests the older split with Teamwork off)
   await eng.evaluate(() => { REBAL_AT = 1e15; }); // (⇄ an idle PC taking a waiting job is H3 Deck's own, tested in t_move / t_moveup; kept out of the way here)
 
   const exp = (cuts, secs) => page.evaluate(([cuts, secs]) => { const r = REEL.R(); r.exp = {id:'e1', pc:'http://render.test', state:'done', file:{filename:'Lab_00001_.mp4', subfolder:'Output_Render/H3Film', type:'output'}, w:768, h:768, cuts, secs}; delete r.k4; }, [cuts, secs]);
