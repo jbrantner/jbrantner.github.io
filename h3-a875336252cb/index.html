@@ -4393,6 +4393,10 @@ function upGraph(t, oi, names){
 async function tickUpscale(t){
   const p = pcOf(t.pc);
   if(t.upStage==='start'){
+    // (Jordan 2026-11-30 "I hit stop but it keeps restarting") a ✨ waiting on a ✨ that was stopped (or dropped from the list by
+    // ■ Stop) stops too: it has nothing to carry on from
+    { const c0 = t.up && t.up.chain, p0 = c0 && c0.prev && S.takes.find(x => x.id===c0.prev);
+      if(c0 && c0.prev && (!p0 || (p0.cut && p0.state!=='working'))){ t.upErr = 'the clip before it was stopped, so there was nothing to carry on from'; t.cut = 1; delete t.waitPrev; t.upStage = 'done'; t.state = 'done'; save(); return; } }
     // (↻ sent again after a restart: wait for the ✨ before it to finish, its ending is what this carries on from)
     if(t.waitPrev){ const pv = t.up && t.up.chain && S.takes.find(x => x.id===t.up.chain.prev); if(pv && pv.upStage && pv.upStage!=='done' && !pv.upErr && pv.state!=='failed') return; }
     { const why = p.oi ? regenMissing(p.oi, t) : 'not reachable'; if(why){
@@ -4418,6 +4422,7 @@ async function tickUpscale(t){
       if(fl && Date.now() - (t.t0r || t.t || 0) < 15 * 60000){ let seen = true; try{ seen = (await fetch(rawView(t.pc, fl), {method:'HEAD'})).ok; }catch(e){} if(!seen) return; } }
     try{ await fetch(t.pc + '/free', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({unload_models:true, free_memory:true})}); }catch(e){}
     try{ const names = {}; if(regenRefsOn(t, p.oi)) for(const r of facesOn(t) ? t.up.faces.flatMap(f => faceRefs(t, f.n)) : upRefSet(t, p.oi)) if(!names[r.id]) names[r.id] = await upload(t.pc, r.id);
+      if(t.upStage!=='start' || !S.takes.includes(t)) return; // (■ stopped while this was being got ready: cancelTake marked it done)
       const G = upGraph(t, p.oi, names); t.upSave = G.save; t.upPid = await queueGraph(t.pc, G, lineFront(t)); t.tu = Date.now(); t.upStage = 'queued'; }catch(e){ t.upErr = e.message; upDone(t); }
     return; }
   let h = null; try{ h = (await getJ(t.pc + '/history/' + t.upPid))[t.upPid]; }catch(e){ return; }
@@ -7127,6 +7132,10 @@ if(ENGINE){
   const KEEP_ALL = 'The place, the objects and the light stay exactly as they were in the clips around it. ';
   const keepOf = (o, K) => o && o.keep===false ? '' : K;
   const LOOKS = ['model', 'turbo', 'aspect', 'mp', 'steps', 'maxPiece', 'where', 'h3', 'h3Style', 'quality', 'qstyle', 'qtext', 'boost', 'nsfw', 'negOn', 'neg', 'negScale'];
+  // (2026-12-01) 🪄 Smooth / 🔁 loop of a ✨ pick borrow the source take's model, steps and size for that job only: they're put back after,
+  // or the next Reel render kept them (fresh() carries the look keys over), e.g. PIKA only at 8 steps after ▶ Run it all smoothed ✨ clips
+  const lookNow = () => { const k = {}; LOOKS.concat(['loras', 'finOn', 'finAt']).forEach(x => { k[x] = S.f[x]===undefined ? undefined : JSON.parse(JSON.stringify(S.f[x])); }); return k; };
+  const lookBack = k => { if(k) for(const x in k){ if(k[x]===undefined) delete S.f[x]; else S.f[x] = k[x]; } };
   const fresh = () => { const k = {}; LOOKS.forEach(x => { if(S.f[x]!==undefined) k[x] = S.f[x]; }); if(k.aspect==='pic' || k.aspect==='custom') k.aspect = S.reelAspect || '16:9'; S.f = Object.assign(F_DEF(), k, deckForm() || {}, {takes:1, shuffle:0}, S.reelFin ? {finU:false, finT:S.reelFin==='tri'} : {}, S.reelAt ? {finAt:S.reelAt} : {}); }; // Reel's own finish pick wins over H3 Deck's (Jordan 2026-11-22)
   const nOf = n => Math.max(1, Math.min(4, Math.round(+n || 1)));
   // (Jordan 2026-11-29: a Balanced 2D restyle had a V of lines from her eyes to her nose) the skeleton's eye-to-nose lines got painted on as
@@ -7309,20 +7318,20 @@ if(ENGINE){
     // move frame to frame, its keyframes kept at full strength and MiniMax redraws the in-betweens. The first and last frames are always
     // pinned to themselves, so it still lines up with the clips around it. No regenerate, no loop.
     smooth:async o => { const t = deckTake(o.take); if(!t || !(t.smoothed || t.final)) return {err:'That clip has no finished video yet'};
-      fresh(); const id = await toSmooth(t, null, false, true); if(!id || !S.f.sm) return {err:"Couldn't get the clip's video from " + pcName(t.pc)};
+      fresh(); const look0 = lookNow(); const id = await toSmooth(t, null, false, true); if(!id || !S.f.sm){ lookBack(look0); return {err:"Couldn't get the clip's video from " + pcName(t.pc)}; }
       // a ✨ / ⬆ pick: smooth with its source take's model, LoRAs, steps, PIKA finish and size, not the vanilla pass model at the upscaled size
       const b0 = setsOf(t); if(b0 && b0 !== t){ Object.assign(S.f, {model:b0.model, turbo:b0.turbo, loras:lorasOf(b0).map(l => Object.assign({}, l)), steps:b0.steps || '', mp:Math.round(b0.w * b0.h / 1e4) / 100, smWH:{w:b0.w, h:b0.h}}); if(finAble(b0.model)) Object.assign(S.f, {finOn:!!b0.fin, finAt:b0.fin && b0.fin.at ? +b0.fin.at : (+S.f.finAt || 0.5)}); else S.f.finOn = false; }
       Object.assign(S.f, {smUp:false, smSpc:true, smLoop:false, smBlend:null, smBack:null, smFin:false, smPunch:+o.punch || 0});
       let R = await measureSpacing(); for(let i = 0; i < 120 && R && R.busy; i++){ await new Promise(r => setTimeout(r, 500)); R = SPC[spcKey()]; }
-      return go(o.n); },
+      try{ return await go(o.n); } finally { lookBack(look0); } },
     // 🔁 Make it loop (Reel's ✂ Edit, 2026-11-22): H3 Deck's 🔁 Make it loop on a finished clip, quiet: 🔍 the stretch that loops best,
     // halves swapped and the seam redrawn, 📐 spacing on, no regenerate; keeps the clip's model and 🔀 PIKA finish like 🪄 Smooth
     loop:async o => { const t = deckTake(o.take); if(!t || !(t.smoothed || t.final)) return {err:'That clip has no finished video yet'};
-      fresh(); const id = await toSmooth(t, null, true, true); if(!id || !S.f.sm) return {err:"Couldn't get the clip's video from " + pcName(t.pc)};
+      fresh(); const look0 = lookNow(); const id = await toSmooth(t, null, true, true); if(!id || !S.f.sm){ lookBack(look0); return {err:"Couldn't get the clip's video from " + pcName(t.pc)}; }
       const b0 = setsOf(t); if(b0 && b0 !== t){ Object.assign(S.f, {model:b0.model, turbo:b0.turbo, loras:lorasOf(b0).map(l => Object.assign({}, l)), steps:b0.steps || '', mp:Math.round(b0.w * b0.h / 1e4) / 100, smWH:{w:b0.w, h:b0.h}}); if(finAble(b0.model)) Object.assign(S.f, {finOn:!!b0.fin, finAt:b0.fin && b0.fin.at ? +b0.fin.at : (+S.f.finAt || 0.5)}); else S.f.finOn = false; }
       Object.assign(S.f, {smUp:false, smSpc:true, smLoop:true, smBlend:null, smBack:null, smFin:false, smSeam:+S.f.smSeam || 12});
       let R = await measureSpacing(); for(let i = 0; i < 120 && R && R.busy; i++){ await new Promise(r => setTimeout(r, 500)); R = SPC[spcKey()]; }
-      return go(o.n); },
+      try{ return await go(o.n); } finally { lookBack(look0); } },
     // 🎭 Fix faces (Reel's ✂ Edit, Jordan 2026-11-26: "a light face pass … have it zoom into the face so it has like high resolution …
     // specify who's face is whose"): H3 Deck's 🎭 Faces. 🔎 faceScan has SAM 3 number every face over the whole clip (a preview video with
     // the numbers on it); faces() then redraws each picked number with only that character's pictures, zoomed in, on Prism Pika, and blends

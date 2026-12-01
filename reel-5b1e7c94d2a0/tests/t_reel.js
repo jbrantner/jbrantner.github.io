@@ -237,6 +237,8 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   { await page.evaluate(() => { const cs = REEL.clips(), c = cs[cs.length - 1]; c.out = Math.round((REEL.info(c.pick).secs - 0.5) * 24) / 24; REEL.refresh(); });
     const before = await page.evaluate(() => REEL.clips().map(c => ({pick:c.pick, n:c.takes.length, in:c.in || 0, out:c.out == null ? null : c.out})));
     const w0 = await page.evaluate((async () => { const out = []; for(let i = 1; i < REEL.clips().length; i++){ REEL.go(i); await new Promise(r => setTimeout(r, 250)); out.push(/may jump/.test(document.querySelector('#warnBox').textContent)); } REEL.go(0); await new Promise(r => setTimeout(r, 250)); return out; }));
+    // (Jordan 2026-11-30: always MiniMax vanilla for the final upscale) it's the default; this test then picks PRISM PIKA on purpose
+    ok(await page.evaluate(() => { const S = REEL.S(), d = S.upHm==='minimax' && S.upHmMx===1; S.upHm = 'pika'; return d; }), '✨ Upscale with starts on MiniMax (vanilla)');
     await page.click('#finBtn'); await page.waitForTimeout(300);
     ok(await page.evaluate(() => /Final pass on \d+ clip/.test(document.querySelector('#fnGo').textContent)), '🎬 Final pass sheet opens');
     ok(await page.evaluate(() => !/Upscale LoRA/.test(document.querySelector('#sheet').textContent) && !!document.querySelector('.lsl[data-up] [data-sa]') && !document.querySelector('.lsl [data-sd]')), '🎨 the Final pass sheet has no Upscale LoRA row and has an optional Style LoRA (no halves: one model)');
@@ -426,6 +428,23 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
       const P = await page.evaluate(() => REEL.R().pipe), sz = await page.evaluate(() => REEL.R().seam && REEL.R().seam.state);
       ok(st==='done' && P.steps.join()==='line+,exp,k4' && seen[0]===0 && seen[1]===1 && seen[seen.length - 1]===3 && seen.every((x, i) => !i || x > seen[i - 1]) && fin && sz==='done' && exps.length===nE + 1 && k4s.length===nK + 1,
         '▶ Run it all goes 🏭 smooth → upscale → seams (clip by clip) → export → finish in order and ends done (' + JSON.stringify({st, steps:P.steps, seen, fin, sz, e:exps.length - nE, k:k4s.length - nK, err:P.err}) + ')');
+      // 🏭 a run whose first tick was cut short (Jordan 2026-12-01: moved to the 🌙 worker after 1 of 6 smoothings): the next tick sends the rest and lines up the seams
+      { await page.evaluate(() => { const S = REEL.S(); S.pipe = {sm:true, up:true, seam:true, exp:true, k4:true}; S.seamMode = 'grade'; REEL.R().seam = null; delete REEL.R().pipe; });
+        await page.evaluate(() => REEL.pipeStart()); for(let k = 0; k < 300; k++){ await page.waitForTimeout(500); if(await page.evaluate(() => { const L = (REEL.R().pipe || {}).L; return L && L.init && !REEL.pipeBusy0(); })) break; }
+        const n = await page.evaluate(() => REEL.clips().length), ids0 = await page.evaluate(() => REEL.R().pipe.L.sm.map(x => x.id));
+        await page.evaluate(() => { const L = REEL.R().pipe.L; L.sm = L.sm.slice(0, 1); L.init = false; L.A = []; L.B = []; L.nSeams = 0; REEL.R().seam = null; });
+        for(let k = 0; k < 300; k++){ await page.evaluate(async () => { await REEL.pipeTick(); }); if(await page.evaluate(() => REEL.R().pipe.L.init && !REEL.pipeBusy0())) break; await page.waitForTimeout(500); }
+        const y = await page.evaluate(() => { const L = REEL.R().pipe.L, z = REEL.R().seam; return {sm:L.sm.map(x => x.id), init:L.init, nSeams:L.nSeams, z:z && z.state, line:z && z.line, st:REEL.R().pipe.state, i:REEL.R().pipe.i, steps:REEL.R().pipe.steps, err:REEL.R().pipe.err, busy:REEL.pipeBusy0()}; });
+        ok(y.sm.length===n && y.sm[0]===ids0[0] && y.sm.slice(1).every(id => id && !ids0.includes(id)) && y.init===true && y.nSeams > 0 && y.z==='A' && y.line,
+          '🏭 a run cut short after its first smoothing sends the other smoothings and lines up the seams on the next tick (' + JSON.stringify({n, y}) + ')');
+        await page.evaluate(() => REEL.pipeStop(REEL.R())); await page.waitForTimeout(500); await finish(); }
+      // ■ Stop (Jordan 2026-11-30 "I hit stop but it keeps restarting"): a ✨ chain step waiting on a stopped ✨ (or one Stop dropped) never goes out
+      { const z = await eng.evaluate(async up1 => { const src = H3.S.takes.find(x => x.id===up1); if(!src) return {miss:1}; const mk = (id, o) => Object.assign(JSON.parse(JSON.stringify(src)), {id, t:Date.now()}, o);
+          const a = mk('tstopA', {cut:1, upErr:'Cancelled', upStage:'done', state:'done'}), b = mk('tstopB', {state:'working', upStage:'start', upPid:null, upErr:''}), c = mk('tstopC', {state:'working', upStage:'start', upPid:null, upErr:''});
+          b.up = Object.assign({}, b.up, {chain:{prev:'tstopA', idx:1}}); c.up = Object.assign({}, c.up, {chain:{prev:'tstopGone', idx:2}}); H3.S.takes.push(a, b, c);
+          await H3.tick(); await new Promise(r => setTimeout(r, 300)); const res = [b, c].map(t => ({st:t.upStage, err:t.upErr, pid:t.upPid || null}));
+          H3.S.takes = H3.S.takes.filter(t => !/^tstop/.test(t.id)); return res; }, globalThis.UP1);
+        ok(Array.isArray(z) && z.every(x => x.st==='done' && /stopped/.test(x.err) && !x.pid), '■ a ✨ step carrying on from a stopped (or dropped) ✨ stops instead of going out (' + JSON.stringify(z) + ')'); }
       // only some steps: ⬇ export + 📺 finish
       await page.evaluate(() => { REEL.S().pipe = {sm:false, up:false, seam:false, exp:true, k4:true}; }); await page.click('[data-close]'); await page.waitForTimeout(300); await page.click('#finBtn'); await page.waitForTimeout(300);
       await page.click('#ppGo'); for(let k = 0; k < 10; k++){ await page.waitForTimeout(800); await page.evaluate(() => REEL.pipeTick()); if(await page.evaluate(() => REEL.R().pipe.state!=='run')) break; }
