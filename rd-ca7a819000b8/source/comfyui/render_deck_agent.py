@@ -9,8 +9,11 @@ ComfyUI has crashed or been closed. Only the Python standard library is used.
     Desktop window; it's the same ComfyUI, folders and settings. Closing or restarting from the app also closes the
     Comfy Desktop window if Desktop had started that ComfyUI, so Desktop isn't left showing an error.
   - The app talks to it through Tailscale: tailscale serve --bg --set-path /agent http://127.0.0.1:8190
-      GET  /agent/status   -> {comfy: up|down|starting, wanted, learned}
+      GET  /agent/status   -> {comfy: up|down|starting, wanted, learned, v, awake}
       POST /agent/start | /agent/restart | /agent/close
+      POST /agent/restart {"clean": false} -> restart without closing other apps (Reel's failure steps, 2026-12-01)
+      POST /agent/awake {"secs": 600} -> keep this computer from going to sleep for that long (Reel's ▶ Run it all asks every few
+           minutes while a final render is going; 0 lets it sleep again). The screen can still turn off.
   - When the app Starts or Restarts ComfyUI, it first closes other apps to free RAM and GPU memory, using
     close_apps_for_comfy.ps1 next to this file (keeps Chrome, Claude, ComfyUI, Dropbox, Tailscale, this agent,
     drivers and Windows; apps are asked to close like clicking X, never force-closed if they ask to save).
@@ -27,7 +30,8 @@ COMFY = 'http://127.0.0.1:8188'
 PORT = 8190
 WIN = os.name == 'nt'
 CLEAN = os.path.join(HERE, 'close_apps_for_comfy.ps1')
-state = {'cmd': None, 'cwd': None, 'wanted': True, 'clean_apps': True, 'misses': 0, 'starting': 0, 'proc': None}
+state = {'cmd': None, 'cwd': None, 'wanted': True, 'clean_apps': True, 'misses': 0, 'starting': 0, 'proc': None, 'awake': 0.0}
+VERSION = 2
 lock = threading.Lock()
 
 
@@ -176,6 +180,29 @@ def close():
         return 'ComfyUI closed' if rows else 'ComfyUI was not running'
 
 
+def awake_loop():
+    """keeps Windows from sleeping while state['awake'] is in the future (SetThreadExecutionState holds only for the thread that set it)"""
+    if not WIN:
+        return
+    import ctypes
+    ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
+    held = False
+    while True:
+        try:
+            want = time.time() < state['awake']
+            if want and not held:
+                ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
+                held = True
+                log('keeping the computer awake for a final render')
+            elif not want and held:
+                ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS)
+                held = False
+                log('the computer can sleep again')
+        except Exception as e:
+            log('awake:', e)
+        time.sleep(15)
+
+
 def watch():
     while True:
         try:
@@ -215,12 +242,29 @@ class Handler(BaseHTTPRequestHandler):
         if self._path() == '/status':
             up = alive()
             starting = not up and state['starting'] and time.time() - state['starting'] < 180
-            return self._send(200, {'agent': 1, 'comfy': 'up' if up else 'starting' if starting else 'down',
-                                    'wanted': state['wanted'], 'learned': bool(state['cmd'])})
+            return self._send(200, {'agent': 1, 'v': VERSION, 'comfy': 'up' if up else 'starting' if starting else 'down',
+                                    'wanted': state['wanted'], 'learned': bool(state['cmd']),
+                                    'awake': max(0, round(state['awake'] - time.time()))})
         self._send(404, {'error': 'not found'})
+
+    def _body(self):
+        try:
+            n = int(self.headers.get('Content-Length') or 0)
+            b = json.loads(self.rfile.read(n) or b'{}') if 0 < n < 10000 else {}
+            return b if isinstance(b, dict) else {}
+        except Exception:
+            return {}
 
     def do_POST(self):
         p = self._path()
+        b = self._body()
+        if p == '/awake':
+            try:
+                secs = max(0, min(4 * 3600, float(b.get('secs', 600))))
+            except (TypeError, ValueError):
+                secs = 600
+            state['awake'] = time.time() + secs if secs else 0.0
+            return self._send(200, {'awake': round(secs)})
         if p == '/start':
             state['wanted'] = True; save()
             return self._send(200, {'message': start(clean=True)})
@@ -234,7 +278,7 @@ class Handler(BaseHTTPRequestHandler):
                 if not alive():
                     break
                 time.sleep(0.5)
-            return self._send(200, {'message': start(clean=True)})
+            return self._send(200, {'message': start(clean=b.get('clean') is not False)})
         self._send(404, {'error': 'not found'})
 
     def log_message(self, *a):
@@ -245,4 +289,5 @@ if __name__ == '__main__':
     load()
     log('agent started')
     threading.Thread(target=watch, daemon=True).start()
+    threading.Thread(target=awake_loop, daemon=True).start()
     ThreadingHTTPServer(('127.0.0.1', PORT), Handler).serve_forever()

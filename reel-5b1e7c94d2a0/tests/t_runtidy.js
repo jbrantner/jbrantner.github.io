@@ -93,9 +93,14 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   const made = await page.evaluate(() => [...REEL.runMade(REEL.R(), REEL.R().pipe)]);
   await page.evaluate(() => REEL.refresh()); await page.waitForTimeout(300);
   await page.click('#runStop'); await page.click('#runStop'); await page.waitForTimeout(1500);
-  const st = await page.evaluate(m => ({state:REEL.R().pipe.state, cs:REEL.clips().map(c => ({pick:c.pick, takes:c.takes.slice(), in:c.in || 0})), left:window.frames[0].H3.S.takes.filter(t => m.includes(t.id)).length, txt:document.querySelector('#runBox').textContent}), made);
-  ok(made.length===2 && made.every(id => picked.includes(id)) && st.state==='stopped' && JSON.stringify(st.cs)===JSON.stringify(b2) && st.left===0 && /the clips are as they were/.test(st.txt) && /2 videos it had made were deleted/.test(st.txt),
-    '■ Stop (during the export): the 2 smoothed videos it had picked are gone (from the engine too) and each clip is back to what it had (' + JSON.stringify({made, picked, b2, st}) + ')');
+  // ⏸ (Jordan 2026-12-01) ■ Stop pauses: the pieces stay (hidden), the bar stays with ▶ and 🗑
+  const ps = await page.evaluate(m => ({state:REEL.R().pipe.state, left:window.frames[0].H3.S.takes.filter(t => m.includes(t.id)).length, txt:document.querySelector('#runBox').textContent, go:!!document.querySelector('#runGo'), del:!!document.querySelector('#runDel'), n:REEL.R().pipe.nPieces}), made);
+  ok(ps.state==='paused' && ps.left===2 && ps.go && ps.del && /paused/.test(ps.txt) && /2 pieces kept/.test(ps.txt), '⏸ Pause (during the export): the run is paused, its 2 smoothings are kept, the bar shows ▶ and 🗑 with the pieces\' size (' + JSON.stringify(ps) + ')');
+  ok(!(await page.evaluate(() => REEL.pipeStart())), '⏸ a reel with a paused run can\'t start another one until it is carried on or deleted');
+  await page.click('#runDel'); await page.click('#runDel'); await page.waitForTimeout(1500);
+  const st = await page.evaluate(m => ({state:REEL.R().pipe.state, cs:REEL.clips().map(c => ({pick:c.pick, takes:c.takes.slice(), in:c.in || 0})), left:window.frames[0].H3.S.takes.filter(t => m.includes(t.id)).length, box:document.querySelector('#runBox').innerHTML}), made);
+  ok(made.length===2 && made.every(id => picked.includes(id)) && st.state==='stopped' && JSON.stringify(st.cs)===JSON.stringify(b2) && st.left===0 && !st.box,
+    '🗑 (tapped twice): the 2 smoothed videos it had picked are gone (from the engine too), each clip is back to what it had and the bar goes (' + JSON.stringify({made, picked, b2, st}) + ')');
   // 3. another reel open: the run still goes on
   await page.evaluate(() => { REEL.S().pipe = {sm:true, up:false, seam:false, exp:false, k4:false}; REEL.pipeStart(); });
   await page.waitForFunction(() => { const P = REEL.R().pipe; return P && P.sm && P.sm.filter(x => x.id).length===2; }, null, {timeout:20000}).catch(() => {});
@@ -118,7 +123,11 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   await page.evaluate(() => { REEL.S().pipe = {sm:true, up:false, seam:false, exp:true, k4:false}; REEL.pipeStart(); });
   for(let k = 0; k < 40; k++){ await finish(); const st = await page.evaluate(() => { const P = REEL.R().pipe; P.wait = 0; return P.state; }); if(st!=='run') break; await page.evaluate(() => REEL.pipeTick()); await page.waitForTimeout(700); }
   await page.waitForTimeout(1200);
-  const f5 = await page.evaluate(() => ({state:REEL.R().pipe.state, tries:REEL.R().pipe.tries, picks:REEL.clips().map(c => c.pick)}));
-  ok(f5.state==='failed' && f5.tries[1]===3 && JSON.stringify(f5.picks)===JSON.stringify(b5), '↻ three failures of the same step: the run stops and the clips are back as they were (' + JSON.stringify(f5) + ')');
+  const f5 = await page.evaluate(() => ({state:REEL.R().pipe.state, err:REEL.R().pipe.err, tries:REEL.R().pipe.tries, picks:REEL.clips().map(c => c.pick), txt:document.querySelector('#runBox').textContent}));
+  ok(f5.state==='paused' && f5.err && f5.tries[1]===3 && /stopped/.test(f5.txt), '↻ three failures of the same step: the run stops (paused, with why) and keeps its pieces (' + JSON.stringify(f5) + ')');
+  EXPFAIL = 0; await page.evaluate(() => { REEL.R().exp = null; }); await page.click('#runGo'); await page.waitForTimeout(300);
+  for(let k = 0; k < 40; k++){ await finish(); const st = await page.evaluate(() => { const P = REEL.R().pipe; P.wait = 0; return P.state; }); if(st!=='run') break; await page.evaluate(() => REEL.pipeTick()); await page.waitForTimeout(700); }
+  const g5 = await page.evaluate(() => ({state:REEL.R().pipe.state, exp:REEL.R().exp && REEL.R().exp.state}));
+  ok(g5.state==='done' && g5.exp==='done', '▶ carries on: the export is sent again and the run finishes (' + JSON.stringify(g5) + ')');
   await br.close(); srv.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);
 })();

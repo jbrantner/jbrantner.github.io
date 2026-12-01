@@ -157,7 +157,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     ok(await pc(false, 9999)==='http://render.test', 'a seam job stays off Main while Main is switched off, even with Render busy');
     // 🏭 (2026-11-30) with Split the work on (the default), a seam is final-pass work: it waits for Render (Main takes it from Render's line if it's idle)
     ok(await pc(true, 9999)==='http://render.test', '🏭 with Main on and Render busy, the seam still goes to Render (the finishing PC)');
-    await eng.evaluate(() => { S.roles = false; });
+    await eng.evaluate(() => { S.roles = false; S.lanes = false; /* (🤝 Teamwork off too) */ });
     ok(await pc(true, 9999)==='http://main.test', 'with Split the work off, Main on and Render busy, Main takes the seam job');
     await eng.evaluate(() => { S.roles = true; });
     ok(await pc(true, 0)==='http://render.test', 'with both free, the clip\'s own PC keeps it');
