@@ -149,6 +149,15 @@ now keeps Reel's own on/off per PC URL and takes only the list itself from H3 De
 is switched off goes to a PC that's on, from its first part (engine `offMove`; ✨ passes, joins and smooths stay on their PC's files).
 Test: `tests/t_pcoff.js`.
 
+## 🛤 Run it all on one PC, shots on the other (Jordan 2026-12-01)
+"Can we have a toggle where render all goes to render and normal shots go to Main? Then i can turn it off when I want both working on a render all together or if I want Render to help with normal shots."
+⚙ › 🛤 switch, **off by default**, and *▶ Run it all goes to* (Render by default, `S.finPc`). Engine `lanesOn()` (two PCs, no 🧪 test or 🎲 Wildcards-only PC) turns on the split's routing (`rolesOn / roleUrl / roleSweep`) even while `ROLES_OFF`, but strictly:
+- final passes (🪄 smooth, ✨ / ⬆, 🎭 faces, 🧵 seams, 🎨 grades, ⛓ joins, 🔊) go to the Run it all PC even when it's busy; her shots go to the other one;
+- ⇄ `rebalance` only moves a waiting job into its own lane, so an idle PC never takes the other lane's work;
+- ⬇ Export and 📺 finish go to the Run it all PC (no split 📺 finish);
+- a PC that's off or can't be reached hands its lane to the other one.
+API `E.roles().lanes / lanesActive`, `E.setRoles({lanes, fin})`. Test `tests/t_lanes.js` (port 8067). Build 2026-12-01-7.
+
 ## 🏭 Split the work (Jordan 2026-11-30, her drawings)
 **Switched off 2026-12-01 (build 2026-12-01-6)** at Jordan's ask ("I'm not sure if the split is actually working. Could we roll back part 1 and part 2"): engine `ROLES_OFF` and Reel `LINE_OFF` are on unless localStorage `reel_split` = `'1'` (the tests set it). The ⚙ Split the work switch is hidden; Run it all goes step by step and every job goes to whichever PC is less busy, as before.
 
