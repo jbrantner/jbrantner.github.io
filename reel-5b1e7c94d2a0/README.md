@@ -183,3 +183,24 @@ API `E.roles().lanes / lanesActive`, `E.setRoles({lanes, fin})`. Test `tests/t_l
 - ▶ Run it all uses each clip's picked option as it is, even an upscaled one (build 2026-12-01-4; Jordan: "I need it to use the chosen clip"; build -3 had gone back to the option before its ✨, undone).
 - 🪄 Smooth of a finished ✨ option smooths that upscaled video itself at its own size (engine `toSmooth(..., upd)`), not the 640 video it was upscaled from; the smoothed take remembers it (`smOf`), and the ✨ after it keeps that ✨'s look (anime/live upscaler) and boost LoRAs on/off (build 2026-12-01-5; checked on the PCs: clip 1's smoothing had loaded the raw dckf render and its ✨ used the realism recipe).
 - Test: the 🏭 and ■ checks in `tests/t_reel.js`.
+
+## 🧹 Bug pass (2026-12-01, build 2026-12-01-8)
+Jordan: "an extensive bug fix pass on Reels … a code cleaning and optimization pass". Nothing she uses changed how it looks or works; fixes:
+- 🔒 **One engine send at a time** (`eOne`, used by `send()` and every tick that sends by itself: 🎭 face passes, ⬆ after an edit, 🔗 keep going,
+  🧵 seams, 🔁 loop). A send sets the engine's shared form, the reel's ✨👗 looks, ⏱ LoRA timing and 🎨 style LoRAs, then the engine finds its
+  new options by what's new on its list. Two sends at once (▶ Run it all sending smoothings while she taps Render, or a second sheet sent
+  before the first was through) got each other's options and lost one send's words (fake-PC test: both sends came back with all 4 options,
+  all with the second send's words). Each send now waits for the one before it to be sent (2 min at most); the renders still run side by side.
+- Engine `E.smooth` marks only its own new takes as smoothed from the clip (`smOf`), not anything else sent meanwhile.
+- ⬇ Export: its progress poll can start again (`EXPT` was never cleared), so an export that was joining when another reel was opened, or when
+  Reel was closed, finishes in the 🎬 sheet, and ▶ Run it all's export step no longer waits forever. Export / 📺 finish stay with the reel they
+  were started on. 📺 finish polls once at a time (drawing the sheet started a second poll; with the split finish both could ask to join).
+- ⧉ A copy of a reel no longer carries the original's ▶ run, 🧵 seams, 🎭 passes, 🔁 loop, 🔗 keep-going lines or 📺 finish, and its ⇿
+  land / free-ending picks follow its own clip ids.
+- ⏸ Opening another reel while one has ▶ Run it all, 🧵 seams, 🎭 passes or 🔗 keep going going says that it waits until that reel is open again
+  (those only move on for the open reel, here and in 🌙 Render's copy).
+- The clip after's start goes through `inOf` everywhere (⇿ Insert, ↻ Redo, ⏪ lead-in, 🪄 blend, ⇿ across the cut, 🔗 Re-link), so a stale trim
+  past the end of its video isn't sent. ⬆ after an edit carries on from the clip before's real end (`endOf`). 🌙 counts ⬆-after-edit work on
+  every reel, as the sender does.
+- Tidy: unused `firstUp` and a stray variable gone; picked pictures reuse one preview link; 📲 save links let go of the video after a minute.
+- Test: `tests/t_bugpass.js` (port 8069).
