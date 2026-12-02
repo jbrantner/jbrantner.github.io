@@ -96,6 +96,13 @@ const OTHER = ['ColorMatch','ConditioningSetTimestepRange','ConditioningCombine'
   reset(); await settle(); const s1 = await mk('Mia dances'); start(M); await syncQ(); Q[R].run = [[930, 'busy']]; Q[R].pend = [[931, 'y'], [932, 'z']]; await syncQ();
   const g5 = await g(v0, u0); ok((await T(s1)).pc===M && (await T(g5)).pc===R, '🙋 on but Main is on her shot: the final step goes to Render (' + (await T(g5)).pc + ')');
 
+  // 1b. (Jordan 2026-12-01: Help went off with no shot of hers) a render already on Main from BEFORE Help went on doesn't turn it off
+  reset(); await settle(); await page.evaluate(() => REEL.E().setRoles({help:false})); const old = await mk('Mia waits'); await syncQ();
+  await new Promise(r => setTimeout(r, 20)); await page.evaluate(() => REEL.E().setRoles({help:true})); Q[R].run = [[930, 'busy']]; Q[R].pend = [[931, 'y'], [932, 'z']]; await syncQ();
+  const o1 = await g(v0, u0); await syncQ(); const o2 = await g(v0, u0); await syncQ(); await sweepAll(); await syncQ();
+  const ro = await page.evaluate(() => REEL.E().roles());
+  ok(ro.help && (await T(old)).pc===M, '🙋 stays on: a render that was already on Main before Help went on is not a new shot (' + JSON.stringify({help:ro.help, M:line(M), o:[(await T(o1)).pc, (await T(o2)).pc]}) + ')');
+  await eng.evaluate(id => { const t = H3.S.takes.find(x => x.id===id); if(t) t.state = 'done'; }, old);
   // 2. a new shot while Main helps: Main keeps the step it's on, does her shot next, the waiting final steps go to Render, 🙋 turns itself off
   reset(); await settle(); Q[R].run = [[940, 'busy']]; Q[R].pend = [[941, 'y'], [942, 'z'], [943, 'w']]; await syncQ();
   const h1 = await g(v0, u0); start(M); await syncQ(); const h2 = await g(v0, u0); await syncQ();
@@ -153,6 +160,8 @@ const OTHER = ['ColorMatch','ConditioningSetTimestepRange','ConditioningCombine'
   await page.evaluate(() => { REEL.S().pipe = {sm:true, up:true, seam:false, exp:false, k4:false}; REEL.pipeStart(); });
   for(let k = 0; k < 240; k++){ await page.waitForTimeout(500); const x = await LS(); if(x && x.L && x.L.sm.every(y => y.id) && !(await page.evaluate(() => REEL.pipeBusy0()))) break; }
   let L0 = await LS(); ok(L0.steps.join()==='line' && L0.lock && L0.L.sm.length===2 && L0.L.sm.every(y => y.id && !y.need), '▶ teamwork Run it all is the line: both smoothings out at once, settings locked (' + JSON.stringify(L0) + ')');
+  { await page.waitForTimeout(3500); const pr = await page.evaluate(() => ({rows:[...document.querySelectorAll('#runBox .pcrow')].map(d => d.textContent.replace(/\s+/g, ' ').trim()), jobs:REEL.E().pcJobs().map(p => p.job && p.job.kind)}));
+    ok(pr.rows.length===2 && /Render/.test(pr.rows[0]) && /Main/.test(pr.rows[1]) && pr.rows.every(t => /Smoothing|idle|waiting/.test(t)), '📊 the run shows a bar per PC with what it is on (' + JSON.stringify(pr) + ')'); }
   // 🔧 clip 1's smoothing keeps failing: same PC again → ComfyUI restarted, same PC → the other PC → paused with why
   const c1 = L0.L.sm[0].cid, key = 'sm:' + c1; let id = L0.L.sm[0].id; const pcs = [];
   const failSm = async () => { pcs.push(await failTake(id)); await page.evaluate(c => { const x = REEL.R().pipe.L.sm.find(y => y.cid===c); x.nv = Date.now() - 100000; }, c1); await tick(); for(let k = 0; k < 20; k++){ const x = await LS(); const y = x.L.sm.find(z => z.cid===c1); if(x.state!=='run' || (y.id && y.id!==id) || (x.L.hold || {})[key]) break; await tick(); } return LS(); };

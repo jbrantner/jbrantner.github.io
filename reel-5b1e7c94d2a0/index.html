@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="reel-build" content="2026-12-01-14">
+<meta name="reel-build" content="2026-12-01-18">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#111217">
@@ -1356,7 +1356,7 @@ function setSheet(){ const L = E ? E.look() : {}, M = E ? E.models() : [], pcs =
       return `<div class="lab"><span>🤝 Teamwork</span><span class="note">${RL.lanes ? (RL.lanesActive ? 'on' : 'on, paused by 🧪 test or 🎲 Wildcards only') : 'off'}</span></div>
       <div class="seg" id="stLane"><button data-l="1" class="${RL.lanes ? 'on' : ''}">On</button><button data-l="0" class="${RL.lanes ? '' : 'on'}">Off</button></div>
       ${RL.lanes ? `<div class="lab"><span>Final renders go to</span></div><div class="seg" id="stLaneFin">${pcs.map(p => `<button data-f="${esc(p.url)}" class="${p.url===RL.fin ? 'on' : ''}">${esc(p.name)}</button>`).join('')}</div>
-      <div class="lab"><span>🙋 ${esc(nm(RL.user))} helps with final renders</span><span class="note">${RL.help ? 'on' : RL.helpOffAt ? 'off (your shot came in)' : 'off'}</span></div>
+      <div class="lab"><span>🙋 ${esc(nm(RL.user))} helps with final renders</span><span class="note">${RL.help ? 'on' : RL.helpOffAt ? 'off (your shot came in' + (RL.helpWhy ? ': “' + RL.helpWhy + '”' : '') + ')' : 'off'}</span></div>
       <div class="seg" id="stHelp"><button data-h="1" class="${RL.help ? 'on' : ''}">On</button><button data-h="0" class="${RL.help ? '' : 'on'}">Off</button></div>` : ''}
       <div class="note">On: ${esc(nm(RL.fin))} always puts ▶ Run it all and the final passes first, and ${esc(nm(RL.user))} does your shots. With 🙋 on, ${esc(nm(RL.user))} also helps with the final render whenever it has none of your shots to do; a new shot of yours turns 🙋 off by itself (it finishes the clip it's on, does your shot, and ${esc(nm(RL.fin))} carries on). If one PC is off, the other does everything. Off: both PCs help with everything, whichever is less busy.</div>
       <div id="stSync">${syncHtml(E.syncDiff ? E.syncDiff() : null)}</div>`; })()}
@@ -1605,19 +1605,50 @@ function runFinal(r, P){ const x = r.exp, K = r.k4;
   const k = K && K.state==='done' && K.file ? K : null, v = k ? {pc:k.pc, file:k.file, size:k.size || '', fps:k.fps || 0} : {pc:x.pc, file:x.file, size:x.w && x.h ? x.w + '×' + x.h : '', fps:0};
   const f = Object.assign({id:'fin' + Date.now().toString(36), t:Date.now(), secs:+x.secs || 0, n:r.clips.length, exp:{pc:x.pc, file:x.file}}, v);
   r.finals = [f].concat(r.finals || []); P.final = f.id; save(); return runTidy(r, P, false); }
-function saveVid(v){ const k = v.file.filename; return (async () => { try{ if(!EXPB || EXPB.k!==k){ toast('Getting the video…'); const q = await fetch(expUrl(v)); if(!q.ok) throw new Error('the PC said ' + q.status); EXPB = {k, b:await q.blob()}; }
-    const f = new File([EXPB.b], k, {type:'video/mp4'}); if(navigator.canShare && navigator.canShare({files:[f]})) await navigator.share({files:[f]}); else { const a = document.createElement('a'); a.href = URL.createObjectURL(EXPB.b); a.download = k; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); } }
-  catch(e){ if(e && e.name==='NotAllowedError') toast("It's on the phone now: tap 📲 Save again"); else if(e && e.name!=='AbortError') toast("Couldn't save it: " + e.message); } })(); }
+// 📲 (Jordan 2026-12-01: "This isn't saving the video that I can tell") a finished render is big (hundreds of MB at 4K): the button shows how much
+// has come down, and once it's on the phone it says so; iPhone only opens the save sheet from a fresh tap, so that second tap saves it
+let SAVEP = null; // {k, got, tot} while downloading
+function saveVid(v, btn){ const k = v.file.filename, lab = t => { if(btn && btn.isConnected) btn.textContent = t; };
+  const share = async () => { const f = new File([EXPB.b], k, {type:'video/mp4'}); if(navigator.canShare && navigator.canShare({files:[f]})) await navigator.share({files:[f]}); else { const a = document.createElement('a'); a.href = URL.createObjectURL(EXPB.b); a.download = k; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 60000); } };
+  return (async () => { try{
+      if(EXPB && EXPB.k===k){ await share(); lab('📲 Save to phone'); return; }
+      if(SAVEP && SAVEP.k===k) return; SAVEP = {k, got:0, tot:0}; lab('📲 Getting it… 0%');
+      const q = await fetch(expUrl(v)); if(!q.ok) throw new Error('the PC said ' + q.status); const tot = +q.headers.get('content-length') || 0, rd = q.body && q.body.getReader ? q.body.getReader() : null;
+      let blob; if(rd){ const parts = []; let got = 0; for(;;){ const {done, value} = await rd.read(); if(done) break; parts.push(value); got += value.length; SAVEP.got = got; lab('📲 Getting it… ' + (tot ? Math.round(100 * got / tot) + '%' : gb(got))); } blob = new Blob(parts, {type:'video/mp4'}); }
+      else blob = await q.blob();
+      EXPB = {k, b:blob}; SAVEP = null; lab('📲 Ready: tap to save (' + (gb(blob.size) || 'small') + ')');
+      try{ await share(); lab('📲 Save to phone'); }catch(e){ if(e && e.name==='NotAllowedError'){ toast('It\'s on the phone now: tap 📲 Ready to save it', 6000); return; } throw e; } }
+    catch(e){ SAVEP = null; lab('📲 Save to phone'); if(e && e.name==='NotAllowedError') toast("It's on the phone now: tap 📲 Save again"); else if(e && e.name!=='AbortError') toast("Couldn't save it: " + e.message); } })(); }
 function drawFinals(){ const b = $('#finBox'); if(!b) return; const r = R(), L = (r && r.finals) || [];
-  const sig = JSON.stringify([r && r.id, L.map(f => f.id)]); if(b.dataset.sig===sig) return; b.dataset.sig = sig; if(!L.length){ b.innerHTML = ''; return; }
+  // (Jordan 2026-12-01: "can we get finished renders in their own folder that is collapsible … I'm afraid I'm going to accidentally X out of it")
+  // a folder that opens and closes (remembered on this phone), buttons that say what they do, and 🗑 Remove only inside ⋯ More, tapped twice
+  let open = false; try{ open = localStorage.getItem('reel_fin_open')==='1'; }catch(e){}
+  const sig = JSON.stringify([r && r.id, L.map(f => f.id), open]); if(b.dataset.sig===sig) return; b.dataset.sig = sig; if(!L.length){ b.innerHTML = ''; return; }
   const when = t => { const d = new Date(t); return d.toLocaleDateString([], {month:'short', day:'numeric'}) + ', ' + d.toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}); };
-  b.innerHTML = `<div class="runb"><div class="runh"><b>🏁 Finished renders</b></div>${L.map(f => `<div class="fin" data-f="${esc(f.id)}" style="display:flex;align-items:center;gap:6px;margin-top:8px">
-    <div class="note" style="flex:1;margin:0">${esc(when(f.t))}${f.secs ? ' · ' + Math.round(f.secs) + ' s' : ''}${f.size ? ' · ' + esc(f.size) : ''}${f.fps ? ' · ' + Math.round(f.fps) + ' fps' : ''}</div>
-    <a class="btn" href="${esc(expUrl(f))}" target="_blank" rel="noopener" aria-label="Play">▶</a><button class="btn" data-a="save" aria-label="Save to Photos">📲</button><button class="btn" data-a="rm" aria-label="Take off the list">✕</button></div>`).join('')}</div>`;
-  b.querySelectorAll('.fin').forEach(row => { const f = L.find(x => x.id===row.dataset.f);
-    row.querySelector('[data-a="save"]').onclick = () => saveVid(f);
-    row.querySelector('[data-a="rm"]').onclick = e => { const x = e.currentTarget; if(!x.classList.contains('sure')){ x.classList.add('sure'); x.textContent = '✕ Tap again'; setTimeout(() => { if(x.isConnected){ x.classList.remove('sure'); x.textContent = '✕'; } }, 4000); return; }
-      r.finals = (r.finals || []).filter(y => y.id!==f.id); save(); drawFinals(); toast('Taken off the list (the mp4 stays in the PC\'s output folder)', 5000); }; }); }
+  b.innerHTML = `<details class="runb" id="finDet"${open ? ' open' : ''}><summary style="cursor:pointer;font-weight:700;list-style:none;display:flex;justify-content:space-between;align-items:center"><span>📁 🏁 Finished renders (${L.length})</span><span class="note" style="margin:0">${open ? 'tap to close' : 'tap to open'}</span></summary>
+    ${L.map(f => `<div class="fin" data-f="${esc(f.id)}" style="margin-top:10px;padding-top:8px;border-top:1px solid var(--line)">
+      <div class="note" style="margin:0 0 6px">${esc(when(f.t))}${f.secs ? ' · ' + Math.round(f.secs) + ' s' : ''}${f.size ? ' · ' + esc(f.size) : ''}${f.fps ? ' · ' + Math.round(f.fps) + ' fps' : ''}</div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap"><a class="btn" href="${esc(expUrl(f))}" target="_blank" rel="noopener">▶ Play</a>${f.exp && f.exp.file && f.exp.file.filename!==f.file.filename ? `<a class="btn" href="${esc(expUrl(f.exp))}" target="_blank" rel="noopener">▶ Export</a>` : ''}<button class="btn" data-a="save">📲 Save to phone</button><button class="btn" data-a="more">⋯ More</button>
+      <button class="btn" data-a="rm" style="display:none">🗑 Remove from list</button></div></div>`).join('')}</details>`;
+  $('#finDet').addEventListener('toggle', e => { const o = e.target.open; try{ localStorage.setItem('reel_fin_open', o ? '1' : '0'); }catch(x){} b.dataset.sig = JSON.stringify([r && r.id, L.map(f => f.id), o]); const h = e.target.querySelector('summary .note'); if(h) h.textContent = o ? 'tap to close' : 'tap to open'; });
+  b.querySelectorAll('.fin').forEach(row => { const f = L.find(x => x.id===row.dataset.f), rm = row.querySelector('[data-a="rm"]');
+    row.querySelector('[data-a="save"]').onclick = e => saveVid(f, e.currentTarget);
+    row.querySelector('[data-a="more"]').onclick = e => { e.currentTarget.style.display = 'none'; rm.style.display = ''; };
+    rm.onclick = () => { if(!rm.classList.contains('sure')){ rm.classList.add('sure'); rm.textContent = '🗑 Tap again to remove'; setTimeout(() => { if(rm.isConnected){ rm.classList.remove('sure'); rm.textContent = '🗑 Remove from list'; } }, 4000); return; }
+      r.finals = (r.finals || []).filter(y => y.id!==f.id); save(); b.dataset.sig = ''; drawFinals(); toast('Taken off the list (the mp4 stays in the PC\'s output folder)', 5000); }; }); }
+// 📊 (Jordan 2026-12-01: "can I see progress bars for each machine's current job? When it's doing the full render") under the run's bar,
+// one small bar per PC: what it's on now (🪄 / ✨ / 🧵 / ⬇ / 📺, with the clip), how far along and for how long; idle or off says so
+const JOB_NAME = {sm:'🪄 Smoothing', up:'✨ Upscale', seam:'🧵 Seam', grade:'🎨 Colour match', join:'⛓ Joining', shot:'🎬 Your shot'};
+function pcRows(r){ let L = []; try{ L = E && E.pcJobs ? E.pcJobs() : []; }catch(e){} if(L.length < 2) return [];
+  const cn = id => { const i = (r.clips || []).findIndex(c => (c.takes || []).includes(id) || Object.keys(c.meta || {}).includes(id)); return i >= 0 ? ' · clip ' + (i + 1) : ''; };
+  return L.map(p => { const nm = p.name || 'PC'; if(!p.on) return {nm, txt:'switched off', pct:-1}; if(!p.online) return {nm, txt:'not answering', pct:-1};
+    const x = r.exp, K = r.k4;
+    if(K && K.state==='working' && (K.pc===p.url || (K.split && (K.parts || []).some(q => q.pc===p.url)))) return {nm, txt:'📺 Finish', pct:K.total ? Math.round(100 * K.done / K.total) : 0};
+    if(x && x.state==='working' && x.pc===p.url) return {nm, txt:'⬇ Export', pct:x.total ? Math.round(100 * x.done / x.total) : 0};
+    const j = p.job; if(!j) return {nm, txt:'idle' + (p.wait ? ' · ' + p.wait + ' waiting' : ''), pct:-1};
+    const run = j.t0 ? Math.max(0, Math.round((Date.now() - j.t0) / 60000)) : null;
+    return {nm, txt:(JOB_NAME[j.kind] || j.label || 'Job') + (j.take ? cn(j.take) : '') + (run != null ? ' · ' + (run < 1 ? 'just started' : run + ' min in') : '') + (p.wait ? ' · ' + p.wait + ' waiting' : ''), pct:j.pct || 0}; }); }
+setInterval(() => { try{ if(!document.hidden && READY && pipeRun(R())) drawRun(); }catch(e){} }, 3000); // (📊 the PCs' bars move on their own)
 function drawRun(){ const b = $('#runBox'); if(!b) return; const r = R(), P = r && r.pipe;
   if(!P || (!P.base && P.state!=='queued') || P.seen){ if(b.innerHTML) b.innerHTML = ''; return; }
   const run = P.state==='run', paused = P.state==='paused', queued = P.state==='queued', F = paused ? (P.fracAt || 0) : queued ? 0 : runFrac(r, P), el = (Date.now() - (P.t0 || Date.now())) / 1000, left = run && F >= 0.04 && el > 60 ? el * (1 - F) / F : null;
@@ -1632,10 +1663,10 @@ function drawRun(){ const b = $('#runBox'); if(!b) return; const r = R(), P = r 
     : P.state==='done' && P.final ? 'Saved as one video in 🏁 Finished renders below.' + (P.tidyN ? ' The ' + P.tidyN + ' in-between piece' + (P.tidyN===1 ? ' was' : 's were') + ' deleted;' : '') + ' the clips are as they were.' + (P.note ? ' ' + P.note : '')
     : P.state==='done' ? 'Each clip has its finished version picked' + (P.tidyN ? '; the ' + P.tidyN + ' in-between version' + (P.tidyN===1 ? ' is' : 's are') + ' in its 🗂 Archive' : '') + (P.note ? '. ' + P.note : '') + '.'
     : (P.state==='failed' ? (P.err || 'it failed') + '. ' : '') + (P.tidyN ? 'The ' + P.tidyN + ' video' + (P.tidyN===1 ? '' : 's') + ' it had made ' + (P.tidyN===1 ? 'was' : 'were') + ' deleted; ' : '') + 'the clips are as they were.';
-  const sig = JSON.stringify([r.id, head, sub, Math.round(F * 100), P.state]); if(b.dataset.sig===sig) return; b.dataset.sig = sig;
+  const pr = run ? pcRows(r) : [], sig = JSON.stringify([r.id, head, sub, Math.round(F * 100), P.state, pr]); if(b.dataset.sig===sig) return; b.dataset.sig = sig;
   const btns = run ? '<button class="btn" id="runStop">⏸ Pause</button>' : queued ? '<button class="btn" id="runStop">✕ Don\'t run</button>' : paused ? '<span style="display:flex;gap:6px"><button class="btn" id="runGo">▶</button><button class="btn" id="runDel" aria-label="Delete the pieces">🗑</button></span>' : '<button class="btn" id="runOk" aria-label="Hide">✕</button>';
   b.innerHTML = `<div class="runb"><div class="runh"><b>${esc(head)}</b>${btns}</div>
-    <div class="runbar"><span style="width:${Math.round((P.state==='done' ? 1 : F) * 100)}%"${run || paused || P.state==='done' ? '' : ' class="bad"'}></span></div><div class="note">${esc(sub)}</div></div>`;
+    <div class="runbar"><span style="width:${Math.round((P.state==='done' ? 1 : F) * 100)}%"${run || paused || P.state==='done' ? '' : ' class="bad"'}></span></div><div class="note">${esc(sub)}</div>${pr.map(x => `<div class="pcrow"><div class="note" style="margin:6px 0 0;display:flex;justify-content:space-between;gap:8px"><span><b>${esc(x.nm)}</b> · ${esc(x.txt)}</span>${x.pct >= 0 ? '<span>' + x.pct + '%</span>' : ''}</div>${x.pct >= 0 ? `<div class="runbar" style="height:4px;margin:4px 0 0"><span style="width:${x.pct}%"></span></div>` : ''}</div>`).join('')}</div>`;
   if($('#runOk')) $('#runOk').onclick = () => { P.seen = true; save(); drawRun(); };
   if($('#runGo')) $('#runGo').onclick = () => { if(pipeResume(r)) toast(pipeQueued(r) ? '⏳ Another reel\'s final render is going, so this one carries on after it' : '▶ Carrying on from where it stopped', 5000); };
   if($('#runDel')) $('#runDel').onclick = e => { const x = e.currentTarget; if(!x.classList.contains('sure')){ x.classList.add('sure'); x.textContent = '🗑 Tap again'; setTimeout(() => { if(x.isConnected){ x.classList.remove('sure'); x.textContent = '🗑'; } }, 4000); return; }
@@ -2176,14 +2207,20 @@ function expWhy(x){ const e = String(x.error || x.state || ''), m = /^(\S+\.(?:m
 // frames between the 24 fps ones (hard cuts are never blended), then Real-ESRGAN (anime or real-photo model) sizes it up, written as
 // high-bitrate HEVC with the sound copied. Smooth the clips first (✂ Edit › 🪄 Smooth): RIFE copies a stutter, it doesn't remove it.
 // R().k4 = {id, pc, state, done, total, note, file, size, fps, err, want}; a new ⬇ Export drops it.
-const K4_FPS = [[48, '48 fps (2×)'], [60, '60 fps'], [24, 'Keep 24']], K4_SIZE = [['2x', '2× bigger'], ['4k', '4K']], K4_LOOK = [['anime', '🎨 Painted / anime'], ['live', '📷 Real']];
-const k4Opt = () => ({fps:[48, 60, 24].includes(S.k4fps) ? S.k4fps : 48, size:S.k4size==='4k' ? '4k' : '2x', look:S.k4look==='live' ? 'live' : 'anime'});
+const K4_FPS = [[48, '48 fps (2×)'], [60, '60 fps'], [24, 'Keep 24']], K4_SIZE = [['keep', 'Same size (no upscale)'], ['2x', '2× bigger'], ['4k', '4K']], K4_LOOK = [['anime', '🎨 Painted / anime'], ['live', '📷 Real']];
+// 🎞 (Jordan 2026-12-01: "can we try just the frame rate increase without the terrible looking 4k upscale?") Same size = RIFE only, no
+// Real-ESRGAN, the export's own size (helper's {up:false}); it's the default now (S.k4keep switched everyone over once)
+const k4Opt = () => { if(!S.k4keep){ S.k4keep = 1; S.k4size = 'keep'; } return {fps:[48, 60, 24].includes(S.k4fps) ? S.k4fps : 48, size:['4k', '2x'].includes(S.k4size) ? S.k4size : 'keep', look:S.k4look==='live' ? 'live' : 'anime'}; };
 // the helper sizes the long side to this (1280–3840): 2× the export's long side, or 3840 for 4K
-const k4Long = (size, w, h) => size==='4k' ? 3840 : Math.max(1280, Math.min(3840, 2 * (Math.max(w || 0, h || 0) || 768)));
+// 📱 (Jordan 2026-12-01: a 3840×3840 finish showed a blank page on her iPhone) an iPhone plays at most about 4K widescreen's pixels
+// (3840×2160 ≈ 8.3 MP a frame): a square or tall reel's long side is held down so the whole frame stays under that (square: 2880)
+const K4_MAXPX = 3840 * 2160;
+const k4Long = (size, w, h) => { const L0 = size==='4k' ? 3840 : Math.max(1280, Math.min(3840, 2 * (Math.max(w || 0, h || 0) || 768))), a = Math.max(w || 1, h || 1) / Math.max(1, Math.min(w || 1, h || 1));
+  return Math.min(L0, Math.floor((Math.sqrt(K4_MAXPX * a) + 1) / 16) * 16); };
 async function k4Go(r){ const r0 = r || R(), x = r0.exp; if(!x || x.state!=='done' || !x.file) return; const o = (pipeRun(r0) && r0.pipe.lock && r0.pipe.lock.k4) || k4Opt(); // (🔒 a run keeps the 📺 settings it started with)
   if(!x.w){ try{ const v = document.createElement('video'); v.muted = true; v.preload = 'metadata'; v.src = expUrl(x);
       await new Promise((ok, no) => { v.onloadedmetadata = ok; v.onerror = no; setTimeout(no, 8000); }); x.w = v.videoWidth; x.h = v.videoHeight; }catch(e){} }
-  const body = {filename:x.file.filename, subfolder:x.file.subfolder || '', long:k4Long(o.size, x.w, x.h), smooth:o.fps!==24, look:o.look, loop:false}; if(o.fps===60) body.fps = 60;
+  const body = {filename:x.file.filename, subfolder:x.file.subfolder || '', long:o.size==='keep' ? Math.max(1280, x.w || 0, x.h || 0) : k4Long(o.size, x.w, x.h), smooth:o.fps!==24, look:o.look, loop:false}; if(o.fps===60) body.fps = 60; if(o.size==='keep') body.up = false;
   // (Jordan 2026-11-29: "does it run on Main and Render depending on which is free?") the least busy PC that's on takes it: both share
   // the Dropbox output folder, so either one finds the export (and the finished file lands next to it, seen by both). Ties go to the
   // PC that made the export; one with a finish already running is skipped.
@@ -2201,7 +2238,7 @@ async function k4Go(r){ const r0 = r || R(), x = r0.exp; if(!x || x.state!=='don
 // online, a film with a cut 3 s or more from each end is finished in two stretches, split at the cut nearest its middle: the finishing PC
 // takes the first, the other PC the second (each <name>_4K_p0/_p1.mp4, no sound), then the finishing PC joins them with the film's sound
 // into <name>_4K.mp4. A cut is where RIFE paints nothing in between anyway, so the join can't show. Older helpers (no split) aren't asked.
-async function k4Split(x, body, o, r0 = R()){ const RL = E && E.roles ? E.roles() : null; if(!RL || !RL.active || RL.lanesActive || body.loop) return false; // (🛤 lanes: the whole finish stays on the Run it all PC)
+async function k4Split(x, body, o, r0 = R()){ const RL = E && E.roles ? E.roles() : null; if(!RL || !RL.active || RL.lanesActive || body.loop || body.up===false) return false; // (🛤 lanes: the whole finish stays on the Run it all PC)
   const P = (E && E.pcs ? E.pcs() : []).filter(p => p.on && p.online), F = P.find(p => p.url===RL.fin), U = P.find(p => p.url===RL.user); if(!F || !U) return false;
   const secs = +x.secs || 0, cut = (x.cuts || []).filter(c => c >= 3 && secs - c >= 3).sort((a, b) => Math.abs(a - secs / 2) - Math.abs(b - secs / 2))[0]; if(!cut) return false;
   const can = async u => { try{ const j = await (await fetch(u + '/renderdeck/h3finjoin?probe=1')).json(); return !!(j && j.split); }catch(e){ return false; } };
@@ -2242,7 +2279,7 @@ function k4Draw(){ const el = $('#fnK4'); if(!el) return; const K = R().k4, o = 
   else if(K && K.state==='done' && K.file) st = `<button class="big pri" id="k4Save" style="width:100%;margin-top:8px">📲 Save the finished video</button><div class="note" style="margin-top:4px">${esc(K.size || '')}${K.fps ? ' at ' + Math.round(K.fps) + ' fps' : ''}${K.smoothed===false && K.want && K.want.fps!==24 ? ' (not smoothed: ' + esc(K.note || 'no RIFE on that PC') + ')' : ''} · <a href="${esc(expUrl(K))}" target="_blank" rel="noopener">▶ Open the mp4</a></div>`;
   else if(K && K.state==='failed') st = `<div class="note" style="margin-top:8px;color:var(--bad)">📺 The finish didn't work: ${esc(K.err || '')}</div>`;
   el.innerHTML = `<div class="lab" style="margin-top:16px"><span>📺 Finish it: smoother and bigger</span></div>
-    <div class="note">On the exported video, on the PC that's free: RIFE paints in-between frames for a smoother frame rate (never across a cut), then Real-ESRGAN makes it bigger with clean lines, saved as a high-quality video. 🪄 Smooth the clips first if they stutter: RIFE copies a stutter, it doesn't fix it. The export stays as it is.</div>
+    <div class="note">On the exported video, on the PC that's free: RIFE paints in-between frames for a smoother frame rate (never across a cut), then, unless you pick Same size, Real-ESRGAN makes it bigger, saved as a high-quality video. 🪄 Smooth the clips first if they stutter: RIFE copies a stutter, it doesn't fix it. The export stays as it is.</div>
     <div class="lab" style="margin-top:8px"><span>Frame rate</span></div>${seg('k4F', K4_FPS, o.fps)}
     <div class="lab" style="margin-top:8px"><span>Size</span></div>${seg('k4S', K4_SIZE, o.size)}
     <div class="lab" style="margin-top:8px"><span>Upscaler</span></div>${seg('k4L', K4_LOOK, o.look)}

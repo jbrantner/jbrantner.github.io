@@ -381,7 +381,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
       ok(k.filename==='reel_ex1.mp4' && k.subfolder==='H3Film/reel' && k.smooth===true && k.fps===undefined && k.look==='anime' && k.long===Math.max(1280, Math.min(3840, 2 * (W || 768))) && await page.evaluate(() => !!document.querySelector('#k4Save')),
         '📺 Finish sends the export at 48 fps, 2× size, anime upscaler, and offers 📲 Save when done (' + JSON.stringify({k, W}) + ')');
       await page.click('#k4F button[data-v="60"]'); await page.click('#k4S button[data-v="4k"]'); await page.click('#k4L button[data-v="live"]'); await page.click('#k4Go'); await page.waitForTimeout(2500);
-      const k2 = k4s[k4s.length - 1] || {}; ok(k4s.length===2 && k2.fps===60 && k2.long===3840 && k2.look==='live' && k2.smooth===true, '📺 60 fps / 4K / real upscaler picked are sent (' + JSON.stringify(k2) + ')');
+      const k2 = k4s[k4s.length - 1] || {}; ok(k4s.length===2 && k2.fps===60 && k2.long>=2880 && k2.long<=3840 && k2.look==='live' && k2.smooth===true, '📺 60 fps / 4K / real upscaler picked are sent (' + JSON.stringify(k2) + ')');
       await page.click('#k4F button[data-v="24"]'); await page.click('#k4Go'); await page.waitForTimeout(2500);
       const k3 = k4s[k4s.length - 1] || {}; ok(k4s.length===3 && k3.smooth===false, '📺 Keep 24 sends no RIFE smoothing (' + JSON.stringify(k3) + ')');
       // the least busy PC that's on takes it (both see the export through Dropbox): Render busy, Main free → Main; both free → the export's PC

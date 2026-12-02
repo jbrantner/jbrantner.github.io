@@ -83,8 +83,12 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   ok(done.state==='done' && done.cs.every((c, i) => c.n===1 && !c.arch.length && c.pick===base[i].pick) && /Finished renders/.test(done.txt) && done.opts===1,
     '🏁 done: the smoothings were deleted, each clip is back as it was, the bar says the video is in Finished renders (' + JSON.stringify(done) + ')');
   ok(fin.L.length===1 && fin.rows===1 && fin.ex && fin.L[0].file.filename===fin.ex.file.filename && done.P.final===fin.L[0].id, '🏁 the export is kept as one finished video, listed under the bar (' + JSON.stringify(fin) + ')');
-  await page.click('#finBox [data-a="rm"]'); await page.click('#finBox [data-a="rm"]'); await page.waitForTimeout(200);
-  ok(await page.evaluate(() => !(REEL.R().finals || []).length && !document.querySelector('#finBox').innerHTML), '🏁 ✕ twice takes it off the list');
+  const cl = await page.evaluate(() => !document.querySelector('#finDet').open && /Finished renders \(1\)/.test(document.querySelector('#finDet summary').textContent));
+  ok(cl, '📁 Finished renders is a folder, closed until tapped, with the count');
+  await page.click('#finDet summary'); await page.waitForTimeout(200);
+  ok(await page.evaluate(() => document.querySelector('#finDet').open && getComputedStyle(document.querySelector('#finBox [data-a="rm"]')).display==='none'), '📁 opens on a tap; 🗑 Remove is hidden behind ⋯ More');
+  await page.click('#finBox [data-a="more"]'); await page.click('#finBox [data-a="rm"]'); await page.click('#finBox [data-a="rm"]'); await page.waitForTimeout(200);
+  ok(await page.evaluate(() => !(REEL.R().finals || []).length && !document.querySelector('#finBox').innerHTML), '🏁 ⋯ More › 🗑 twice takes it off the list');
   await page.click('#runOk'); await page.waitForTimeout(200);
   ok(await page.evaluate(() => !document.querySelector('#runBox').innerHTML), '✕ hides the finished bar');
   // 2. ■ Stop: what it made is deleted and the clips are back as they were
