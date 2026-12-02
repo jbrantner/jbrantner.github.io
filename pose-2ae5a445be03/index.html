@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="pose-build" content="2026-12-02-1">
+<meta name="pose-build" content="2026-12-02-2">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#111217">
@@ -254,13 +254,28 @@ async function loadChars(){
 function idbH3(id){ return new Promise(ok => { try{ const r = indexedDB.open('h3deck'); r.onupgradeneeded = () => { try{ r.transaction.abort(); }catch(e){} ok(null); };
   r.onsuccess = () => { const db = r.result; if(!db.objectStoreNames.contains('media')){ db.close(); return ok(null); } const g = db.transaction('media').objectStore('media').get(id); g.onsuccess = () => { ok(g.result || null); db.close(); }; g.onerror = () => { ok(null); db.close(); }; };
   r.onerror = () => ok(null); }catch(e){ ok(null); } }); }
-function charPcPath(id){ for(const p of pcList()){ const v = UP[id + '|' + p.url]; if(v && KIT[p.url] && KIT[p.url].on) return {url:p.url, path:v}; } return null; }
-async function charSrc(id){ const k = 'ch_' + id; if(URLS[k]) return URLS[k]; const b = await idbH3(id); if(b) return URLS[k] = URL.createObjectURL(b);
-  const m = MEDIA[id]; if(m && m.thumb) return m.thumb; const at = charPcPath(id); if(at){ const i = at.path.lastIndexOf('/'); return viewUrl(at.url, at.path.slice(i + 1), i > 0 ? at.path.slice(0, i) : '', 'input'); } return ''; }
-async function charOn(url, id){ const own = UP[id + '|' + url]; if(own) return own; const b = await idbH3(id);
-  let blob = b; if(!blob){ const at = charPcPath(id); if(at){ const i = at.path.lastIndexOf('/'); const r = await fetch(viewUrl(at.url, at.path.slice(i + 1), i > 0 ? at.path.slice(0, i) : '', 'input')); if(r.ok) blob = await r.blob(); } }
-  if(!blob) throw new Error("Couldn't find the character's picture on this phone or the PCs");
-  const f = await upBlob(url, blob, 'h3deck_' + id + '.png', 'h3deck'); UP[id + '|' + url] = f; return f; }
+// Jordan 2026-12-01: "Still white". The phone can drop H3 Deck's pictures while the save stays, and a picture taken from a render
+// lives in the PCs' output (media.remote/url), so every place is tried in turn; whatever is found is kept in this app's own store.
+const extOf = id => (((MEDIA[id] || {}).name || '').match(/\.[a-z0-9]+$/i) || ['.png'])[0].toLowerCase();
+const tmo = (u, ms) => { const c = new AbortController(), t = setTimeout(() => c.abort(), ms || 8000); return fetch(u, {cache:'no-store', signal:c.signal}).finally(() => clearTimeout(t)); };
+const CHB = {};
+function charBlob(id){ return CHB[id] || (CHB[id] = (async () => {
+  let b = await IDB.get('ch_' + id); if(b && b.size) return b;
+  b = await idbH3(id); if(b && b.size){ IDB.put('ch_' + id, b).catch(() => 0); return b; }
+  const m = MEDIA[id] || {}, tries = [];
+  if(m.url) tries.push(m.url);
+  for(const p of pcList()){ const nm = UP[id + '|' + p.url] || 'h3deck/h3deck_' + id + extOf(id), i = nm.lastIndexOf('/'); tries.push(viewUrl(p.url, nm.slice(i + 1), i > 0 ? nm.slice(0, i) : '', 'input')); }
+  const got = await Promise.all(tries.map(u => tmo(u).then(r => r.ok ? r.blob() : null).catch(() => null)));
+  b = got.find(x => x && x.size && /^image\//.test(x.type || 'image/')); if(b){ IDB.put('ch_' + id, b).catch(() => 0); return b; }
+  delete CHB[id]; return null; })()); }
+async function charSrc(id){ const k = 'ch_' + id; if(URLS[k]) return URLS[k]; const b = await charBlob(id); if(b) return URLS[k] = URL.createObjectURL(b);
+  return (MEDIA[id] || {}).thumb || ''; }
+const charThumb = id => (MEDIA[id] || {}).thumb || (S.char && S.char.pic === id && S.char.thumb) || '';
+async function charOn(url, id){ const own = UP[id + '|' + url]; if(own){ const i = own.lastIndexOf('/');
+    try{ const r = await tmo(viewUrl(url, own.slice(i + 1), i > 0 ? own.slice(0, i) : '', 'input')); if(r.ok) return own; }catch(e){} }
+  const m = MEDIA[id] || {}; if(m.remote && /\[output\]$/.test(m.remote)) return m.remote;
+  const b = await charBlob(id); if(!b) throw new Error("Couldn't find the character's picture on this phone or the PCs");
+  const f = await upBlob(url, b, 'h3deck_' + id + extOf(id), 'h3deck'); UP[id + '|' + url] = f; return f; }
 
 // ---------- the ComfyUI jobs
 function graphStart(k){ const g = {}; let n = 0; const add = (cls, inputs) => { const id = String(++n); g[id] = {class_type:cls, inputs, _meta:{title:cls}}; return id; };
@@ -406,7 +421,8 @@ async function exportAll(){ if(!S.items.length) return toast('Add a character to
 // ---------- drawing the page
 async function drawSlots(){ const P = S.poses.find(x => x.id === S.pose);
   $('#poseBtn').innerHTML = P ? `<img src="${esc(P.thumb)}" alt="">` : 'Pick'; $('#poseName').textContent = P ? P.name : ' ';
-  $('#charName').textContent = S.char ? S.char.name : ' '; $('#charBtn').innerHTML = S.char ? `<img src="${esc(await charSrc(S.char.pic))}" alt="">` : 'Pick'; }
+  $('#charName').textContent = S.char ? S.char.name : ' '; if(!S.char){ $('#charBtn').innerHTML = 'Pick'; return; } const pic = S.char.pic, th = charThumb(pic);
+  $('#charBtn').innerHTML = `<img src="${esc(th)}" alt=""${th ? '' : ' style="opacity:0"'}>`; const u = await charSrc(pic); const im = $('#charBtn img'); if(u && im && S.char && S.char.pic === pic){ im.src = u; im.style.opacity = ''; } }
 async function drawOpts(){ const R = S.runs[S.run], selR = S.items.find(i => i.id === S.sel);
   $('#runat').textContent = S.runs.length ? (S.run + 1) + ' of ' + S.runs.length + (R ? ' · ' + R.charName + ' · ' + R.poseName : '') : 'none yet';
   $('#prev').disabled = S.run <= 0; $('#next').disabled = S.run >= S.runs.length - 1;
@@ -422,10 +438,10 @@ function drawPoseSheet(){
   $('#poseGrid').innerHTML = S.poses.length ? S.poses.map(P => `<div class="card${S.pose === P.id ? ' on' : ''}" data-p="${P.id}" role="button"><img src="${esc(P.thumb)}" alt=""><b>${esc(P.name)}</b><button class="x" data-x="${P.id}">✕</button></div>`).join('') : '';
   $('#poseMade').innerHTML = (S.made || []).map(J => `<button class="opt" data-m="${J.id}" style="background:#ececec">${J.state === 'done' ? `<img src="${esc(viewUrl(J.pc, J.file, J.sub))}" alt="">` : J.state === 'fail' ? `<span class="st bad">✕ ${esc(J.err)}</span>` : `<span class="st" style="color:#444">${esc(J.at || 'making')}</span>`}</button>`).join('');
   $('#poseNote').textContent = (S.made || []).some(J => J.state === 'done') ? 'Tap a mannequin to save it as a pose.' : S.poses.length ? 'Tap a pose to use it. ✕ removes it.' : 'No poses yet. Add a photo or sketch, or describe one.'; }
-async function drawChars(){ await loadChars(); const box = $('#charList');
+async function drawChars(){ const box = $('#charList'); await loadChars();
   if(!CHARS.length){ box.innerHTML = '<p class="note">No characters with pictures found. Make one in Reel first (on this phone).</p>'; return; }
-  box.innerHTML = CHARS.map(L => `<div class="char"><div class="nm">${esc(L.name || 'Character')}</div><div class="row">${(L.pics || []).map(id => `<button data-c="${L.id}" data-pic="${id}"${S.char && S.char.pic === id ? ' style="outline:2px solid var(--accent)"' : ''}><img alt=""></button>`).join('')}</div></div>`).join('');
-  for(const b of box.querySelectorAll('[data-pic]')) charSrc(b.dataset.pic).then(u => { b.querySelector('img').src = u; }); }
+  box.innerHTML = CHARS.map(L => `<div class="char"><div class="nm">${esc(L.name || 'Character')}</div><div class="row">${(L.pics || []).map(id => `<button data-c="${L.id}" data-pic="${id}"${S.char && S.char.pic === id ? ' style="outline:2px solid var(--accent)"' : ''}><img alt="" src="${esc(charThumb(id))}"></button>`).join('')}</div></div>`).join('');
+  for(const b of box.querySelectorAll('[data-pic]')) charSrc(b.dataset.pic).then(u => { if(u) b.querySelector('img').src = u; }); }
 
 // ---------- taps
 document.addEventListener('click', e => { const t = e.target;
@@ -438,7 +454,7 @@ document.addEventListener('click', e => { const t = e.target;
   const x = t.closest('[data-x]'); if(x){ e.stopPropagation(); if(confirmDel(x.dataset.x)) delPose(x.dataset.x); return; }
   const p = t.closest('[data-p]'); if(p){ S.pose = p.dataset.p; keep(); $('#poseSheet').hidden = true; drawSlots(); return; }
   const m = t.closest('[data-m]'); if(m){ const J = S.made.find(j => j.id === m.dataset.m); if(J && J.state === 'done') keepMannequin(J); return; }
-  const c = t.closest('[data-c]'); if(c){ const L = CHARS.find(l => l.id === c.dataset.c); if(L){ S.char = {id:L.id, name:L.name, pic:c.dataset.pic}; keep(); $('#charSheet').hidden = true; drawSlots(); } return; } });
+  const c = t.closest('[data-c]'); if(c){ const L = CHARS.find(l => l.id === c.dataset.c); if(L){ let th = ''; try{ const im = c.querySelector('img'); if(im && im.naturalWidth) th = thumbOf(im, 320); }catch(x){} S.char = {id:L.id, name:L.name, pic:c.dataset.pic, thumb:th}; keep(); $('#charSheet').hidden = true; drawSlots(); } return; } });
 let DELARM = null; const confirmDel = id => { if(DELARM === id){ DELARM = null; return true; } DELARM = id; toast('Tap ✕ again to remove that pose'); setTimeout(() => { if(DELARM === id) DELARM = null; }, 3000); return false; };
 $('#poseBtn').onclick = () => { $('#poseSheet').hidden = false; drawPoseSheet(); };
 $('#charBtn').onclick = () => { $('#charSheet').hidden = false; $('#charList').innerHTML = '<p class="note">Looking…</p>'; drawChars(); };
