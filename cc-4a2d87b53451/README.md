@@ -4,7 +4,7 @@ Character turnaround sheets for MiniMax references (Jordan 2026-12-02). A small 
 App: https://jbrantner.github.io/cc-4a2d87b53451/ (add it to the home screen). The whole app is `index.html`; no build step.
 
 ## Screen
-- **Viewport** (16:9): the picked sheet, or the one being made with live progress. ⤢ Full screen (tap to zoom), ⬇ Save (share sheet),
+- **Viewport** (16:9): tap it for full screen. The picked sheet, or the one being made with live progress. ⤢ Full screen (tap to zoom), ⬇ Save (share sheet),
   ✎ Use this description, ↻ More like this, 🗑 (takes it out of the Library; the PC keeps the file).
 - **Description**: only the character. **Who**: Auto (read from the words: woman/girl/she → 1girl, man/boy/he → 1boy) or Girl/Boy/Other.
 - **Model**: Illustrious checkpoints on the PCs that are on; every visit starts on Bismuth.
