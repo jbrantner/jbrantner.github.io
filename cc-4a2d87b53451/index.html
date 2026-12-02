@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="cc-build" content="2026-12-02-2">
+<meta name="cc-build" content="2026-12-02-3">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#111217">
@@ -76,6 +76,16 @@ select{padding:8px}
 .card.wait,.card.fail{background:var(--panel2)}
 .card.fail .st{color:var(--bad)}
 .card .bar{position:absolute;left:0;bottom:0;height:3px;background:var(--accent)}
+/* ✂ parts */
+.parts{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+@media (min-width:600px){.parts{grid-template-columns:repeat(4,1fr)}}
+.part{padding:0;border-radius:10px;overflow:hidden;aspect-ratio:3/4;position:relative;display:flex;align-items:center;justify-content:center;
+  background:conic-gradient(#e9e9e9 25%,#fff 0 50%,#e9e9e9 0 75%,#fff 0) 0 0/14px 14px;border:2px solid var(--good)}
+.part img{width:100%;height:100%;object-fit:contain}
+.part b{position:absolute;left:0;right:0;bottom:0;background:rgba(17,18,23,.8);color:var(--text);font-size:11px;font-weight:700;padding:2px 5px;text-align:left}
+.part i{position:absolute;right:4px;top:4px;font-style:normal;font-size:12px;background:var(--good);color:#111;border-radius:50%;width:22px;height:22px;display:flex;align-items:center;justify-content:center}
+.part.off{border-color:var(--line);opacity:.35}
+.part.off i{background:var(--bad);color:#fff}
 /* sheets */
 .sheet{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;justify-content:center;z-index:20}
 .sheet .in{background:var(--panel);border:1px solid var(--line);border-radius:18px 18px 0 0;width:100%;max-width:760px;max-height:86vh;overflow:auto;padding:14px 16px calc(env(safe-area-inset-bottom,0px) + 18px);display:flex;flex-direction:column;gap:8px}
@@ -95,6 +105,7 @@ select{padding:8px}
 
   <div class="view empty" id="view"></div>
   <div class="vtools" id="vtools"></div>
+  <div class="box" id="split" hidden></div>
 
   <textarea id="desc" placeholder="Describe your character, e.g. young woman, long red hair in a braid, green eyes, freckles, brown leather jacket over a white t-shirt, black jeans, boots"></textarea>
   <div class="row"><span class="lbl">Who</span><div class="chips" id="subj"></div></div>
@@ -177,14 +188,17 @@ const NOT_STILL_LORA = /minimax|h3|pika|wan|ltx|qwen|moss|flux|hunyuan|lightning
 async function getJson(u){ const r = await fetch(u, {cache:'no-store'}); if(!r.ok) throw new Error(r.status); return r.json(); }
 async function kitOf(url){
   const [ck, lo] = await Promise.all([getJson(url + '/models/checkpoints'), getJson(url + '/models/loras').catch(() => [])]);
-  const oi = {}; await Promise.all(['FaceDetailer', 'UltralyticsDetectorProvider', 'SAMLoader'].map(async c => { try{ oi[c] = (await getJson(url + '/object_info/' + c))[c] || null; }catch(e){ oi[c] = null; } }));
+  const oi = {}; await Promise.all(['FaceDetailer', 'UltralyticsDetectorProvider', 'SAMLoader', ...SPLIT_NODES].map(async c => { try{ oi[c] = (await getJson(url + '/object_info/' + c))[c] || null; }catch(e){ oi[c] = null; } }));
   // Fix faces' two files as this PC names them (as Render Deck's faceFiles): no face model = Fix faces is skipped, not a failed render
   let face = null;
   if(oi.FaceDetailer && oi.UltralyticsDetectorProvider){ const dl = comboIn(oi.UltralyticsDetectorProvider, 'model_name'), sl = comboIn(oi.SAMLoader, 'model_name');
     const det = !listed(oi.UltralyticsDetectorProvider, 'model_name') ? 'bbox/face_yolov8m.pt' : dl.find(n => base(n).toLowerCase() === 'face_yolov8m.pt') || dl.find(n => /^bbox[\\/].*face/i.test(n)) || '';
     const sam = !oi.SAMLoader ? '' : !listed(oi.SAMLoader, 'model_name') ? 'sam_vit_b_01ec64.pth' : sl.find(n => base(n).toLowerCase() === 'sam_vit_b_01ec64.pth') || sl.find(n => /sam_vit/i.test(n)) || '';
     if(det) face = {det, sam}; }
-  return {on:true, ckpts:Array.isArray(ck) ? ck : [], loras:Array.isArray(lo) ? lo : [], face}; }
+  const ckl = Array.isArray(ck) ? ck : [], sam3 = ckl.find(n => /sam3/i.test(base(n))) || '', bgs = comboIn(oi.LoadBackgroundRemovalModel, 'bg_removal_name').filter(n => /birefnet/i.test(base(n)));
+  const split = {sam3, bg:bgs.find(n => /general/i.test(base(n))) || bgs[0] || '', oi:{SAM3_Detect:oi.SAM3_Detect}};
+  split.lacks = [!sam3 && 'SAM 3.1 (sam3.1_multiplex_fp16 in models/checkpoints)', !oi.SAM3_Detect && 'the SAM3_Detect node', !split.bg && 'BiRefNet (the background remover)', !(oi.RemoveBackground && oi.MaskToImage && oi.PreviewImage) && 'the RemoveBackground / MaskToImage nodes (update ComfyUI)'].filter(Boolean);
+  return {on:true, ckpts:ckl, loras:Array.isArray(lo) ? lo : [], face, split}; }
 async function scan(){ await Promise.all(pcList().map(async p => { try{ KIT[p.url] = await kitOf(p.url); }catch(e){ KIT[p.url] = {on:false}; } })); drawPcs(); drawCkpts(); drawLoras(); }
 const onPcs = () => pcList().filter(p => KIT[p.url] && KIT[p.url].on);
 // the LoRA file as this PC names it (it may sit in a subfolder)
@@ -297,7 +311,8 @@ function drawLive(J){ const c = $(`.card[data-id="${J.id}"]`); if(c){ const b = 
   if(S.sel === J.id){ const v = $('#view'), s = v.querySelector('.st'), b = v.querySelector('.bar'); if(s) s.textContent = (J.at || 'Making…') + (J.pct ? ' ' + Math.round(J.pct * 100) + '%' : ''); if(b) b.style.width = Math.round((J.pct || 0) * 100) + '%'; } }
 async function drawView(){ const v = $('#view'), J = sel(), t = $('#vtools');
   if(!J){ v.className = 'view empty'; v.innerHTML = '<div class="ph">Your character sheet<small>Describe your character below and tap ✨ Create</small></div>'; t.innerHTML = ''; return; }
-  t.innerHTML = (J.state === 'done' ? '<button data-v="full">⤢ Full screen</button><button data-v="save">⬇ Save</button>' : '')
+  drawSplit();
+  t.innerHTML = (J.state === 'done' ? '<button data-v="full">⤢ Full screen</button><button data-v="save">⬇ Save</button><button data-v="split">✂ Split into parts</button>' : '')
     + '<button data-v="words">✎ Use this description</button>' + (J.state === 'done' ? '<button data-v="again">↻ More like this</button>' : J.state === 'fail' ? '<button data-v="again">↻ Try again</button>' : '') + '<span class="sp"></span><button data-v="del">🗑</button>';
   if(J.state === 'done'){ const u = await picUrl(J); if(S.sel !== J.id) return; v.className = 'view'; v.innerHTML = u ? `<img src="${u}" alt="">` : `<div class="ph">Can't load this picture<small>${esc(pcName(J.pc))} is off and this phone has no copy</small></div>`; return; }
   v.className = 'view empty';
@@ -351,6 +366,7 @@ $$('.sheet').forEach(s => s.addEventListener('click', e => { if(e.target === s) 
 $('#vtools').addEventListener('click', async e => { const b = e.target.closest('[data-v]'), J = sel(); if(!b || !J) return; const v = b.dataset.v;
   if(v === 'full'){ $('#fullImg').src = await picUrl(J); $('#full').classList.remove('zoom'); $('#full').hidden = false; }
   if(v === 'save') saveIt(J);
+  if(v === 'split') splitSheet(J);
   if(v === 'words'){ $('#desc').value = S.desc = J.desc; S.subj = J.subj || 'auto'; keep(); draw(); $('#desc').focus(); toast('Description is back in the box'); }
   if(v === 'again'){ $('#desc').value = S.desc = J.desc; S.subj = J.subj || 'auto'; if(allCkpts().includes(J.ckpt)) CKPT = J.ckpt; drawCkpts(); create(); }
   if(v === 'del'){ S.items = S.items.filter(x => x.id !== J.id); S.gone.push(J.id); IDB.del('pic_' + J.id); S.sel = (S.items.find(x => x.state === 'done') || S.items[0] || {}).id || null; keep(); pushLib(); draw(); toast('Taken out of the Library (the PC keeps its copy)'); } });
@@ -362,10 +378,166 @@ async function saveIt(J){ const u = await picUrl(J); if(!u) return toast("Can't 
   try{ if(navigator.canShare && navigator.canShare({files:[f]})){ await navigator.share({files:[f]}); return; } }catch(e){ if(e.name === 'AbortError') return; }
   const a = document.createElement('a'); a.href = u; a.download = name; document.body.appendChild(a); a.click(); a.remove(); }
 
+// ---------- ✂ Split into parts (Jordan 2026-12-02): on a sheet she likes, SAM 3 finds each figure and each face, BiRefNet takes
+// the background off, and every part becomes its own see-through picture. She keeps or discards each one, adds the name and
+// description, and ⬆ saves it as a character in Reel's Library (the PCs' h3reel_chars.json, which Reel, Pose Collage and H3 Deck's
+// engine read). Anything else on the sheet that isn't a figure (a weapon, a bag, a close-up drawn on the side) becomes a part too.
+const SPLIT_NODES = ['SAM3_Detect', 'RemoveBackground', 'LoadBackgroundRemovalModel', 'MaskToImage', 'PreviewImage', 'LoadImage', 'CLIPTextEncode'];
+const splitPcs = () => onPcs().filter(p => KIT[p.url].split && !KIT[p.url].split.lacks.length);
+function fillReq(def, inputs){ const req = (def && def.input || {}).required || {};
+  for(const [k, spec] of Object.entries(req)){ if(k in inputs || !Array.isArray(spec)) continue; const l = optsOf(spec); if(l.length){ inputs[k] = l[0]; continue; } if(spec[1] && spec[1].default !== undefined) inputs[k] = spec[1].default; }
+  return inputs; }
+function splitGraph(k, file){ const g = {}; let n = 0; const add = (cls, inputs) => { const id = String(++n); g[id] = {class_type:cls, inputs, _meta:{title:cls}}; return id; };
+  const img = [add('LoadImage', {image:file}), 0];
+  const fg = add('PreviewImage', {images:[add('MaskToImage', {mask:[add('RemoveBackground', {bg_removal_model:[add('LoadBackgroundRemovalModel', {bg_removal_name:k.split.bg}), 0], image:img}), 0]}), 0]});
+  const sm = add('CheckpointLoaderSimple', {ckpt_name:k.split.sam3});
+  // one mask each ('person:8' = up to 8 of them), as H3 Deck's pose finder; faces the same way
+  const find = (word, thr) => add('PreviewImage', {images:[add('MaskToImage', {mask:[add('SAM3_Detect', fillReq(k.split.oi.SAM3_Detect, {model:[sm, 0], image:img,
+    conditioning:[add('CLIPTextEncode', {clip:[sm, 1], text:word}), 0], threshold:thr, refine_iterations:4, individual_masks:true})), 0]}), 0]});
+  return {g, fg, people:find('person:8', 0.35), faces:find('face:8', 0.4)}; }
+async function upSheet(url, J){ const u = await picUrl(J); if(!u) throw new Error("This phone has no copy of the sheet and " + pcName(J.pc) + " is off");
+  const b = await (await fetch(u)).blob(), fd = new FormData(); fd.append('image', b, 'sheet_' + J.id + '.png'); fd.append('overwrite', 'true'); fd.append('subfolder', 'charcreator');
+  const r = await fetch(url + '/upload/image', {method:'POST', body:fd}); if(!r.ok) throw new Error('Sending the sheet to ' + pcName(url) + ' failed (' + r.status + ')');
+  const j = await r.json(); return (j.subfolder ? j.subfolder + '/' : '') + j.name; }
+async function splitSheet(J){ if(J.split && /send|wait|cut/.test(J.split.state)) return toast('Already splitting this one');
+  if(!onPcs().length) await scan(); const l = splitPcs();
+  if(!l.length){ const k = onPcs().map(p => KIT[p.url]).find(k => k.split); return toast(k ? 'Your PCs are missing ' + k.split.lacks.join(', ') : "Your PCs can't be reached right now", 6000); }
+  const url = (l.find(p => p.url === J.pc) || l[0]).url, old = J.split, X = J.split = {state:'send', pc:url, t:Date.now(), parts:[], name:(old && old.name) || '', desc:(old && old.desc) || clean(J.desc), saved:old && old.saved};
+  keep(); drawSplit();
+  try{ const file = await upSheet(url, J), G = splitGraph(KIT[url], file); X.at = 'SAM 3 is finding the figures and faces on ' + pcName(url) + '…'; drawSplit();
+    X.pid = await send(url, G.g); X.state = 'wait'; X.out = {fg:G.fg, people:G.people, faces:G.faces}; keep(); await splitWatch(J); }
+  catch(e){ X.state = 'fail'; X.err = e.message; keep(); drawSplit(); } }
+async function splitWatch(J){ const X = J.split; if(!X || X.state !== 'wait' || POLLING.has(X.pid)) return; POLLING.add(X.pid);
+  try{ let h = null; const t0 = Date.now();
+    for(;;){ await new Promise(r => setTimeout(r, POLL)); try{ h = (await getJson(X.pc + '/history/' + X.pid))[X.pid]; }catch(e){ h = null; }
+      if(h && h.status && h.status.status_str === 'error'){ const m = (h.status.messages || []).find(x => x[0] === 'execution_error'), e = m && m[1] || {}; throw new Error((e.node_type ? e.node_type + ': ' : '') + String(e.exception_message || 'ComfyUI hit an error').trim().slice(0, 200)); }
+      if(h && h.outputs && h.outputs[X.out.fg]) break;
+      if(Date.now() - t0 > 10 * 60000) throw new Error('it took too long'); }
+    X.state = 'cut'; X.at = 'Cutting out the parts…'; drawSplit();
+    const pics = async id => { const fs = ((h.outputs[id] || {}).images || []).filter(f => f && f.filename), out = [];
+      for(const f of fs){ const r = await fetch(X.pc + '/view?filename=' + encodeURIComponent(f.filename) + '&subfolder=' + encodeURIComponent(f.subfolder || '') + '&type=' + (f.type || 'temp')); if(r.ok) out.push(await imgOf(URL.createObjectURL(await r.blob()))); } return out; };
+    const [fg] = await pics(X.out.fg), people = await pics(X.out.people), faces = await pics(X.out.faces);
+    if(!fg) throw new Error('the background remover sent nothing back');
+    const sheet = await imgOf(await picUrl(J)), parts = cutParts(sheet, fg, people, faces);
+    for(const P of parts){ await IDB.put('part_' + P.id, P.blob); URLS['part_' + P.id] = URL.createObjectURL(P.blob); delete P.blob; }
+    (X.oldParts || []).forEach(id => IDB.del('part_' + id));
+    X.parts = parts; X.state = 'done'; if(!parts.length) X.err = 'Nothing was found on this sheet.'; }
+  catch(e){ X.state = 'fail'; X.err = e.message; }
+  finally{ POLLING.delete(X.pid); keep(); drawSplit(); } }
+const imgOf = src => new Promise((ok, no) => { const im = new Image(); im.crossOrigin = 'anonymous'; im.onload = () => ok(im); im.onerror = () => no(new Error("Couldn't open a picture")); im.src = src; });
+function pixels(im, W, H){ const c = document.createElement('canvas'); c.width = W; c.height = H; const x = c.getContext('2d', {willReadFrequently:true}); x.drawImage(im, 0, 0, W, H); return x.getImageData(0, 0, W, H).data; }
+// grow a 0/1 mask by r pixels (box), in two passes
+function grow(m, W, H, r){ const t = new Uint8Array(W * H), o = new Uint8Array(W * H);
+  for(let y = 0; y < H; y++){ let c = 0; const R = y * W; for(let x = -r; x < W; x++){ if(x + r < W) c += m[R + x + r]; if(x - r - 1 >= 0) c -= m[R + x - r - 1]; if(x >= 0) t[R + x] = c > 0 ? 1 : 0; } }
+  for(let x = 0; x < W; x++){ let c = 0; for(let y = -r; y < H; y++){ if(y + r < H) c += t[(y + r) * W + x]; if(y - r - 1 >= 0) c -= t[(y - r - 1) * W + x]; if(y >= 0) o[y * W + x] = c > 0 ? 1 : 0; } }
+  return o; }
+function boxOf(m, W, H){ let x0 = W, y0 = H, x1 = -1, y1 = -1, n = 0; for(let y = 0; y < H; y++) for(let x = 0; x < W; x++) if(m[y * W + x]){ n++; if(x < x0) x0 = x; if(x > x1) x1 = x; if(y < y0) y0 = y; if(y > y1) y1 = y; }
+  return n ? {x0, y0, x1, y1, n} : null; }
+// one see-through picture: the sheet's pixels inside the box, alpha = BiRefNet's foreground (x the part's own area, if given)
+function cutOut(src, A, W, box, area, pad){ const x0 = Math.max(0, box.x0 - pad), y0 = Math.max(0, box.y0 - pad), x1 = Math.min(W - 1, box.x1 + pad), y1 = Math.min(src.H - 1, box.y1 + pad), w = x1 - x0 + 1, h = y1 - y0 + 1;
+  const c = document.createElement('canvas'); c.width = w; c.height = h; const x = c.getContext('2d'), d = x.createImageData(w, h);
+  for(let yy = 0; yy < h; yy++) for(let xx = 0; xx < w; xx++){ const i = (y0 + yy) * W + x0 + xx, o = (yy * w + xx) * 4; d.data[o] = src.px[i * 4]; d.data[o + 1] = src.px[i * 4 + 1]; d.data[o + 2] = src.px[i * 4 + 2]; d.data[o + 3] = area && !area[i] ? 0 : A[i]; }
+  x.putImageData(d, 0, 0); return c; }
+function cutParts(sheet, fgIm, people, faces){ const W = sheet.naturalWidth, H = sheet.naturalHeight, N = W * H, src = {px:pixels(sheet, W, H), H};
+  const fp = pixels(fgIm, W, H), A = new Uint8ClampedArray(N), fg = new Uint8Array(N); for(let i = 0; i < N; i++){ A[i] = fp[i * 4]; fg[i] = A[i] > 128 ? 1 : 0; }
+  const bin = im => { const p = pixels(im, W, H), m = new Uint8Array(N); for(let i = 0; i < N; i++) m[i] = p[i * 4] > 127 ? 1 : 0; return m; };
+  const minA = N * 0.004, r = Math.max(3, Math.round(Math.min(W, H) / 150)), out = [], mk = (kind, c, box) => ({id:uid('p'), kind, keep:true, w:c.width, h:c.height, cx:(box.x0 + box.x1) / 2, c});
+  // 🧍 each figure SAM 3 found, its edge grown a little so hair tips and fingers that SAM shaved off come back from BiRefNet
+  const covered = new Uint8Array(N), seen = [];
+  for(const im of people){ const m = grow(bin(im), W, H, r), b = boxOf(m, W, H); if(!b || b.n < minA) continue;
+    let fgIn = 0; for(let i = 0; i < N; i++) if(m[i] && fg[i]) fgIn++; if(fgIn < minA) continue;
+    // the same figure twice (SAM sometimes gives a whole figure and a piece of it): keep the first
+    if(seen.some(s => { let o = 0; for(let i = 0; i < N; i += 7) if(s[i] && m[i]) o++; let k = 0; for(let i = 0; i < N; i += 7) if(m[i]) k++; return o > k * 0.7; })) continue;
+    seen.push(m); for(let i = 0; i < N; i++) if(m[i]) covered[i] = 1; out.push(mk('figure', cutOut(src, A, W, b, m, r * 2), b)); }
+  // 🙂 each face, as a head close-up (the box widened so hair and neck come in), background off
+  for(const im of faces){ const b = boxOf(bin(im), W, H); if(!b || b.n < N * 0.0003) continue; const bw = b.x1 - b.x0, bh = b.y1 - b.y0;
+    const bb = {x0:Math.round(b.x0 - bw * 0.6), x1:Math.round(b.x1 + bw * 0.6), y0:Math.round(b.y0 - bh * 0.7), y1:Math.round(b.y1 + bh * 0.6)};
+    out.push(mk('face', cutOut(src, A, W, bb, null, 0), b)); }
+  // 🧩 anything else on the sheet BiRefNet kept that no figure covers: each separate piece is a part
+  const rest = new Uint8Array(N); for(let i = 0; i < N; i++) rest[i] = fg[i] && !covered[i] ? 1 : 0;
+  const lab = new Int32Array(N), q = new Int32Array(N); let L = 0;
+  for(let s0 = 0; s0 < N; s0++){ if(!rest[s0] || lab[s0]) continue; L++; let h = 0, e = 0; q[e++] = s0; lab[s0] = L; let x0 = W, y0 = H, x1 = 0, y1 = 0;
+    while(h < e){ const i = q[h++], x = i % W, y = (i - x) / W; if(x < x0) x0 = x; if(x > x1) x1 = x; if(y < y0) y0 = y; if(y > y1) y1 = y;
+      for(const j of [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i >= W ? i - W : -1, i < N - W ? i + W : -1]) if(j >= 0 && rest[j] && !lab[j]){ lab[j] = L; q[e++] = j; } }
+    if(e < minA) continue; const area = new Uint8Array(N); for(let k = 0; k < e; k++) area[q[k]] = 1;
+    out.push(mk('part', cutOut(src, A, W, {x0, y0, x1, y1}, grow(area, W, H, 2), 4), {x0, y0, x1, y1})); }
+  const order = {figure:0, face:1, part:2}, names = {figure:'Figure', face:'Face', part:'Part'}, cnt = {};
+  out.sort((a, b) => order[a.kind] - order[b.kind] || a.cx - b.cx);
+  return out.map(P => { cnt[P.kind] = (cnt[P.kind] || 0) + 1; P.label = names[P.kind] + ' ' + cnt[P.kind];
+    const d = atob(P.c.toDataURL('image/png').split(',')[1]), u = new Uint8Array(d.length); for(let i = 0; i < d.length; i++) u[i] = d.charCodeAt(i);
+    P.blob = new Blob([u], {type:'image/png'}); delete P.c; delete P.cx; return P; }); }
+async function partUrl(P){ const k = 'part_' + P.id; if(URLS[k]) return URLS[k]; const b = await IDB.get(k); return b ? (URLS[k] = URL.createObjectURL(b)) : ''; }
+async function drawSplit(){ const box = $('#split'), J = sel(), X = J && J.state === 'done' && J.split;
+  if(!X){ box.hidden = true; return; } box.hidden = false;
+  if(X.state !== 'done'){ box.innerHTML = `<div class="row"><h2 style="flex:1">✂ Parts</h2>${X.state === 'fail' ? '<button data-sp="again" style="min-height:32px;font-size:13px">↻ Try again</button>' : ''}</div>`
+    + (X.state === 'fail' ? `<p class="err">Couldn't split it: ${esc(X.err || '')}</p>` : `<p class="note">${esc(X.at || 'Sending the sheet to ' + pcName(X.pc) + '…')}</p>`); return; }
+  const kept = X.parts.filter(P => P.keep).length;
+  box.innerHTML = `<div class="row"><h2 style="flex:1">✂ Parts</h2><span class="note">${kept} of ${X.parts.length} kept</span><button data-sp="again" style="min-height:32px;font-size:13px" title="Split it again">↻</button></div>
+    ${X.err ? `<p class="err">${esc(X.err)}</p>` : '<p class="note">Tap a part to keep or discard it.</p>'}
+    <div class="parts">${X.parts.map(P => `<button class="part${P.keep ? '' : ' off'}" data-part="${P.id}"><img alt=""><i>${P.keep ? '✓' : '✕'}</i><b>${esc(P.label)}</b></button>`).join('')}</div>
+    <input type="text" id="chName" placeholder="Character name" value="${esc(X.name || '')}">
+    <textarea id="chDesc" rows="3" placeholder="Description (what Reel says about her look)">${esc(X.desc || '')}</textarea>
+    <div class="row"><button class="go" data-sp="lib" style="min-height:44px;font-size:15px">⬆ Save as a character</button><button data-sp="dl">⬇ Kept parts</button></div>
+    <p class="note">${X.saved ? '✓ Saved to your character Library as "' + esc(X.saved.name) + '". Saving again updates her. ' : ''}Goes to the Library Reel and Pose Collage use, on a white background (MiniMax reads see-through as black).</p>`;
+  for(const P of X.parts){ const u = await partUrl(P), im = box.querySelector(`[data-part="${P.id}"] img`); if(im && u) im.src = u; } }
+$('#split').addEventListener('input', e => { const J = sel(), X = J && J.split; if(!X) return; if(e.target.id === 'chName') X.name = e.target.value; if(e.target.id === 'chDesc') X.desc = e.target.value; keep(); });
+$('#split').addEventListener('click', async e => { const J = sel(), X = J && J.split; if(!X) return; const p = e.target.closest('[data-part]'), b = e.target.closest('[data-sp]');
+  if(p){ const P = X.parts.find(x => x.id === p.dataset.part); if(P){ P.keep = !P.keep; keep(); p.classList.toggle('off', !P.keep); p.querySelector('i').textContent = P.keep ? '✓' : '✕';
+    const n = $('#split .row .note'); if(n) n.textContent = X.parts.filter(x => x.keep).length + ' of ' + X.parts.length + ' kept'; } return; }
+  if(!b) return; const v = b.dataset.sp;
+  if(v === 'again'){ X.oldParts = (X.parts || []).map(P => P.id); splitSheet(J).then(() => { (X.oldParts || []).forEach(id => IDB.del('part_' + id)); }); }
+  if(v === 'dl') saveParts(J);
+  if(v === 'lib'){ b.disabled = true; try{ await toLibrary(J); }finally{ b.disabled = false; } } });
+async function saveParts(J){ const X = J.split, ks = X.parts.filter(P => P.keep); if(!ks.length) return toast('Keep at least one part');
+  const nm = (X.name || 'character').trim().replace(/[^\w-]+/g, '_'), files = [];
+  for(const P of ks){ const b = await IDB.get('part_' + P.id); if(b) files.push(new File([b], nm + '_' + P.label.replace(/\s+/g, '').toLowerCase() + '.png', {type:'image/png'})); }
+  try{ if(navigator.canShare && navigator.canShare({files})){ await navigator.share({files}); return; } }catch(e){ if(e.name === 'AbortError') return; }
+  for(const f of files){ const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); } }
+
+// ⬆ into Reel's character Library: every PC's h3reel_chars.json (read, merge, write back), the pictures in each PC's input/h3deck, named
+// the way Reel's engine looks for them (h3deck_<media id>.png), so Reel brings her in on its next look at the PCs (on open and every minute)
+const CHARS_FILE = 'h3reel_chars.json', rid = (p, n) => p + Array.from(crypto.getRandomValues(new Uint8Array(n)), b => 'abcdefghijklmnopqrstuvwxyz0123456789'[b % 36]).join('');
+async function onWhite(blob){ const im = await imgOf(URL.createObjectURL(blob)), c = document.createElement('canvas'); c.width = im.naturalWidth; c.height = im.naturalHeight;
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0);
+  const t = document.createElement('canvas'), k = 240 / Math.max(c.width, c.height); t.width = Math.max(1, Math.round(c.width * k)); t.height = Math.max(1, Math.round(c.height * k)); t.getContext('2d').drawImage(c, 0, 0, t.width, t.height);
+  return {blob:await new Promise(ok => c.toBlob(ok, 'image/png')), w:c.width, h:c.height, thumb:t.toDataURL('image/jpeg', 0.8)}; }
+async function toLibrary(J){ const X = J.split, ks = X.parts.filter(P => P.keep), name = (X.name || '').trim(), desc = (X.desc || '').trim();
+  if(!name){ toast('Give her a name first'); const n = $('#chName'); if(n) n.focus(); return; }
+  if(!ks.length) return toast('Keep at least one part');
+  const pcs = onPcs(); if(!pcs.length) return toast("Your PCs can't be reached right now");
+  // her pictures: the parts flattened on white, one media entry each (made once per part, kept for an update)
+  X.media = X.media || {}; const pics = [], media = {};
+  for(const P of ks){ let m = X.media[P.id]; const b = await IDB.get('part_' + P.id); if(!b) continue; const W = await onWhite(b);
+    if(!m) m = X.media[P.id] = {id:rid('m', 12), kind:'img', name:'', type:'image/png'}; Object.assign(m, {name:m.id + '.png', size:W.blob.size, w:W.w, h:W.h, thumb:W.thumb}); media[m.id] = Object.assign({}, m); pics.push({m, blob:W.blob}); }
+  const L = {id:(X.saved && X.saved.id) || rid('L', 8), kind:'char', name, stand:'', desc, pics:pics.map(x => x.m.id), keep:'exact', what:'', reel:true, mt:Date.now(), from:'charcreator'};
+  let ok = 0, err = '';
+  for(const p of pcs){ try{ const up = {};
+      for(const x of pics){ const fd = new FormData(); fd.append('image', x.blob, 'h3deck_' + x.m.id + '.png'); fd.append('overwrite', 'true'); fd.append('subfolder', 'h3deck');
+        const r = await fetch(p.url + '/upload/image', {method:'POST', body:fd}); if(!r.ok) throw new Error('picture upload ' + r.status); const j = await r.json(); up[x.m.id + '|' + p.url] = (j.subfolder ? j.subfolder + '/' : '') + j.name; }
+      let cur = {v:1, lib:[], gone:[], media:{}, up:{}}; const r = await fetch(p.url + '/userdata/' + CHARS_FILE, {cache:'no-store'});
+      if(r.ok) cur = Object.assign(cur, await r.json()); else if(r.status !== 404) throw new Error('reading the Library ' + r.status);
+      cur.lib = (cur.lib || []).filter(x => x && x.id !== L.id).concat([L]); cur.gone = (cur.gone || []).filter(id => id !== L.id);
+      cur.media = Object.assign({}, cur.media, media); cur.up = Object.assign({}, cur.up, up);
+      const w = await fetch(p.url + '/userdata/' + CHARS_FILE + '?overwrite=true', {method:'POST', headers:{'Content-Type':'text/plain'}, body:JSON.stringify(cur)}); if(!w.ok) throw new Error('saving the Library ' + w.status); ok++; }
+    catch(e){ err = pcName(p.url) + ': ' + e.message; } }
+  if(!ok) return toast("Couldn't save her: " + err, 6000);
+  X.saved = {id:L.id, name, t:Date.now(), pcs:pcs.map(p => p.url)}; S.chars = (S.chars || []).filter(c => c.L.id !== L.id).concat([{L, media, t:Date.now()}]).slice(-30); keep(); drawSplit();
+  toast('⬆ ' + name + ' is in your character Library' + (err ? ' (not on ' + err.split(':')[0] + ')' : '') + '. Reel picks her up within a minute.', 6000); }
+// Reel can write its own copy over the PC file before it has read hers in; for 2 days after a save, put her back if she went missing
+// (unless she was deleted in Reel)
+async function keepChars(){ const now = Date.now(), list = (S.chars || []).filter(c => now - c.t < 2 * 86400000); if(!list.length) return;
+  for(const p of onPcs()){ try{ const r = await fetch(p.url + '/userdata/' + CHARS_FILE, {cache:'no-store'}); if(!r.ok && r.status !== 404) continue;
+    const cur = Object.assign({v:1, lib:[], gone:[], media:{}, up:{}}, r.ok ? await r.json() : {}); let ch = false;
+    for(const c of list){ if((cur.gone || []).includes(c.L.id) || (cur.lib || []).some(x => x && x.id === c.L.id)) continue;
+      cur.lib = (cur.lib || []).concat([c.L]); cur.media = Object.assign({}, c.media, cur.media);
+      for(const id of c.L.pics) if(!cur.up[id + '|' + p.url]) cur.up[id + '|' + p.url] = 'h3deck/h3deck_' + id + '.png'; ch = true; }
+    if(ch) await fetch(p.url + '/userdata/' + CHARS_FILE + '?overwrite=true', {method:'POST', headers:{'Content-Type':'text/plain'}, body:JSON.stringify(cur)}); }catch(e){} } }
+
 // ---------- start
 draw(); drawCkpts(); drawLoras();
-scan().then(async () => { await pullLib(); S.items.filter(J => J.state === 'wait' && J.pid).forEach(J => watch(J));
+scan().then(async () => { await pullLib(); S.items.filter(J => J.state === 'wait' && J.pid).forEach(J => watch(J)); S.items.filter(J => J.split && J.split.state === 'wait').forEach(J => splitWatch(J));
+  S.items.filter(J => J.split && /send|cut/.test(J.split.state)).forEach(J => { J.split.state = 'fail'; J.split.err = 'The app closed before it finished'; }); keepChars();
   S.items.filter(J => J.state === 'send').forEach(J => { J.state = 'fail'; J.err = 'The app closed before it was sent'; }); keep(); draw(); });
-setInterval(() => { if(document.visibilityState === 'visible') scan(); }, 60000);
+setInterval(() => { if(document.visibilityState === 'visible') scan().then(keepChars); }, 60000);
 </script>
 </body></html>
