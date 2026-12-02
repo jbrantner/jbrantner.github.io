@@ -12,7 +12,7 @@ let fail = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); i
   const cut = Buffer.from(await (async () => { const p = await browser.newPage(); const a = await p.evaluate(async () => { const c = document.createElement('canvas'); c.width = 400; c.height = 600; const x = c.getContext('2d'); x.fillStyle = '#c33'; x.fillRect(100, 100, 200, 400); const b = await new Promise(r => c.toBlob(r)); return [...new Uint8Array(await b.arrayBuffer())]; }); await p.close(); return a; })());
   const info = {UNETLoader:{input:{required:{unet_name:[['other.safetensors', 'qwen_image_edit_2511_fp8mixed.safetensors']]}}}, CLIPLoader:{input:{required:{clip_name:[['qwen_2.5_vl_7b_fp8_scaled.safetensors']]}}},
     VAELoader:{input:{required:{vae_name:[['qwen_image_vae.safetensors']]}}}, LoraLoaderModelOnly:{input:{required:{lora_name:[['Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors']]}}},
-    LoadBackgroundRemovalModel:{input:{required:{bg_removal_name:[['birefnet.safetensors']]}}}, TextEncodeQwenImageEditPlus:{input:{}}, ModelSamplingAuraFlow:{input:{}}, CFGNorm:{input:{}}, EmptyImage:{input:{}}, RemoveBackground:{input:{}}, JoinImageWithAlpha:{input:{}}, InvertMask:{input:{}}};
+    LoadBackgroundRemovalModel:{input:{required:{bg_removal_name:[['birefnet.safetensors']]}}}, TextEncodeQwenImageEditPlus:{input:{}}, CLIPSetLastLayer:{input:{}}, CheckpointLoaderSimple:{input:{required:{ckpt_name:[['mossThing.safetensors', 'oneObsession_v24.safetensors']]}}}, ModelSamplingAuraFlow:{input:{}}, CFGNorm:{input:{}}, EmptyImage:{input:{}}, RemoveBackground:{input:{}}, JoinImageWithAlpha:{input:{}}, InvertMask:{input:{}}};
   const prompts = [], uploads = [], hist = {}, userdata = {}; let mainHas = false;
   const handler = async r => { const u = new URL(r.request().url()), main = u.origin===M;
     if(u.pathname.startsWith('/object_info/')){ const c = u.pathname.split('/').pop(); let d = info[c]; if(main && !mainHas && c==='UNETLoader') d = {input:{required:{unet_name:[['x.safetensors']]}}}; return r.fulfill({contentType:'application/json', body:JSON.stringify(d ? {[c]:d} : {})}); }
@@ -89,6 +89,14 @@ let fail = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); i
   const mg = prompts[prompts.length - 1].g; ok(/mannequin/.test(Object.values(mg).find(n => n.class_type==='TextEncodeQwenImageEditPlus').inputs.prompt) && /kneeling/.test(JSON.stringify(mg)), 'mannequin job asks for the pose');
   await page.click('#poseMade .opt'); await page.waitForFunction(() => document.querySelectorAll('#poseGrid .card').length===2);
   ok(true, 'mannequin saved as a pose');
+  // 🎨 Illustrious mannequins
+  await page.click('[data-pm="ill"]'); ok(await page.$eval('#poseCkpt', n => !n.hidden && n.value==='oneObsession_v24.safetensors'), 'Illustrious picks an Illustrious checkpoint first');
+  const before = prompts.length; await page.fill('#poseWords', 'jumping kick, from below'); await page.click('#poseMake');
+  await page.waitForFunction(n => document.querySelectorAll('#poseMade img').length===4, null, {timeout:8000});
+  const ig = prompts[before].g, ib = c => Object.values(ig).filter(n => n.class_type===c);
+  ok(prompts.length - before===4 && ib('CheckpointLoaderSimple')[0].inputs.ckpt_name==='oneObsession_v24.safetensors' && ib('CLIPSetLastLayer')[0].inputs.stop_at_clip_layer===-2, '4 Illustrious jobs, clip skip 2');
+  ok(/jumping kick, from below, dynamic pose, full body/.test(ib('CLIPTextEncode')[0].inputs.text) && /nsfw/.test(ib('CLIPTextEncode')[1].inputs.text) && ib('KSampler')[0].inputs.sampler_name==='euler_ancestral', 'her words as the pose tags');
+  ok(Object.values(ig).every(n => Object.values(n.inputs).every(v => !Array.isArray(v) || (ig[v[0]] && typeof v[1]==='number'))), 'Illustrious links are whole');
   await page.screenshot({path:path.join(__dirname, 'shot.png')}); await page.click('#poseSheet [data-close]'); await page.screenshot({path:path.join(__dirname, 'shot2.png'), fullPage:true});
   fs.unlinkSync(pic); await browser.close(); console.log(fail ? fail + ' FAILED' : 'all ok'); process.exit(fail ? 1 : 0);
 })();

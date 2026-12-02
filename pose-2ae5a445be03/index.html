@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="pose-build" content="2026-12-02-2">
+<meta name="pose-build" content="2026-12-02-3">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#111217">
@@ -120,6 +120,7 @@ h2{margin:0;font:700 15px var(--display)}
   <div class="row2"><button id="poseFileBtn" style="flex:1">📷 From a photo or sketch</button></div>
   <input type="file" id="poseFile" accept="image/*" hidden multiple>
   <div class="row2"><input id="poseWords" placeholder="✨ Or describe a pose: kneeling, one hand up" style="flex:1;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px"><button id="poseMake">Make</button></div>
+  <div class="row2" style="align-items:center"><div class="chips" id="poseModel"></div><select id="poseCkpt" style="flex:1;min-width:0;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:6px 8px;font-size:13px"></select></div>
   <div class="opts" id="poseMade"></div>
   <p class="note" id="poseNote">Tap a pose to use it. Mannequins, stick figures, sketches and photos all work.</p>
   <div class="grid" id="poseGrid"></div>
@@ -160,7 +161,7 @@ const KIT = {}; // url -> {on, ok, why, unet, clip, vae, fast, bg, cfgn}
 const optsOf = spec => !spec ? [] : Array.isArray(spec[0]) ? spec[0] : spec[0] === 'COMBO' ? (spec[1] && spec[1].options) || [] : [];
 const comboIn = (def, f) => { const i = def && def.input || {}; return optsOf((i.required || {})[f] || (i.optional || {})[f]); };
 const base = n => String(n).split(/[\\/]/).pop();
-const NEED = ['UNETLoader', 'CLIPLoader', 'VAELoader', 'LoraLoaderModelOnly', 'TextEncodeQwenImageEditPlus', 'ModelSamplingAuraFlow', 'CFGNorm', 'EmptyImage', 'RemoveBackground', 'LoadBackgroundRemovalModel', 'JoinImageWithAlpha', 'InvertMask'];
+const NEED = ['CheckpointLoaderSimple', 'CLIPSetLastLayer', 'UNETLoader', 'CLIPLoader', 'VAELoader', 'LoraLoaderModelOnly', 'TextEncodeQwenImageEditPlus', 'ModelSamplingAuraFlow', 'CFGNorm', 'EmptyImage', 'RemoveBackground', 'LoadBackgroundRemovalModel', 'JoinImageWithAlpha', 'InvertMask'];
 async function kitOf(url){
   const d = {}; await Promise.all(NEED.map(async c => { try{ const r = await fetch(url + '/object_info/' + c, {cache:'no-store'}); if(!r.ok) throw new Error(r.status); const j = await r.json(); d[c] = j[c] || null; }catch(e){ if(c === 'UNETLoader') throw e; d[c] = null; } }));
   const ver = n => /2511/.test(n) ? 3 : /2509/.test(n) ? 2 : 1;
@@ -171,7 +172,8 @@ async function kitOf(url){
   const bgs = comboIn(d.LoadBackgroundRemovalModel, 'bg_removal_name').filter(n => /birefnet/i.test(base(n))), bg = bgs.find(n => /general/i.test(base(n))) || bgs[0];
   const lacks = [!unet && 'Qwen-Image-Edit 2511', !clip && 'its text encoder (qwen_2.5_vl_7b)', !vae && 'its VAE (qwen_image_vae)', !d.TextEncodeQwenImageEditPlus && 'the TextEncodeQwenImageEditPlus node (update ComfyUI)',
     !(bg && d.RemoveBackground && d.JoinImageWithAlpha && d.InvertMask) && 'BiRefNet (the background remover)', !d.EmptyImage && 'the EmptyImage node'].filter(Boolean);
-  return {on:true, ok:!lacks.length, why:lacks.length ? pcName(url) + ' is missing ' + lacks.join(', ') : '', unet, clip, vae, fast, bg, cfgn:!!d.CFGNorm, steps:fast ? (/8.?step/i.test(fast) ? 8 : 4) : 30, cfg:fast ? 1 : 4};
+  const ckpts = comboIn(d.CheckpointLoaderSimple, 'ckpt_name');
+  return {on:true, ckpts, csl:!!d.CLIPSetLastLayer, ok:!lacks.length, why:lacks.length ? pcName(url) + ' is missing ' + lacks.join(', ') : '', unet, clip, vae, fast, bg, cfgn:!!d.CFGNorm, steps:fast ? (/8.?step/i.test(fast) ? 8 : 4) : 30, cfg:fast ? 1 : 4};
 }
 async function scan(){ await Promise.all(pcList().map(async p => { try{ KIT[p.url] = await kitOf(p.url); }catch(e){ KIT[p.url] = {on:false}; } })); drawPcs(); }
 const ready = () => pcList().filter(p => KIT[p.url] && KIT[p.url].ok);
@@ -304,6 +306,21 @@ function poseGraph(k, o){ const {g, add, model, clip, vae} = graphStart(k);
   const sv = add('SaveImage', {images:cut, filename_prefix:'RenderDeck/posecollage/opt'});
   return {g, sv}; }
 // ✨ a pose from words: a plain grey mannequin on white (Qwen draws on a blank white page)
+// 🎨 Illustrious (Jordan 2026-12-01: "could we generate in Illustrious so we get more dynamic poses?"): a faceless grey figure in a
+// plain grey bodysuit (Danbooru knows "mannequin" from only ~1.1k posts, so the look is spelled out in tags), her words as the pose
+const ILL_RE = /illustr|irisel|obsession|noob|\bwai|_il_|_il\b|\bil_|mopmixture|hassaku|nova/i;
+const ckptsAll = () => { const all = new Set(); for(const p of pcList()){ const k = KIT[p.url]; if(k && k.on) (k.ckpts || []).forEach(n => all.add(n)); }
+  return [...all].sort((a, b) => ILL_RE.test(base(b)) - ILL_RE.test(base(a)) || base(a).localeCompare(base(b))); };
+function illGraph(k, o){ const g = {}; let n = 0; const add = (cls, inputs) => { const id = String(++n); g[id] = {class_type:cls, inputs, _meta:{title:cls}}; return id; };
+  const ck = add('CheckpointLoaderSimple', {ckpt_name:o.ckpt}); let clip = [ck, 1]; if(k.csl) clip = [add('CLIPSetLastLayer', {clip, stop_at_clip_layer:-2}), 0];
+  const pos = 'masterpiece, best quality, amazing quality, newest, absurdres, general, 1other, solo, mannequin, faceless, bald, featureless face, grey skin, plain grey bodysuit, barefoot, '
+    + o.words.trim().replace(/[.\s]+$/, '') + ', dynamic pose, full body, white background, simple background';
+  const neg = 'worst quality, low quality, bad quality, lowres, displeasing, very displeasing, old, early, nsfw, nude, bad anatomy, bad hands, extra digits, fewer digits, extra limbs, '
+    + 'hair, eyes, mouth, face, clothes pattern, text, signature, watermark, multiple views, comic, cropped, out of frame, background objects';
+  const ks = add('KSampler', {model:[ck, 0], seed:o.seed, steps:28, cfg:5, sampler_name:'euler_ancestral', scheduler:'normal', denoise:1,
+    positive:[add('CLIPTextEncode', {clip, text:pos}), 0], negative:[add('CLIPTextEncode', {clip, text:neg}), 0], latent_image:[add('EmptyLatentImage', {width:832, height:1216, batch_size:1}), 0]});
+  const sv = add('SaveImage', {images:[add('VAEDecode', {samples:[ks, 0], vae:[ck, 2]}), 0], filename_prefix:'RenderDeck/posecollage/mannequin_il'});
+  return {g, sv}; }
 function mannequinGraph(k, o){ const {g, add, model, clip, vae} = graphStart(k);
   const white = [add('EmptyImage', {width:o.w, height:o.h, batch_size:1, color:0xffffff}), 0];
   const text = 'Draw on this blank white page a simple flat 2D drawing of one plain artist\'s mannequin (a featureless figure, no face, no hair, no clothes): flat light grey fill with clean black outlines, no shading, full body, '
@@ -346,6 +363,15 @@ async function generate(){
     catch(e){ J.state = 'fail'; J.err = e.message; keep(); } draw(); }
 }
 async function makeMannequins(){ const words = $('#poseWords').value.trim(); if(!words) return toast('Describe the pose first');
+  const ill = S.poseModel === 'ill';
+  if(ill){ const ck = S.ckpt && ckptsAll().includes(S.ckpt) ? S.ckpt : ckptsAll().find(n => ILL_RE.test(base(n)));
+    if(!ck) return toast(ckptsAll().length ? 'Pick a checkpoint first' : 'No checkpoint found on the PCs that are on'); S.ckpt = ck;
+    const pcs = pcList().filter(p => KIT[p.url] && KIT[p.url].on && (KIT[p.url].ckpts || []).includes(ck)); let i = 0;
+    S.made = []; for(let j = 0; j < 4; j++) S.made.push({id:uid('m'), state:'send', seed:Math.floor(Math.random() * 1e15), words}); keep(); drawPoseSheet();
+    for(const J of S.made){ const url = pcs[(i++) % pcs.length].url; J.pc = url; J.t = Date.now();
+      try{ const G = illGraph(KIT[url], {ckpt:ck, seed:J.seed, words}); J.sv = G.sv; J.pid = await send(url, G.g); J.state = 'wait'; keep(); watch(J, async () => {}); }
+      catch(e){ J.state = 'fail'; J.err = e.message; } drawPoseSheet(); }
+    return; }
   if(!ready().length){ await scan(); if(!ready().length) return toast(why() || 'No PC is ready.'); }
   S.made = []; for(let i = 0; i < 4; i++) S.made.push({id:uid('m'), state:'send', seed:Math.floor(Math.random() * 1e15), words});
   keep(); drawPoseSheet();
@@ -434,7 +460,11 @@ async function drawOpts(){ const R = S.runs[S.run], selR = S.items.find(i => i.i
 function draw(){ const m = $('#msg'); m.hidden = !MSG; m.textContent = MSG; $('#words').value = S.words; drawOpts(); drawSlots();
   $('#ratio').innerHTML = Object.keys(RATIOS).map(r => `<button aria-pressed="${S.ratio === r}" data-r="${r}">${r}</button>`).join('');
   if(!$('#poseSheet').hidden) drawPoseSheet(); drawStage(); }
-function drawPoseSheet(){
+function drawPoseSheet(){ const pm = S.poseModel || 'qwen';
+  $('#poseModel').innerHTML = [['qwen', 'Qwen'], ['ill', '🎨 Illustrious']].map(([v, t]) => `<button aria-pressed="${pm === v}" data-pm="${v}">${t}</button>`).join('');
+  const cks = ckptsAll(), sel = $('#poseCkpt'); sel.hidden = pm !== 'ill';
+  if(pm === 'ill'){ const cur = S.ckpt && cks.includes(S.ckpt) ? S.ckpt : cks.find(n => ILL_RE.test(base(n))) || '';
+    sel.innerHTML = cks.length ? cks.map(n => `<option value="${esc(n)}"${n === cur ? ' selected' : ''}>${esc(base(n).replace(/\.safetensors$/i, ''))}</option>`).join('') : '<option value="">No checkpoints on the PCs that are on</option>'; }
   $('#poseGrid').innerHTML = S.poses.length ? S.poses.map(P => `<div class="card${S.pose === P.id ? ' on' : ''}" data-p="${P.id}" role="button"><img src="${esc(P.thumb)}" alt=""><b>${esc(P.name)}</b><button class="x" data-x="${P.id}">✕</button></div>`).join('') : '';
   $('#poseMade').innerHTML = (S.made || []).map(J => `<button class="opt" data-m="${J.id}" style="background:#ececec">${J.state === 'done' ? `<img src="${esc(viewUrl(J.pc, J.file, J.sub))}" alt="">` : J.state === 'fail' ? `<span class="st bad">✕ ${esc(J.err)}</span>` : `<span class="st" style="color:#444">${esc(J.at || 'making')}</span>`}</button>`).join('');
   $('#poseNote').textContent = (S.made || []).some(J => J.state === 'done') ? 'Tap a mannequin to save it as a pose.' : S.poses.length ? 'Tap a pose to use it. ✕ removes it.' : 'No poses yet. Add a photo or sketch, or describe one.'; }
@@ -447,6 +477,7 @@ async function drawChars(){ const box = $('#charList'); await loadChars();
 document.addEventListener('click', e => { const t = e.target;
   if(t.closest('[data-close]')){ t.closest('.sheet').hidden = true; return; }
   if(t.classList.contains('sheet')){ t.hidden = true; return; }
+  const pmb = t.closest('[data-pm]'); if(pmb){ S.poseModel = pmb.dataset.pm; keep(); drawPoseSheet(); return; }
   const r = t.closest('[data-r]'); if(r){ S.ratio = r.dataset.r; keep(); draw(); return; }
   const o = t.closest('[data-o]'); if(o){ const J = findOpt(o.dataset.o); if(!J) return;
     if(J.state === 'fail'){ return; } if(J.state !== 'done') return;
@@ -461,6 +492,7 @@ $('#charBtn').onclick = () => { $('#charSheet').hidden = false; $('#charList').i
 $('#poseFileBtn').onclick = () => $('#poseFile').click();
 $('#poseFile').onchange = async e => { for(const f of e.target.files){ try{ const P = await addPoseBlob(f, f.name); S.pose = P.id; }catch(x){ toast(x.message); } } e.target.value = ''; keep(); drawPoseSheet(); drawSlots(); };
 $('#poseMake').onclick = makeMannequins;
+$('#poseCkpt').onchange = e => { S.ckpt = e.target.value; keep(); };
 $('#words').oninput = e => { S.words = e.target.value; keep(); };
 $('#gen').onclick = generate;
 $('#prev').onclick = () => { if(S.run > 0){ S.run--; S.pick = null; keep(); drawOpts(); } };

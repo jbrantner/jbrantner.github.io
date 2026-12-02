@@ -8,7 +8,7 @@ App: https://jbrantner.github.io/pose-2ae5a445be03/ (add it to the home screen).
 ## Screen (from Jordan's sketch)
 - **Canvas**: 16:9 / 9:16 / 1:1 / 4:5 (exports 1920x1080, 1080x1920, 1080x1080, 1080x1350), transparent. Drag moves; two fingers
   (or the yellow corner dot, or the mouse wheel / shift+wheel) size and turn. ⇆ flip, ⬆ ⬇ layer order, ⧉ duplicate, 🗑 remove.
-- **Pose** slot: the pose library. 📷 From a photo or sketch, or ✨ describe a pose (Qwen draws 4 grey mannequins; tap one to keep).
+- **Pose** slot: the pose library. 📷 From a photo or sketch, or ✨ describe a pose (Qwen, or 🎨 Illustrious for dynamic poses with any checkpoint on the PCs: a faceless grey figure in a grey bodysuit, clip skip 2, 28 steps euler a CFG 5; 4 tries, tap one to keep).
   Poses live on the phone (IndexedDB `posecollage`) with a copy on each PC (input/posecollage + user file posecollage_poses.json).
 - **Character** slot: Reel's characters (Reel's engine save `h3reel_engine` + H3 Deck's Library + the PCs' h3reel_chars.json); tap
   the picture to draw from. Its PC copy (input/h3deck) is used as it is.
