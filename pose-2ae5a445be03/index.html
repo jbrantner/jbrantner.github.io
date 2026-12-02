@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="pose-build" content="2026-12-02-6">
+<meta name="pose-build" content="2026-12-02-7">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#111217">
@@ -107,6 +107,7 @@ h2{margin:0;font:700 15px var(--display)}
     <div class="slot"><button class="pic" id="charBtn">Pick</button><div class="lbl">Character</div><div class="sub" id="charName">&nbsp;</div></div>
   </div>
   <textarea id="words" rows="1" placeholder="Extra words (optional), e.g. angry face, holding a sword"></textarea>
+  <div class="row2" style="align-items:center"><span class="note">Pose from</span><div class="chips" id="skelChips"></div></div>
   <button class="go" id="gen">✨ Generate 4</button>
   <p class="err" id="msg" hidden></p>
   <div class="runnav" id="runnav"><h2 style="flex:1">Options</h2><button id="prev">‹</button><span id="runat"></span><button id="next">›</button></div>
@@ -161,7 +162,7 @@ const KIT = {}; // url -> {on, ok, why, unet, clip, vae, fast, bg, cfgn}
 const optsOf = spec => !spec ? [] : Array.isArray(spec[0]) ? spec[0] : spec[0] === 'COMBO' ? (spec[1] && spec[1].options) || [] : [];
 const comboIn = (def, f) => { const i = def && def.input || {}; return optsOf((i.required || {})[f] || (i.optional || {})[f]); };
 const base = n => String(n).split(/[\\/]/).pop();
-const NEED = ['CheckpointLoaderSimple', 'CLIPSetLastLayer', 'UNETLoader', 'CLIPLoader', 'VAELoader', 'LoraLoaderModelOnly', 'TextEncodeQwenImageEditPlus', 'ModelSamplingAuraFlow', 'CFGNorm', 'EmptyImage', 'RemoveBackground', 'LoadBackgroundRemovalModel', 'JoinImageWithAlpha', 'InvertMask'];
+const NEED = ['DWPreprocessor', 'CheckpointLoaderSimple', 'CLIPSetLastLayer', 'UNETLoader', 'CLIPLoader', 'VAELoader', 'LoraLoaderModelOnly', 'TextEncodeQwenImageEditPlus', 'ModelSamplingAuraFlow', 'CFGNorm', 'EmptyImage', 'RemoveBackground', 'LoadBackgroundRemovalModel', 'JoinImageWithAlpha', 'InvertMask'];
 async function kitOf(url){
   const d = {}; await Promise.all(NEED.map(async c => { for(let a = 0; a < 2; a++){ try{ const r = await fetch(url + '/object_info/' + c, {cache:'no-store'}); if(!r.ok) throw new Error(r.status); const j = await r.json(); d[c] = j[c] || null; return; }catch(e){ if(a){ if(c === 'UNETLoader') throw e; d[c] = null; } else await new Promise(z => setTimeout(z, 400)); } } }));
   const ver = n => /2511/.test(n) ? 3 : /2509/.test(n) ? 2 : 1;
@@ -173,7 +174,7 @@ async function kitOf(url){
   const lacks = [!unet && 'Qwen-Image-Edit 2511', !clip && 'its text encoder (qwen_2.5_vl_7b)', !vae && 'its VAE (qwen_image_vae)', !d.TextEncodeQwenImageEditPlus && 'the TextEncodeQwenImageEditPlus node (update ComfyUI)',
     !(bg && d.RemoveBackground && d.JoinImageWithAlpha && d.InvertMask) && 'BiRefNet (the background remover)', !d.EmptyImage && 'the EmptyImage node'].filter(Boolean);
   const ckpts = comboIn(d.CheckpointLoaderSimple, 'ckpt_name');
-  return {on:true, ckpts, csl:!!d.CLIPSetLastLayer, ok:!lacks.length, why:lacks.length ? pcName(url) + ' is missing ' + lacks.join(', ') : '', unet, clip, vae, fast, bg, cfgn:!!d.CFGNorm, steps:fast ? (/8.?step/i.test(fast) ? 8 : 4) : 30, cfg:fast ? 1 : 4};
+  return {on:true, dw:d.DWPreprocessor || null, ckpts, csl:!!d.CLIPSetLastLayer, ok:!lacks.length, why:lacks.length ? pcName(url) + ' is missing ' + lacks.join(', ') : '', unet, clip, vae, fast, bg, cfgn:!!d.CFGNorm, steps:fast ? (/8.?step/i.test(fast) ? 8 : 4) : 30, cfg:fast ? 1 : 4};
 }
 async function scan(){ await Promise.all(pcList().map(async p => { try{ KIT[p.url] = await kitOf(p.url); }catch(e){ KIT[p.url] = {on:false}; } })); drawPcs(); }
 const ready = () => pcList().filter(p => KIT[p.url] && KIT[p.url].ok);
@@ -295,14 +296,31 @@ const POSE_TEXT = extra => 'Draw the character from Picture 1 in the exact pose 
   + 'Draw it in exactly the art style of Picture 1, with the same line work, colouring and shading (a flat 2D drawing stays flat 2D, never a 3D render), however Picture 2 is drawn. '
   + (extra ? extra.trim().replace(/\.*$/, '.') + ' ' : '')
   + 'Show only this one character, the whole body inside the frame, on a plain flat light grey background with nothing else: no floor, no shadow, no text.';
+// 🦴 (Jordan 2026-12-01: Qwen drew the grey figure itself, suit and straps, instead of her character: a figure with a look reads as
+// a character to copy.) The pose picture becomes a DWPose stick skeleton in the same job, and Qwen gets only that: 2509/2511 are
+// trained on keypoint pictures, and a skeleton has no look to copy. 🖼 Picture sends the pose picture as it is (rough sketches
+// DWPose can't read).
+const SKEL_TEXT = extra => 'Draw the character from Picture 1 in the exact body pose shown by the stick-figure skeleton in Picture 2. '
+  + 'Picture 2 is an OpenPose keypoint skeleton (coloured lines and dots on black): it only gives the pose. Match it exactly: head, shoulders, arms, hands, hips, legs and feet where the skeleton puts them, the same facing direction, seen from the same camera angle. '
+  + 'Keep the character exactly as in Picture 1: the same face, hair, eyes, body, outfit, colours and art style (a flat 2D drawing stays flat 2D). Do not draw any lines, dots or skeleton. '
+  + (extra ? extra.trim().replace(/\.*$/, '.') + ' ' : '')
+  + 'Show only this one character, the whole body inside the frame, on a plain flat light grey background with nothing else: no floor, no shadow, no text.';
+const dwIn = (k, image) => { const req = ((k.dw || {}).input || {}).required || {}, opt = ((k.dw || {}).input || {}).optional || {}, all = Object.assign({}, opt, req), out = {image};
+  for(const [f, spec] of Object.entries(all)){ if(f === 'image') continue; const l = optsOf(spec);
+    if(f === 'detect_hand' || f === 'detect_body' || f === 'detect_face') out[f] = l.includes('enable') ? 'enable' : (l[0] !== undefined ? l[0] : true);
+    else if(f === 'resolution') out[f] = 1024;
+    else if(f === 'bbox_detector') out[f] = l.find(x => /^none$/i.test(x)) || l[0]; // (no box detector found the anime figures best on Render, 2026-10-29)
+    else if(l.length) out[f] = l[0]; else if(spec[1] && spec[1].default !== undefined) out[f] = spec[1].default; }
+  return out; };
 function poseGraph(k, o){ const {g, add, model, clip, vae} = graphStart(k);
-  const ch = [add('LoadImage', {image:o.char}), 0], ps = [add('LoadImage', {image:o.pose}), 0];
+  const ch = [add('LoadImage', {image:o.char}), 0], pic = [add('LoadImage', {image:o.pose}), 0], skel = o.skel && k.dw;
+  const ps = skel ? [add('DWPreprocessor', dwIn(k, pic)), 0] : pic;
   const enc = t => [add('TextEncodeQwenImageEditPlus', {clip, prompt:t, vae, image1:ch, image2:ps}), 0];
   const blank = [add('EmptyImage', {width:o.w, height:o.h, batch_size:1, color:0xd8d8d8}), 0];
-  const ks = add('KSampler', {model, seed:o.seed, steps:k.steps, cfg:k.cfg, sampler_name:'euler', scheduler:'simple', denoise:1, positive:enc(POSE_TEXT(o.words)), negative:enc(''), latent_image:[add('VAEEncode', {pixels:blank, vae}), 0]});
-  const pic = [add('VAEDecode', {samples:[ks, 0], vae}), 0];
-  const mask = [add('RemoveBackground', {bg_removal_model:[add('LoadBackgroundRemovalModel', {bg_removal_name:k.bg}), 0], image:pic}), 0];
-  const cut = [add('JoinImageWithAlpha', {image:pic, alpha:[add('InvertMask', {mask}), 0]}), 0];
+  const ks = add('KSampler', {model, seed:o.seed, steps:k.steps, cfg:k.cfg, sampler_name:'euler', scheduler:'simple', denoise:1, positive:enc(skel ? SKEL_TEXT(o.words) : POSE_TEXT(o.words)), negative:enc(''), latent_image:[add('VAEEncode', {pixels:blank, vae}), 0]});
+  const out = [add('VAEDecode', {samples:[ks, 0], vae}), 0];
+  const mask = [add('RemoveBackground', {bg_removal_model:[add('LoadBackgroundRemovalModel', {bg_removal_name:k.bg}), 0], image:out}), 0];
+  const cut = [add('JoinImageWithAlpha', {image:out, alpha:[add('InvertMask', {mask}), 0]}), 0];
   const sv = add('SaveImage', {images:cut, filename_prefix:'RenderDeck/posecollage/opt'});
   return {g, sv}; }
 // ✨ a pose from words: a plain grey mannequin on white (Qwen draws on a blank white page)
@@ -365,12 +383,12 @@ async function generate(){
   MSG = ''; const P = S.poses.find(x => x.id === S.pose), C = S.char && CHARS.find(L => L.id === S.char.id);
   if(!P) return say('Pick a pose first.'); if(!S.char) return say('Pick a character first.');
   if(!ready().length){ await scan(); if(!ready().length) return say(why() || 'No PC is ready.'); }
-  const [w, h] = sizeOf(P.w, P.h, 1), R = {id:uid('r'), pose:P.id, poseName:P.name, char:S.char, charName:S.char.name, words:S.words, t:Date.now(), opts:[]};
+  const [w, h] = sizeOf(P.w, P.h, 1), R = {id:uid('r'), skel:S.skel !== false, pose:P.id, poseName:P.name, char:S.char, charName:S.char.name, words:S.words, t:Date.now(), opts:[]};
   for(let i = 0; i < 4; i++) R.opts.push({id:uid('o'), state:'send', seed:Math.floor(Math.random() * 1e15)});
   S.runs.push(R); S.run = S.runs.length - 1; S.pick = null; keep(); draw();
   for(const J of R.opts){ const url = pickPc(); J.pc = url; J.t = Date.now();
     try{ const k = KIT[url], pose = await poseOn(url, P), ch = await charOn(url, S.char.pic);
-      const G = poseGraph(k, {char:ch, pose, seed:J.seed, w, h, words:R.words}); J.sv = G.sv; J.pid = await send(url, G.g); J.state = 'wait'; keep(); watch(J, optDone); }
+      const G = poseGraph(k, {char:ch, pose, seed:J.seed, w, h, words:R.words, skel:R.skel}); J.sv = G.sv; J.pid = await send(url, G.g); J.state = 'wait'; keep(); watch(J, optDone); }
     catch(e){ J.state = 'fail'; J.err = e.message; keep(); } draw(); }
 }
 async function makeMannequins(){ const words = $('#poseWords').value.trim(); if(!words) return toast('Describe the pose first');
@@ -469,7 +487,8 @@ async function drawOpts(){ const R = S.runs[S.run], selR = S.items.find(i => i.i
     for(const J of R.opts) if(J.state === 'done'){ const img = box.querySelector(`[data-o="${J.id}"] img`); if(img) img.src = await blobUrl('opt_' + J.id, viewUrl(J.pc, J.file, J.sub)); } }
   $('#add').disabled = !(S.pick && findOpt(S.pick) && findOpt(S.pick).state === 'done'); $('#export').disabled = !S.items.length;
   $('#hint').textContent = selR ? 'A character on the canvas is selected: tap an option to swap its picture (it keeps its size and place). Tap empty canvas to deselect.' : S.items.length ? 'Drag to move, pinch (or the yellow dot) to size and turn.' : ''; }
-function draw(){ const m = $('#msg'); m.hidden = !MSG; m.textContent = MSG; $('#words').value = S.words; drawOpts(); drawSlots();
+function drawSkel(){ const on = S.skel !== false; $('#skelChips').innerHTML = `<button aria-pressed="${on}" data-sk="1">🦴 Skeleton</button><button aria-pressed="${!on}" data-sk="0">🖼 The picture</button>`; }
+function draw(){ drawSkel(); const m = $('#msg'); m.hidden = !MSG; m.textContent = MSG; $('#words').value = S.words; drawOpts(); drawSlots();
   $('#ratio').innerHTML = Object.keys(RATIOS).map(r => `<button aria-pressed="${S.ratio === r}" data-r="${r}">${r}</button>`).join('');
   if(!$('#poseSheet').hidden) drawPoseSheet(); drawStage(); }
 function drawPoseSheet(){ const pm = S.poseModel || 'qwen';
@@ -489,6 +508,7 @@ async function drawChars(){ const box = $('#charList'); await loadChars();
 document.addEventListener('click', e => { const t = e.target;
   if(t.closest('[data-close]')){ t.closest('.sheet').hidden = true; return; }
   if(t.classList.contains('sheet')){ t.hidden = true; return; }
+  const sk = t.closest('[data-sk]'); if(sk){ S.skel = sk.dataset.sk === '1'; keep(); drawSkel(); return; }
   const pmb = t.closest('[data-pm]'); if(pmb){ S.poseModel = pmb.dataset.pm; keep(); drawPoseSheet(); if(S.poseModel === 'ill') refreshCkpts().then(drawPoseSheet); return; }
   const r = t.closest('[data-r]'); if(r){ S.ratio = r.dataset.r; keep(); draw(); return; }
   const o = t.closest('[data-o]'); if(o){ const J = findOpt(o.dataset.o); if(!J) return;

@@ -12,7 +12,7 @@ let fail = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); i
   const cut = Buffer.from(await (async () => { const p = await browser.newPage(); const a = await p.evaluate(async () => { const c = document.createElement('canvas'); c.width = 400; c.height = 600; const x = c.getContext('2d'); x.fillStyle = '#c33'; x.fillRect(100, 100, 200, 400); const b = await new Promise(r => c.toBlob(r)); return [...new Uint8Array(await b.arrayBuffer())]; }); await p.close(); return a; })());
   const info = {UNETLoader:{input:{required:{unet_name:[['other.safetensors', 'qwen_image_edit_2511_fp8mixed.safetensors']]}}}, CLIPLoader:{input:{required:{clip_name:[['qwen_2.5_vl_7b_fp8_scaled.safetensors']]}}},
     VAELoader:{input:{required:{vae_name:[['qwen_image_vae.safetensors']]}}}, LoraLoaderModelOnly:{input:{required:{lora_name:[['Qwen-Image-Edit-2511-Lightning-4steps-V1.0-bf16.safetensors']]}}},
-    LoadBackgroundRemovalModel:{input:{required:{bg_removal_name:[['birefnet.safetensors']]}}}, TextEncodeQwenImageEditPlus:{input:{}}, CLIPSetLastLayer:{input:{}}, CheckpointLoaderSimple:{input:{required:{ckpt_name:[['mossThing.safetensors', 'oneObsession_v24.safetensors', 'BismuthIlMix_v8.safetensors']]}}}, ModelSamplingAuraFlow:{input:{}}, CFGNorm:{input:{}}, EmptyImage:{input:{}}, RemoveBackground:{input:{}}, JoinImageWithAlpha:{input:{}}, InvertMask:{input:{}}};
+    LoadBackgroundRemovalModel:{input:{required:{bg_removal_name:[['birefnet.safetensors']]}}}, TextEncodeQwenImageEditPlus:{input:{}}, DWPreprocessor:{input:{required:{image:['IMAGE'], detect_hand:[['enable','disable']], detect_body:[['enable','disable']], detect_face:[['enable','disable']], resolution:['INT', {default:512}], bbox_detector:[['yolox_l.onnx','None']], pose_estimator:[['dw-ll_ucoco_384_bs5.torchscript.pt']]}}}, CLIPSetLastLayer:{input:{}}, CheckpointLoaderSimple:{input:{required:{ckpt_name:[['mossThing.safetensors', 'oneObsession_v24.safetensors', 'BismuthIlMix_v8.safetensors']]}}}, ModelSamplingAuraFlow:{input:{}}, CFGNorm:{input:{}}, EmptyImage:{input:{}}, RemoveBackground:{input:{}}, JoinImageWithAlpha:{input:{}}, InvertMask:{input:{}}};
   const prompts = [], uploads = [], hist = {}, userdata = {}; let mainHas = false;
   const handler = async r => { const u = new URL(r.request().url()), main = u.origin===M;
     if(u.pathname==='/models/checkpoints') return r.fulfill({contentType:'application/json', body:JSON.stringify(['BismuthIlMix_v8.safetensors', 'oneObsession_v24.safetensors', 'sam3.1_multiplex_fp16.safetensors'])});
@@ -57,7 +57,8 @@ let fail = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); i
   ok(/Lightning/.test(by('LoraLoaderModelOnly')[0].inputs.lora_name) && by('KSampler')[0].inputs.steps===4 && by('KSampler')[0].inputs.cfg===1, 'Lightning 4 steps CFG 1');
   const enc = by('TextEncodeQwenImageEditPlus'), li = by('LoadImage').map(n => n.inputs.image);
   ok(li.includes('h3deck/h3deck_mg1.png') && li.some(x => /^posecollage\/pose_/.test(x)), 'character picture used from the PC, pose uploaded to posecollage: ' + li);
-  ok(g[enc[0].inputs.image1[0]].inputs.image==='h3deck/h3deck_mg1.png' && /^posecollage/.test(g[enc[0].inputs.image2[0]].inputs.image), 'Picture 1 = character, Picture 2 = pose');
+  const dw = g[enc[0].inputs.image2[0]]; ok(g[enc[0].inputs.image1[0]].inputs.image==='h3deck/h3deck_mg1.png' && dw.class_type==='DWPreprocessor' && /^posecollage/.test(g[dw.inputs.image[0]].inputs.image), 'Picture 1 = character, Picture 2 = the pose as a DWPose skeleton');
+  ok(dw.inputs.bbox_detector==='None' && dw.inputs.resolution===1024 && dw.inputs.detect_hand==='enable' && /skeleton/.test(enc[0].inputs.prompt), 'skeleton settings + skeleton wording');
   ok(/angry face\./.test(enc[0].inputs.prompt) && enc[1].inputs.prompt==='', 'words in the prompt, empty negative');
   ok(by('RemoveBackground').length===1 && by('JoinImageWithAlpha').length===1 && by('LoadBackgroundRemovalModel')[0].inputs.bg_removal_name==='birefnet.safetensors', 'cut out in the same job');
   ok(new Set(prompts.map(p => by.call(null, 'KSampler') && Object.values(p.g).find(n => n.class_type==='KSampler').inputs.seed)).size===4, '4 different seeds');
@@ -85,6 +86,9 @@ let fail = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); i
   await page.waitForTimeout(300); const bk = userdata[R + '/userdata/posecollage_poses.json']; ok(bk && JSON.parse(bk).poses.length===1, 'pose list copied to Render');
   // reload: everything kept
   await page.reload(); await page.waitForSelector('#stage .item'); ok(await page.$$eval('#stage .item', l => l.length)===2 && await page.$$eval('#opts .opt img', l => l.length)===4, 'canvas and options survive a reload');
+  // 🖼 the picture as it is
+  await page.click('[data-sk="0"]'); const b0 = prompts.length; await page.click('#gen'); await page.waitForFunction(n => document.querySelectorAll('#opts .opt img').length===4 && document.querySelector('#runat').textContent.startsWith('2 of 2'), null, {timeout:8000});
+  const pg = prompts[b0].g; ok(!Object.values(pg).some(n => n.class_type==='DWPreprocessor') && /exact pose of the figure in Picture 2/.test(Object.values(pg).find(n => n.class_type==='TextEncodeQwenImageEditPlus').inputs.prompt), '🖼 The picture sends the pose picture itself');
   // ✨ mannequin from words
   await page.click('#poseBtn'); await page.fill('#poseWords', 'kneeling, one hand up'); await page.click('#poseMake');
   await page.waitForFunction(() => document.querySelectorAll('#poseMade img').length===4, null, {timeout:8000});
