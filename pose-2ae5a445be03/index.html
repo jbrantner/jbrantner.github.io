@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="pose-build" content="2026-12-02-4">
+<meta name="pose-build" content="2026-12-02-5">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#111217">
@@ -163,7 +163,7 @@ const comboIn = (def, f) => { const i = def && def.input || {}; return optsOf((i
 const base = n => String(n).split(/[\\/]/).pop();
 const NEED = ['CheckpointLoaderSimple', 'CLIPSetLastLayer', 'UNETLoader', 'CLIPLoader', 'VAELoader', 'LoraLoaderModelOnly', 'TextEncodeQwenImageEditPlus', 'ModelSamplingAuraFlow', 'CFGNorm', 'EmptyImage', 'RemoveBackground', 'LoadBackgroundRemovalModel', 'JoinImageWithAlpha', 'InvertMask'];
 async function kitOf(url){
-  const d = {}; await Promise.all(NEED.map(async c => { try{ const r = await fetch(url + '/object_info/' + c, {cache:'no-store'}); if(!r.ok) throw new Error(r.status); const j = await r.json(); d[c] = j[c] || null; }catch(e){ if(c === 'UNETLoader') throw e; d[c] = null; } }));
+  const d = {}; await Promise.all(NEED.map(async c => { for(let a = 0; a < 2; a++){ try{ const r = await fetch(url + '/object_info/' + c, {cache:'no-store'}); if(!r.ok) throw new Error(r.status); const j = await r.json(); d[c] = j[c] || null; return; }catch(e){ if(a){ if(c === 'UNETLoader') throw e; d[c] = null; } else await new Promise(z => setTimeout(z, 400)); } } }));
   const ver = n => /2511/.test(n) ? 3 : /2509/.test(n) ? 2 : 1;
   const unet = comboIn(d.UNETLoader, 'unet_name').filter(n => /qwen.*image.*edit/i.test(base(n))).sort((a, b) => ver(b) - ver(a))[0];
   const clip = comboIn(d.CLIPLoader, 'clip_name').find(n => /qwen.?2\.5.?vl/i.test(base(n)));
@@ -309,7 +309,16 @@ function poseGraph(k, o){ const {g, add, model, clip, vae} = graphStart(k);
 // 🎨 Illustrious (Jordan 2026-12-01: "could we generate in Illustrious so we get more dynamic poses?"): a faceless grey figure in a
 // plain grey bodysuit (Danbooru knows "mannequin" from only ~1.1k posts, so the look is spelled out in tags), her words as the pose
 const ILL_RE = /bismuth|illustr|irisel|obsession|noob|\bwai|_il_|_il\b|\bil_|mopmixture|hassaku|nova/i;
-const ckptsAll = () => { const all = new Set(); for(const p of pcList()){ const k = KIT[p.url]; if(k && k.on) (k.ckpts || []).forEach(n => all.add(n)); }
+// (Jordan 2026-12-01: "Why can't you find it?" with BismuthIlMix_v8 on both PCs: the list is read fresh, from ComfyUI's own
+// /models/checkpoints, whenever the 🎨 chip or the pose sheet opens, and not only from the start-up check)
+const NOT_PAINTER = /sam3|sam_|hunyuan|trellis|pixal|birefnet/i;
+let CKBUSY = null;
+function refreshCkpts(){ return CKBUSY || (CKBUSY = (async () => {
+  if(!pcList().some(p => KIT[p.url] && KIT[p.url].on)) await scan();
+  await Promise.all(pcList().map(async p => { try{ const r = await fetch(p.url + '/models/checkpoints', {cache:'no-store'}); if(!r.ok) return; const l = await r.json();
+    if(Array.isArray(l)){ KIT[p.url] = KIT[p.url] && KIT[p.url].on ? KIT[p.url] : {on:true, ok:false, why:''}; KIT[p.url].ckpts = l; } }catch(e){} }));
+  drawPcs(); })().finally(() => { CKBUSY = null; })); }
+const ckptsAll = () => { const all = new Set(); for(const p of pcList()){ const k = KIT[p.url]; if(k && k.on) (k.ckpts || []).forEach(n => { if(!NOT_PAINTER.test(base(n))) all.add(n); }); }
   return [...all].sort((a, b) => /bismuth/i.test(base(b)) - /bismuth/i.test(base(a)) || ILL_RE.test(base(b)) - ILL_RE.test(base(a)) || base(a).localeCompare(base(b))); };
 function illGraph(k, o){ const g = {}; let n = 0; const add = (cls, inputs) => { const id = String(++n); g[id] = {class_type:cls, inputs, _meta:{title:cls}}; return id; };
   const ck = add('CheckpointLoaderSimple', {ckpt_name:o.ckpt}); let clip = [ck, 1]; if(k.csl) clip = [add('CLIPSetLastLayer', {clip, stop_at_clip_layer:-2}), 0];
@@ -364,6 +373,7 @@ async function generate(){
 }
 async function makeMannequins(){ const words = $('#poseWords').value.trim(); if(!words) return toast('Describe the pose first');
   const ill = S.poseModel === 'ill';
+  if(ill && !ckptsAll().length) await refreshCkpts();
   if(ill){ const ck = S.ckpt && ckptsAll().includes(S.ckpt) ? S.ckpt : ckptsAll().find(n => ILL_RE.test(base(n)));
     if(!ck) return toast(ckptsAll().length ? 'Pick a checkpoint first' : 'No checkpoint found on the PCs that are on'); S.ckpt = ck;
     const pcs = pcList().filter(p => KIT[p.url] && KIT[p.url].on && (KIT[p.url].ckpts || []).includes(ck)); let i = 0;
@@ -464,7 +474,7 @@ function drawPoseSheet(){ const pm = S.poseModel || 'qwen';
   $('#poseModel').innerHTML = [['qwen', 'Qwen'], ['ill', '🎨 Illustrious']].map(([v, t]) => `<button aria-pressed="${pm === v}" data-pm="${v}">${t}</button>`).join('');
   const cks = ckptsAll(), sel = $('#poseCkpt'); sel.hidden = pm !== 'ill';
   if(pm === 'ill'){ const cur = S.ckpt && cks.includes(S.ckpt) ? S.ckpt : cks.find(n => ILL_RE.test(base(n))) || '';
-    sel.innerHTML = cks.length ? cks.map(n => `<option value="${esc(n)}"${n === cur ? ' selected' : ''}>${esc(base(n).replace(/\.safetensors$/i, ''))}</option>`).join('') : '<option value="">No checkpoints on the PCs that are on</option>'; }
+    sel.innerHTML = cks.length ? cks.map(n => `<option value="${esc(n)}"${n === cur ? ' selected' : ''}>${esc(base(n).replace(/\.safetensors$/i, ''))}</option>`).join('') : (CKBUSY ? '<option value="">Looking at the PCs…</option>' : '<option value="">No checkpoints found on the PCs that are on</option>'); }
   $('#poseGrid').innerHTML = S.poses.length ? S.poses.map(P => `<div class="card${S.pose === P.id ? ' on' : ''}" data-p="${P.id}" role="button"><img src="${esc(P.thumb)}" alt=""><b>${esc(P.name)}</b><button class="x" data-x="${P.id}">✕</button></div>`).join('') : '';
   $('#poseMade').innerHTML = (S.made || []).map(J => `<button class="opt" data-m="${J.id}" style="background:#ececec">${J.state === 'done' ? `<img src="${esc(viewUrl(J.pc, J.file, J.sub))}" alt="">` : J.state === 'fail' ? `<span class="st bad">✕ ${esc(J.err)}</span>` : `<span class="st" style="color:#444">${esc(J.at || 'making')}</span>`}</button>`).join('');
   $('#poseNote').textContent = (S.made || []).some(J => J.state === 'done') ? 'Tap a mannequin to save it as a pose.' : S.poses.length ? 'Tap a pose to use it. ✕ removes it.' : 'No poses yet. Add a photo or sketch, or describe one.'; }
@@ -477,7 +487,7 @@ async function drawChars(){ const box = $('#charList'); await loadChars();
 document.addEventListener('click', e => { const t = e.target;
   if(t.closest('[data-close]')){ t.closest('.sheet').hidden = true; return; }
   if(t.classList.contains('sheet')){ t.hidden = true; return; }
-  const pmb = t.closest('[data-pm]'); if(pmb){ S.poseModel = pmb.dataset.pm; keep(); drawPoseSheet(); return; }
+  const pmb = t.closest('[data-pm]'); if(pmb){ S.poseModel = pmb.dataset.pm; keep(); drawPoseSheet(); if(S.poseModel === 'ill') refreshCkpts().then(drawPoseSheet); return; }
   const r = t.closest('[data-r]'); if(r){ S.ratio = r.dataset.r; keep(); draw(); return; }
   const o = t.closest('[data-o]'); if(o){ const J = findOpt(o.dataset.o); if(!J) return;
     if(J.state === 'fail'){ return; } if(J.state !== 'done') return;
@@ -487,7 +497,7 @@ document.addEventListener('click', e => { const t = e.target;
   const m = t.closest('[data-m]'); if(m){ const J = S.made.find(j => j.id === m.dataset.m); if(J && J.state === 'done') keepMannequin(J); return; }
   const c = t.closest('[data-c]'); if(c){ const L = CHARS.find(l => l.id === c.dataset.c); if(L){ let th = ''; try{ const im = c.querySelector('img'); if(im && im.naturalWidth) th = thumbOf(im, 320); }catch(x){} S.char = {id:L.id, name:L.name, pic:c.dataset.pic, thumb:th}; keep(); $('#charSheet').hidden = true; drawSlots(); } return; } });
 let DELARM = null; const confirmDel = id => { if(DELARM === id){ DELARM = null; return true; } DELARM = id; toast('Tap ✕ again to remove that pose'); setTimeout(() => { if(DELARM === id) DELARM = null; }, 3000); return false; };
-$('#poseBtn').onclick = () => { $('#poseSheet').hidden = false; drawPoseSheet(); };
+$('#poseBtn').onclick = () => { $('#poseSheet').hidden = false; drawPoseSheet(); if(S.poseModel === 'ill') refreshCkpts().then(drawPoseSheet); };
 $('#charBtn').onclick = () => { $('#charSheet').hidden = false; $('#charList').innerHTML = '<p class="note">Looking…</p>'; drawChars(); };
 $('#poseFileBtn').onclick = () => $('#poseFile').click();
 $('#poseFile').onchange = async e => { for(const f of e.target.files){ try{ const P = await addPoseBlob(f, f.name); S.pose = P.id; }catch(x){ toast(x.message); } } e.target.value = ''; keep(); drawPoseSheet(); drawSlots(); };
