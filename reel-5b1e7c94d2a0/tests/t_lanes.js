@@ -100,6 +100,12 @@ const OTHER = ['ColorMatch','ConditioningSetTimestepRange','ConditioningCombine'
   // 🤝 (2026-12-02) no final render going: the idle Render takes a waiting shot
   await eng.evaluate(() => { H3.S.takes.forEach(t => { if(t.state==='working' && (t.sm || t.up || t.combo || t.snd || t.smClip)) t.state = 'done'; }); }); await rebal();
   ok(((await T(u2)).pc===R) !== ((await T(u3)).pc===R), 'no final render going: the idle Render takes one waiting shot (' + line(R) + ' | ' + line(M) + ')');
+  // ⇄ (2026-12-02 "more fails"): a look at Main already under way when the shot moved must not read it as her cancel or a lost job
+  const mv = (await T(u2)).pc===R ? u2 : u3;
+  const gx = await eng.evaluate(async id => { const t = H3.S.takes.find(x => x.id===id), old = (t.gone || [])[0]; if(!old) return 'no t.gone';
+    const keep = {pc:t.pc, pid:t.pieces[0].pid, st:t.pieces[0].state}; t.pc = Object.keys(LIVE).length >= 0 ? H3.S.pcs.find(p => p.url!==t.pc).url : t.pc; t.pieces[0].pid = old; t.pieces[0].state = 'queued'; t.pieces[0].tq = Date.now() - 60000;
+    pcOf(t.pc).queue = {queue_running:[], queue_pending:[]}; await tick(); const r = {state:t.state, pst:t.pieces[0].state, err:t.pieces[0].err || '', cut:!!t.cut}; t.pc = keep.pc; t.pieces[0].pid = keep.pid; t.pieces[0].state = keep.st; return r; }, mv);
+  ok(gx && gx.state==='working' && gx.pst==='queued' && !gx.cut && !gx.err, '⇄ a moved shot\'s old job leaving Main is not a fail or a cancel (' + JSON.stringify(gx) + ')');
   // (with lanes off, ⇄ does move one: the old way)
   await page.evaluate(() => REEL.E().setRoles({lanes:false})); await rebal();
   ok((await T(u2)).pc===R || (await T(u3)).pc===R, 'off: the idle Render takes a waiting shot again (' + line(R) + ' | ' + line(M) + ')');

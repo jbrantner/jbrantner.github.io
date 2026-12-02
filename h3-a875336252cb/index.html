@@ -3360,7 +3360,7 @@ async function moveUp(t, to, why){ const from = t.pc, fl = t.smoothed || t.final
   const ch = t.up.chain, pv = ch && ch.prev && S.takes.find(x => x.id===ch.prev);
   for(const v of [fl, pv && pv.final]) if(v){ try{ if(!(await fetch(rawView(to, v), {method:'HEAD'})).ok) return false; }catch(e){ return false; } } // (that PC can't see the videos yet)
   MOVE_NOW.add(t.id);
-  try{ try{ await fetch(from + '/queue', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({delete:[t.upPid]})}); }catch(e){ return false; }
+  try{ goneAdd(t, [t.upPid]); try{ await fetch(from + '/queue', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({delete:[t.upPid]})}); }catch(e){ return false; }
     let q = null; try{ q = await getJ(from + '/queue', null, 6000); }catch(e){ return false; }
     if([...(q.queue_running || []), ...(q.queue_pending || [])].some(x => x[1]===t.upPid)) return false; // it started just then: it stays
     t.pc = to; t.upPid = null; t.upSave = null; t.upStage = 'start'; t.t0r = Date.now(); t.moved = (t.moved || 0) + 1; t.seenAt = Date.now() - 15000; // (it just saw the clip before's video there: no extra wait)
@@ -3455,7 +3455,7 @@ async function roleSweep(force){
     // as not queued yet, so it waits there for that clip's ending to reach it through Dropbox
     const pull = async (from, to, why) => { if(!L[from]) return; let n = 0;
       for(const t of S.takes){ if(t.pc!==from || t.state!=='working' || !finJob(t) || !t.up || t.upStage!=='queued' || (lanesOn() && t.up.chain) || !t.upPid || L[from].run.has(t.upPid) || !L[from].order.includes(t.upPid) || !(t.up.chain && t.up.chain.prev) || MOVE_NOW.has(t.id) || canRun(to, t)) continue;
-        MOVE_NOW.add(t.id); try{ try{ await fetch(from + '/queue', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({delete:[t.upPid]})}); }catch(e){ continue; }
+        MOVE_NOW.add(t.id); try{ goneAdd(t, [t.upPid]); try{ await fetch(from + '/queue', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({delete:[t.upPid]})}); }catch(e){ continue; }
           let q = null; try{ q = await getJ(from + '/queue', null, 6000); }catch(e){ continue; } if((q.queue_running || []).some(x => x[1]===t.upPid)) continue; // (it started just then: it stays)
           if((q.queue_pending || []).some(x => x[1]===t.upPid)) continue;
           Object.assign(t, {pc:to, upPid:null, upSave:null, upStage:'start', t0r:Date.now(), moved:(t.moved || 0) + 1}); delete t.seenAt; t.up.chain.pc = to; n++; }
@@ -3550,7 +3550,7 @@ async function moveTake1(t, to, why){
     for(const q of t.combo.parts.concat(t.combo.grade ? [t.combo.grade.ref] : [])){ const p = String(q.file || '').replace(/ \[output\]$/, ''), i = p.lastIndexOf('/'); if(!p) return false;
       const fl = {filename:p.slice(i + 1), subfolder:i > 0 ? p.slice(0, i) : '', type:'output'};
       try{ if(!(await fetch(rawView(to, fl), {method:'HEAD'})).ok) return false; }catch(e){ return false; } } }
-  try{ await post(from, {delete:pids}); }catch(e){ return false; }
+  goneAdd(t, pids); try{ await post(from, {delete:pids}); }catch(e){ return false; }
   let q = null; try{ q = await getJ(from + '/queue', null, 6000); }catch(e){}
   const there = q ? [...(q.queue_running || []), ...(q.queue_pending || [])].map(x => x[1]) : pids;
   if(pids.some(id => (q ? (q.queue_running || []) : []).some(x => x[1]===id))){ // it started just then: put back any part we took out, right behind it
@@ -4509,7 +4509,8 @@ async function tickUpscale(t){
     upDone(t); }
   else if(!h){ const q = p.queue || {}, inQ = [...(q.queue_running || []), ...(q.queue_pending || [])];
     if(inQ.some(x => x[1]===t.upPid)) t.upStage = (q.queue_running || []).some(x => x[1]===t.upPid) ? 'running' : 'queued';
-    else if(Date.now() - (t.tu || 0) > 60000){ if(await leftByHand(t.pc, t.tu || 0)){ Object.assign(t, {cut:1, upErr:CUT_ERR(t.pc, 1), upStage:'done', state:'done'}); delete t.waitPrev; return; }
+    else if(Date.now() - (t.tu || 0) > 60000){ const u0 = t.upPid, pc0 = t.pc; if(goneHas(t, u0)) return; const byHand = await leftByHand(t.pc, t.tu || 0); if(MOVE_NOW.has(t.id) || goneHas(t, u0) || t.upPid!==u0 || t.pc!==pc0) return;
+      if(byHand){ Object.assign(t, {cut:1, upErr:CUT_ERR(t.pc, 1), upStage:'done', state:'done'}); delete t.waitPrev; return; }
       if(upAgain(t)) return; t.upErr = 'the regenerate left the queue (ComfyUI restarted)'; upDone(t); } }
 }
 // ↻ a ✨ / ⬆ regenerate that dropped out of the PC's line without an error of its own (a restart, a crash, a stop from somewhere else) goes
@@ -4728,6 +4729,11 @@ const RESTARTS = {}; const ourRestart = u => !!u && Date.now() - (RESTARTS[u] ||
 // moved to the other PC or retried by a seam run. ComfyUI marks a stopped running job "interrupted"; a waiting job taken out of the line just
 // goes, like one lost in a restart, so: if ComfyUI still remembers a job sent to it before this one, it hasn't restarted since, and this one
 // was taken out by hand. A restart or crash (its history starts empty, or the PC was seen off) is still a failure and goes again
+// ⇄ (Jordan 2026-12-02: "I notice more fails recently": an option Render took from Main showed "Cancelled on Main (taken out of its queue)")
+// a job Reel itself takes out of a PC's line to move it is remembered on the take (t.gone), so a look at that PC that was already under way
+// when it moved never reads it as her cancel
+const goneAdd = (t, ids) => { t.gone = (t.gone || []).concat(ids.filter(Boolean)).slice(-16); };
+const goneHas = (t, id) => !!id && (t.gone || []).includes(id);
 const CUT_ERR = (url, q) => 'Cancelled on ' + pcName(url) + (q ? ' (taken out of its queue)' : ' (stopped in ComfyUI)');
 async function leftByHand(url, since){ const p = pcOf(url); if(!since || (p.downAt || 0) >= since - 5000) return false;
   const refs = []; for(const t of S.takes){ if(t.pc!==url) continue;
@@ -4757,8 +4763,8 @@ async function tick(){
     for(const t of busy){
       const p = pcOf(t.pc); if(!p.online || MOVE_NOW.has(t.id)) continue;
       if(t.up && t.upStage && t.upStage!=='done'){ await tickUpscale(t); continue; }
-      for(const pc of t.pieces){ if(pc.state!=='queued' && pc.state!=='running') continue;
-        let h = null; try{ h = (await getJ(t.pc + '/history/' + pc.pid))[pc.pid]; }catch(e){ continue; }
+      for(const pc of t.pieces){ if(pc.state!=='queued' && pc.state!=='running') continue; const pid0 = pc.pid, pc0 = t.pc, moved = () => MOVE_NOW.has(t.id) || goneHas(t, pid0) || pc.pid!==pid0 || t.pc!==pc0;
+        if(goneHas(t, pid0)) continue; let h = null; try{ h = (await getJ(t.pc + '/history/' + pc.pid))[pc.pid]; }catch(e){ continue; }
         if(h && h.status && h.status.completed){ const o = (h.outputs || {})[pc.save] || {}, f = (o.images || o.videos || o.gifs || [])[0];
           if(f){ pc.file = {filename:f.filename, subfolder:f.subfolder || '', type:'output'}; pc.state = 'done'; pc.t1 = Date.now(); } else { pc.state = 'failed'; pc.err = 'nothing came back'; }
           const jo = pc.join && (h.outputs || {})[pc.join], jf = jo && (jo.images || jo.videos || [])[0]; if(jf) t.final = {filename:jf.filename, subfolder:jf.subfolder || '', type:'output'}; }
@@ -4769,7 +4775,7 @@ async function tick(){
           if(at < 0 && Date.now() - (pc.tq || 0) > 20000){ let h2 = null; try{ h2 = (await getJ(t.pc + '/history/' + pc.pid))[pc.pid]; }catch(e){} if(h2) continue; // (it finished between the two looks)
             let q2 = null; try{ q2 = await getJ(t.pc + '/queue', null, 6000); }catch(e){ continue; } // (a fresh look: the saved one can be old after a network drop)
             p.queue = q2; if([...(q2.queue_running || []), ...(q2.queue_pending || [])].some(x => x[1]===pc.pid)) continue;
-            const f = await probeFile(t, t.pieces.indexOf(pc));
+            const f = await probeFile(t, t.pieces.indexOf(pc)); if(moved()) continue; // (⇄ moved to the other PC while this look was going on)
             if(f){ pc.file = f; pc.state = 'done'; pc.t1 = Date.now(); } else if(await leftByHand(t.pc, pc.tq || 0)){ pc.state = 'failed'; pc.err = CUT_ERR(t.pc, 1); t.cut = 1; }
             else { pc.state = 'failed'; pc.lost = true; pc.err = 'It left ' + pcName(t.pc) + "'s queue (ComfyUI restarted)"; } }
           else if(at >= 0){ pc.state = (q.queue_running || []).some(x => x[1]===pc.pid) ? 'running' : 'queued'; } }
