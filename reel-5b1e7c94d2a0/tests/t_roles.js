@@ -128,6 +128,7 @@ const OTHER = ['ColorMatch','ConditioningSetTimestepRange','ConditioningCombine'
 
   // 7. a ✨ chain changes PC between clips: clip 1's ✨ runs on Main, clip 2's ✨ waits behind it there; Render frees up and takes clip 2;
   //    clip 2 then reads clip 1's saved ending from Main's folder, once clip 1's video shows up on Render
+  await page.evaluate(() => REEL.E().setRoles({lanes:false})); // (🤝 Teamwork keeps a ✨ chain on one PC; this is the older split, Teamwork off)
   reset(); await eng.evaluate(() => { for(const t of H3.S.takes) if(t.state==='working'){ t.state = 'done'; t.upStage = t.upStage ? 'done' : t.upStage; } });
   const c1 = await mk('Mia opens the door'), c2 = await mk('Mia steps out'); reset(); await done(c1, M, 'c1.mp4'); await done(c2, M, 'c2.mp4');
   await eng.evaluate(m => { H3.S.pcs.find(p => p.url!==m).on = false; }, M); // (both ✨ start on Main, as if Render had been busy)

@@ -3552,7 +3552,7 @@ def fin_codec(W, H, fps):
     raise RuntimeError('no video encoder opened')
 
 
-def fin_run(src, dst, up_path, vfi_dir=None, long_side=3840, smooth=True, job=None, temp=None, out_fps=None, loop=False, a=None, b=None, audio=True):
+def fin_run(src, dst, up_path, vfi_dir=None, long_side=3840, smooth=True, job=None, temp=None, out_fps=None, loop=False, a=None, b=None, audio=True, noup=False):
     """src mp4 -> dst mp4 (4K, smoothed, sharpened). job: dict for done/total/note/cancel; temp(): GPU degrees C or None.
     out_fps: the smoothed frame rate (None = twice the clip's; 60 for 24 fps clips = 2.5x, Jordan 2026-11-07 "the 60fps 4k look"):
     each new frame sits at its own moment between two of the clip's frames and RIFE paints it at that moment.
@@ -3566,11 +3566,14 @@ def fin_run(src, dst, up_path, vfi_dir=None, long_side=3840, smooth=True, job=No
     from spandrel import ModelLoader
     job = job if job is not None else {}
     dev = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-    d = ModelLoader().load_from_file(up_path)
-    up, k_up = d.model.eval().to(dev), int(d.scale or 4)
-    half = dev.type == 'cuda' and d.supports_half
-    if half:
-        up = up.half()
+    # noup (Jordan 2026-12-01: "just the frame rate increase without the terrible looking 4k upscale"): RIFE only, the clip's own size, no ESRGAN
+    up, half = None, False
+    if not noup:
+        d = ModelLoader().load_from_file(up_path)
+        up, k_up = d.model.eval().to(dev), int(d.scale or 4)
+        half = dev.type == 'cuda' and d.supports_half
+        if half:
+            up = up.half()
     rife = None
     if smooth:
         try:
@@ -3583,7 +3586,7 @@ def fin_run(src, dst, up_path, vfi_dir=None, long_side=3840, smooth=True, job=No
         fps = Fraction(vs.average_rate or 24).limit_denominator(1001)
         w0, h0 = vs.codec_context.width, vs.codec_context.height
         n0 = vs.frames or (int(round(float(vs.duration * vs.time_base) * fps)) if vs.duration else 0)
-    k = long_side / max(w0, h0)
+    k = 1.0 if noup else long_side / max(w0, h0)
     W, H = int(round(w0 * k / 2)) * 2, int(round(h0 * k / 2)) * 2
     ofps = (Fraction(out_fps).limit_denominator(1001) if out_fps and out_fps > fps else fps * 2) if rife else fps
     step = fps / ofps  # how far through the clip each new frame moves, in the clip's frames
@@ -3609,6 +3612,9 @@ def fin_run(src, dst, up_path, vfi_dir=None, long_side=3840, smooth=True, job=No
         return merged[-1][:, :, :h0, :w0].float().clamp(0, 1)
 
     def big(t):
+        if up is None:
+            y = t if (t.shape[2], t.shape[3]) == (H, W) else F.interpolate(t, size=(H, W), mode='bicubic', align_corners=False, antialias=True)
+            return (y.clamp(0, 1)[0].permute(1, 2, 0) * 255 + 0.5).byte().cpu().numpy()
         y = up(t.half() if half else t).float()
         y = F.interpolate(y, size=(H, W), mode='bicubic', align_corners=False, antialias=True).clamp(0, 1)
         return (y[0].permute(1, 2, 0) * 255 + 0.5).byte().cpu().numpy()
@@ -3759,7 +3765,7 @@ def _fin_job(job, src):
         job['note'] = 'getting ready'
         upn, upu = FIN_UPS.get(job.get('look') or 'live', FIN_UPS['live'])
         up = folder_paths.get_full_path('upscale_models', upn)
-        if not up:
+        if not up and not job.get('noup'):
             up = os.path.join(folder_paths.get_folder_paths('upscale_models')[0], upn)
             job['note'] = 'downloading the upscaler (' + upn + ')'
             _fin_fetch(upu, up)
@@ -3774,9 +3780,9 @@ def _fin_job(job, src):
         mm.soft_empty_cache()
         job['note'] = ''
         part = job.get('part')
-        out = os.path.join(os.path.dirname(src), os.path.splitext(os.path.basename(src))[0] + '_4K' + ('_p%d' % part if part is not None else '') + '.mp4')
+        out = os.path.join(os.path.dirname(src), os.path.splitext(os.path.basename(src))[0] + ('_smooth' if job.get('noup') else '_4K') + ('_p%d' % part if part is not None else '') + '.mp4')
         r = fin_run(src, out + '.part.mp4', up, vfi, int(job.get('long') or 3840), bool(job.get('smooth')), job, _fin_temp, job.get('fps_out'), bool(job.get('loop')),
-                    job.get('a'), job.get('b'), part is None)
+                    job.get('a'), job.get('b'), part is None, bool(job.get('noup')))
         os.replace(out + '.part.mp4', out)
         root = os.path.realpath(folder_paths.get_output_directory())
         sub = os.path.relpath(os.path.dirname(out), root).replace('\\', '/')
@@ -3813,7 +3819,8 @@ async def h3finish(request):
         FINISHES[jid] = job = {'id': jid, 'state': 'working', 'done': 0, 'total': 0, 'note': '', 't_added': time.time(),
                                'long': max(1280, min(3840, int(body.get('long') or 3840))), 'smooth': body.get('smooth', True) is not False,
                                'look': 'anime' if body.get('look') == 'anime' else 'live',
-                               'fps_out': 60 if int(body.get('fps') or 0) == 60 else None, 'loop': body.get('loop') is True}
+                               'fps_out': 60 if int(body.get('fps') or 0) == 60 else None, 'loop': body.get('loop') is True,
+                               'noup': body.get('up') is False}  # (frame rate only: no ESRGAN, the export's own size)
         if body.get('part') is not None:  # 🏭 one stretch of a finish split over both PCs: <name>_4K_p<part>.mp4, no sound
             job.update(part=int(body['part']), a=max(0.0, float(body.get('a') or 0)), b=float(body['b']) if body.get('b') not in (None, '') else None)
         threading.Thread(target=_fin_job, args=(job, src), daemon=True).start()
