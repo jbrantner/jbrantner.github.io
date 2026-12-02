@@ -44,6 +44,8 @@ let fail = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); i
   await page.click('#charBtn'); await page.waitForSelector('#charList .char');
   const names = await page.$$eval('#charList .nm', l => l.map(n => n.textContent)); ok(names.join()==='Alicr,Goth woman', 'Reel characters listed, places left out: ' + names);
   await page.click('[data-pic="mg1"]'); ok(/Goth/.test(await page.textContent('#charName')), 'character picked');
+  await page.waitForFunction(() => /^blob:/.test((document.querySelector('#charBtn img') || {}).src || ''), null, {timeout:5000}).then(() => ok(true, 'character slot shows her picture (from the PC copy)'), () => ok(false, 'character slot shows her picture'));
+  ok(await page.$eval('[data-pic="mg2"] img', n => true).catch(() => false), 'second picture listed');
   await page.fill('#words', 'angry face');
   await page.click('#gen');
   await page.waitForFunction(() => document.querySelectorAll('#opts .opt img').length===4, null, {timeout:8000});
