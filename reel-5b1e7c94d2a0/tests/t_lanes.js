@@ -94,8 +94,12 @@ const OTHER = ['ColorMatch','ConditioningSetTimestepRange','ConditioningCombine'
   ok((await T(g3)).pc===R && (await T(g4)).pc===R && !Q[M].pend.length, 'idle Main leaves them on Render (' + line(R) + ' | ' + line(M) + ')');
   reset(); await settle(); Q[M].run = [[920, 'busy']]; const u2 = await mk('Mia laughs'), u3 = await mk('Mia jumps');
   ok((await T(u2)).pc===M && (await T(u3)).pc===M, 'two shots waiting on Main (' + line(M) + ')');
+  await eng.evaluate(id => { H3.S.takes.find(x => x.id===id).state = 'working'; }, g3); // (a final render is still going: a step not queued yet)
   await rebal(); await sweep();
-  ok((await T(u2)).pc===M && (await T(u3)).pc===M && !Q[R].pend.length, 'idle Render leaves them on Main (' + line(R) + ' | ' + line(M) + ')');
+  ok((await T(u2)).pc===M && (await T(u3)).pc===M && !Q[R].pend.length, 'a final render going: idle Render leaves them on Main (' + line(R) + ' | ' + line(M) + ')');
+  // 🤝 (2026-12-02) no final render going: the idle Render takes a waiting shot
+  await eng.evaluate(() => { H3.S.takes.forEach(t => { if(t.state==='working' && (t.sm || t.up || t.combo || t.snd || t.smClip)) t.state = 'done'; }); }); await rebal();
+  ok(((await T(u2)).pc===R) !== ((await T(u3)).pc===R), 'no final render going: the idle Render takes one waiting shot (' + line(R) + ' | ' + line(M) + ')');
   // (with lanes off, ⇄ does move one: the old way)
   await page.evaluate(() => REEL.E().setRoles({lanes:false})); await rebal();
   ok((await T(u2)).pc===R || (await T(u3)).pc===R, 'off: the idle Render takes a waiting shot again (' + line(R) + ' | ' + line(M) + ')');
