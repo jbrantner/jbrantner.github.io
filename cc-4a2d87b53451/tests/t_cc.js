@@ -60,6 +60,8 @@ let fail = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); i
   const fd = by('FaceDetailer')[0]; ok(fd && fd.inputs.denoise === 0.35 && by('UltralyticsDetectorProvider')[0].inputs.model_name === 'bbox/face_yolov8m.pt' && by('SAMLoader').length === 1, 'Fix faces with SAM outline');
   ok(by('SaveImage')[0].inputs.filename_prefix === 'RenderDeck/charcreator/sheet' && g[by('SaveImage')[0].inputs.images[0]].class_type === 'FaceDetailer', 'saves after Fix faces into RenderDeck/charcreator');
   ok(await page.$eval('#view img', n => /^blob:/.test(n.src)), 'viewport shows the finished sheet');
+  await page.click('#view img'); ok(!await page.$eval('#full', n => n.hidden) && /^blob:/.test(await page.$eval('#fullImg', n => n.src)), 'tapping the viewport opens full screen');
+  await page.click('#fullClose'); ok(await page.$eval('#full', n => n.hidden), 'full screen closes');
   if(process.env.SHOT) await page.screenshot({path:path.join(__dirname, 'shot.png'), fullPage:true});
   // take the eyes LoRA out: 2 sheets now spread over both PCs; Main has no face model so its job skips Fix faces
   await page.click('#loras .lora:nth-child(2) [data-l="del"]'); ok(await page.$$eval('#loras .lora', l => l.length) === 1, 'LoRA taken out');
