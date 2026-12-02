@@ -25,3 +25,13 @@ Negative: Illustrious quality negative + `text, comic, monochrome, greyscale, di
 Saves `RenderDeck/charcreator/sheet_*.png`.
 
 Test: `NODE_PATH=$(npm root -g) node cc-4a2d87b53451/tests/t_cc.js`
+
+## ✂ Split into parts (2026-12-02)
+On a finished sheet: ✂ Split into parts sends it to a PC with SAM 3.1 + BiRefNet (the one that made it first). One job: RemoveBackground
+(BiRefNet) mask, SAM3_Detect `person:8` and `face:8` with one mask each, all as PreviewImage. The phone cuts: each figure (SAM mask grown a
+little, alpha from BiRefNet), each face as a head close-up, and every other piece BiRefNet kept that no figure covers (props, extra drawings).
+Tap a part to keep or discard it; name + description; ⬆ Save as a character writes Reel's Library on every PC that is on
+(`userdata/h3reel_chars.json`, read and merged; pictures flattened on white to `input/h3deck/h3deck_<media id>.png`). Reel, Pose Collage and
+H3 Deck's engine pick her up from there (Reel looks every minute). Saving again updates the same character. For 2 days the app puts her back
+if Reel wrote its copy over the file before reading her in. ⬇ Kept parts saves the see-through PNGs to the phone.
+Test: `NODE_PATH=$(npm root -g) node cc-4a2d87b53451/tests/t_split.js`
