@@ -422,18 +422,24 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
         const a = await page.evaluate(() => { const L = REEL.R().pipe.L, cs = REEL.R().clips; return {k:L.k, u:L.order.map(id => L.ups[id] || null), p1:cs.find(c => c.id===L.order[0]).pick}; });
         ok(a.k===1 && a.u[0] && !a.u[1] && a.p1===a.u[0], '🏭 clip 1\'s ✨ goes out as soon as clip 1 is smoothed, before the other clips\' smoothings are back (' + JSON.stringify({a}) + ')');
         globalThis.UP1 = a.u[0]; }
+      // (🏁 when the run is done its pieces are deleted and the clips go back, so what the ✨ step made is looked at as the export starts)
+      let SNAP = null; const snap = () => page.evaluate(sp => { const L = REEL.R().pipe.L, u2 = L.ups[L.order[1]];
+        return {fin:REEL.clips().every(c => ((c.meta || {})[c.pick] || {}).fin || ((c.meta || {})[c.pick] || {}).seam), u2,
+          srcs:REEL.clips().map((c, i) => { const x = sp[i], m = (c.meta || {})[c.pick] || {}, ok = REEL.info(x.id).state==='done'; return {ok, src:m.src, id:x.id, from:x.from, pick:c.pick, good:m.src===(ok ? x.id : x.from)}; })}; }, smP)
+        .then(async o => Object.assign(o, {ch:o.u2 ? await eng.evaluate(id => { const t = H3.S.takes.find(x => x.id===id); return t && t.up && t.up.chain ? {prev:t.up.chain.prev, idx:t.up.chain.idx} : null; }, o.u2) : null}));
       const seen = [0]; let st = '';
       for(let k = 0; k < 100; k++){ await finish(); await page.evaluate(async () => { await REEL.pipeTick(); await REEL.seamTick(); }); await page.waitForTimeout(700);
-        const x = await page.evaluate(() => { const P = REEL.R().pipe; return {i:P.i, st:P.state, err:P.err}; }); if(!seen.includes(x.i)) seen.push(x.i); st = x.st; if(x.st!=='run') break; }
-      const fin = await page.evaluate(() => REEL.clips().every(c => ((c.meta || {})[c.pick] || {}).fin || ((c.meta || {})[c.pick] || {}).seam));
+        const x = await page.evaluate(() => { const P = REEL.R().pipe; return {i:P.i, st:P.state, err:P.err}; }); if(!seen.includes(x.i)) seen.push(x.i); st = x.st;
+        if(x.i >= 1 && !SNAP) SNAP = await snap(); if(x.st!=='run') break; }
+      const fin = SNAP && SNAP.fin, fv = await page.evaluate(() => { const r = REEL.R(), f = (r.finals || [])[0]; return {f:!!f && r.pipe.final===f.id, back:r.clips.every(c => !(r.pipe.L.sm || []).some(x => x.id===c.pick))}; });
       // ✨ was made from the smoothed option where the smoothing finished, from the original where it failed (the clip keeps what it had)
-      const srcs = await page.evaluate(sp => REEL.clips().map((c, i) => { const x = sp[i], m = (c.meta || {})[c.pick] || {}, ok = REEL.info(x.id).state==='done'; return {ok, src:m.src, id:x.id, from:x.from, pick:c.pick, takes:c.takes, good:m.src===(ok ? x.id : x.from)}; }), smP);
+      const srcs = (SNAP && SNAP.srcs) || [];
       ok(srcs.every(x => x.good) && srcs.some(x => x.ok), '▶ ✨ upscales each clip\'s smoothed option (or the original where a smoothing failed) (' + JSON.stringify(srcs) + ')');
-      { const u2 = await page.evaluate(() => { const L = REEL.R().pipe.L; return L.ups[L.order[1]]; }), ch = u2 ? await eng.evaluate(id => { const t = H3.S.takes.find(x => x.id===id); return t && t.up && t.up.chain ? {prev:t.up.chain.prev, idx:t.up.chain.idx} : null; }, u2) : null;
+      { const u2 = SNAP && SNAP.u2, ch = SNAP && SNAP.ch;
         ok(ch && ch.prev===globalThis.UP1 && ch.idx===1, '🏭 clip 2\'s ✨ carries on from clip 1\'s (' + JSON.stringify({u2, ch, up1:globalThis.UP1}) + ')'); }
       const P = await page.evaluate(() => REEL.R().pipe), sz = await page.evaluate(() => REEL.R().seam && REEL.R().seam.state);
-      ok(st==='done' && P.steps.join()==='line+,exp,k4' && seen[0]===0 && seen[1]===1 && seen[seen.length - 1]===3 && seen.every((x, i) => !i || x > seen[i - 1]) && fin && sz==='done' && exps.length===nE + 1 && k4s.length===nK + 1,
-        '▶ Run it all goes 🏭 smooth → upscale → seams (clip by clip) → export → finish in order and ends done (' + JSON.stringify({st, steps:P.steps, seen, fin, sz, e:exps.length - nE, k:k4s.length - nK, err:P.err}) + ')');
+      ok(st==='done' && P.steps.join()==='line+,exp,k4' && seen[0]===0 && seen[1]===1 && seen[seen.length - 1]===3 && seen.every((x, i) => !i || x > seen[i - 1]) && fin && sz==='done' && exps.length===nE + 1 && k4s.length===nK + 1 && fv.f && fv.back,
+        '▶ Run it all goes 🏭 smooth → upscale → seams (clip by clip) → export → finish in order and ends done, 🏁 kept as one finished video with the clips back as they were (' + JSON.stringify({st, steps:P.steps, seen, fin, sz, e:exps.length - nE, k:k4s.length - nK, err:P.err, fv}) + ')');
       // 🏭 a run whose first tick was cut short (Jordan 2026-12-01: moved to the 🌙 worker after 1 of 6 smoothings): the next tick sends the rest and lines up the seams
       { await page.evaluate(() => { const S = REEL.S(); S.pipe = {sm:true, up:true, seam:true, exp:true, k4:true}; S.seamMode = 'grade'; REEL.R().seam = null; delete REEL.R().pipe; });
         await page.evaluate(() => REEL.pipeStart()); for(let k = 0; k < 300; k++){ await page.waitForTimeout(500); if(await page.evaluate(() => { const L = (REEL.R().pipe || {}).L; return L && L.init && !REEL.pipeBusy0(); })) break; }
@@ -445,7 +451,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
           '🏭 a run cut short after its first smoothing sends the other smoothings and lines up the seams on the next tick (' + JSON.stringify({n, y}) + ')');
         await page.evaluate(() => REEL.pipeStop(REEL.R())); await page.waitForTimeout(500); await finish(); }
       // ■ Stop (Jordan 2026-11-30 "I hit stop but it keeps restarting"): a ✨ chain step waiting on a stopped ✨ (or one Stop dropped) never goes out
-      { const z = await eng.evaluate(async up1 => { const src = H3.S.takes.find(x => x.id===up1); if(!src) return {miss:1}; const mk = (id, o) => Object.assign(JSON.parse(JSON.stringify(src)), {id, t:Date.now()}, o);
+      { const z = await eng.evaluate(async up1 => { const src = H3.S.takes.find(x => x.id===up1) || H3.S.takes.find(x => x.up && x.upStage==='done'); if(!src) return {miss:1}; /* (🏁 the finished run deleted its own ✨ pieces: any ✨ option does) */ const mk = (id, o) => Object.assign(JSON.parse(JSON.stringify(src)), {id, t:Date.now()}, o);
           const a = mk('tstopA', {cut:1, upErr:'Cancelled', upStage:'done', state:'done'}), b = mk('tstopB', {state:'working', upStage:'start', upPid:null, upErr:''}), c = mk('tstopC', {state:'working', upStage:'start', upPid:null, upErr:''});
           b.up = Object.assign({}, b.up, {chain:{prev:'tstopA', idx:1}}); c.up = Object.assign({}, c.up, {chain:{prev:'tstopGone', idx:2}}); H3.S.takes.push(a, b, c);
           await H3.tick(); await new Promise(r => setTimeout(r, 300)); const res = [b, c].map(t => ({st:t.upStage, err:t.upErr, pid:t.upPid || null}));

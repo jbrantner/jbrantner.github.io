@@ -149,6 +149,14 @@ now keeps Reel's own on/off per PC URL and takes only the list itself from H3 De
 is switched off goes to a PC that's on, from its first part (engine `offMove`; ✨ passes, joins and smooths stay on their PC's files).
 Test: `tests/t_pcoff.js`.
 
+## 🏁 Finished renders (Jordan 2026-12-01, build 2026-12-01-14)
+"When a final render is finished it stores and saves as a separate combined video so I still don't get all these random video pieces."
+A ▶ Run it all that ends with ⬇ Export keeps one video in `R().finals` (newest first): the 📺 finished one if that step ran, otherwise the
+export. `runFinal` then deletes the run's in-between pieces (`runTidy(…, false)`), so each clip goes back to the option it had before the run.
+The 🏁 Finished renders box under the run bar has ▶ play, 📲 save and ✕ (tap twice; this only takes it off the list, and the mp4 stays in the
+PC's output folder). A run without ⬇ Export keeps the old behaviour: finished versions are picked and the rest go to the 🗂 Archive.
+Test: `tests/t_runtidy.js`.
+
 ## 🤝 Teamwork: both PCs on ▶ Run it all (Jordan 2026-12-01, build 2026-12-01-13)
 
 From her hand-drawn pages ("computer coop upscaling") and the plan agreed in the project chat. The 🛤 lanes below became ⚙ › **🤝 Teamwork**, **on for everyone** (engine `teamInit`, `S.teamV`), plus **🙋 Main helps with final renders** (`S.help`, off by default).
