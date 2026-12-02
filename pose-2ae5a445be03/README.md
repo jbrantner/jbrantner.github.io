@@ -12,7 +12,7 @@ App: https://jbrantner.github.io/pose-2ae5a445be03/ (add it to the home screen).
   Poses live on the phone (IndexedDB `posecollage`) with a copy on each PC (input/posecollage + user file posecollage_poses.json).
 - **Character** slot: Reel's characters (Reel's engine save `h3reel_engine` + H3 Deck's Library + the PCs' h3reel_chars.json); tap
   the picture to draw from. Its PC copy (input/h3deck) is used as it is.
-- **Pose from 🦴 Skeleton / 🖼 The picture**: skeleton (default) = DWPose on the pose picture in the same job, Qwen sees only the stick figure (it had copied a detailed grey figure instead of the character). The picture = as before, for sketches DWPose cannot read.
+- **Pose from 🌗 Depth / 🦴 Skeleton / 🖼 The picture**: depth (default) = Depth Anything V2 Large on the pose picture in the same job; shows pose and facing with no look to copy (skeleton lost the facing direction). The wording calls it the bare body under the character's outfit. Skeleton = DWPose on the pose picture in the same job, Qwen sees only the stick figure (it had copied a detailed grey figure instead of the character). The picture = as before, for sketches DWPose cannot read.
 - **✨ Generate 4**: 4 jobs spread over the PCs that have everything, Render first. Options keep per run (‹ ›).
 - Tap an option, ＋ Add to canvas. With a canvas character selected, tapping an option swaps its picture and keeps size, place,
   turn and flip. Selecting a canvas character shows the run it came from.
