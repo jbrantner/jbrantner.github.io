@@ -79,8 +79,12 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   await page.waitForFunction(() => REEL.R().pipe.state!=='run', null, {timeout:20000}).catch(() => {});
   await page.waitForTimeout(500); await page.evaluate(() => REEL.refresh()); await page.waitForTimeout(300);
   const done = await page.evaluate(() => ({state:REEL.R().pipe.state, cs:REEL.clips().map(c => ({pick:c.pick, n:c.takes.length, arch:(c.arch || []).slice(), up:!!((c.meta || {})[c.pick] || {}).fin})), opts:[...document.querySelectorAll('#opts .optGrid > .opt')].length, txt:document.querySelector('#runBox').textContent, P:Object.assign({}, REEL.R().pipe, {base:0}), st:REEL.clips().map(c => c.takes.map(id => REEL.info(id).state))}));
-  ok(done.state==='done' && done.cs.every((c, i) => c.n===2 && !c.arch.length && c.pick!==base[i].pick) && /finished/.test(done.txt) && done.opts===2,
-    'done: each clip has its smoothed version picked (nothing in between to put away), the bar says so (' + JSON.stringify(done) + ')');
+  const fin = await page.evaluate(() => ({L:JSON.parse(JSON.stringify(REEL.R().finals || [])), rows:document.querySelectorAll('#finBox .fin').length, ex:JSON.parse(JSON.stringify(REEL.R().exp || null))}));
+  ok(done.state==='done' && done.cs.every((c, i) => c.n===1 && !c.arch.length && c.pick===base[i].pick) && /Finished renders/.test(done.txt) && done.opts===1,
+    '🏁 done: the smoothings were deleted, each clip is back as it was, the bar says the video is in Finished renders (' + JSON.stringify(done) + ')');
+  ok(fin.L.length===1 && fin.rows===1 && fin.ex && fin.L[0].file.filename===fin.ex.file.filename && done.P.final===fin.L[0].id, '🏁 the export is kept as one finished video, listed under the bar (' + JSON.stringify(fin) + ')');
+  await page.click('#finBox [data-a="rm"]'); await page.click('#finBox [data-a="rm"]'); await page.waitForTimeout(200);
+  ok(await page.evaluate(() => !(REEL.R().finals || []).length && !document.querySelector('#finBox').innerHTML), '🏁 ✕ twice takes it off the list');
   await page.click('#runOk'); await page.waitForTimeout(200);
   ok(await page.evaluate(() => !document.querySelector('#runBox').innerHTML), '✕ hides the finished bar');
   // 2. ■ Stop: what it made is deleted and the clips are back as they were
@@ -116,8 +120,8 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   await page.evaluate(() => { REEL.S().pipe = {sm:true, up:false, seam:false, exp:true, k4:false}; REEL.pipeStart(); });
   const seen = new Set();
   for(let k = 0; k < 40; k++){ await finish(); const q = await page.evaluate(() => { const P = REEL.R().pipe; P.wait = 0; return {st:P.state, sub:P.sub || '', i:P.i}; }); if(/trying this step again/.test(q.sub)) seen.add(q.sub.slice(0, 40)); if(q.st!=='run') break; await page.evaluate(() => REEL.pipeTick()); await page.waitForTimeout(700); }
-  const rt = await page.evaluate(() => { const P = REEL.R().pipe; return {state:P.state, tries:P.tries, exp:REEL.R().exp && REEL.R().exp.state, picks:REEL.clips().map(c => !!P.sm.find(x => x.id===c.pick))}; });
-  ok(rt.state==='done' && rt.exp==='done' && rt.tries && rt.tries[1]===2 && rt.picks.every(Boolean) && seen.size >= 1, '↻ the export failed twice and was tried again; the third try worked and the smoothed clips were kept (' + JSON.stringify({rt, seen:[...seen]}) + ')');
+  const rt = await page.evaluate(() => { const P = REEL.R().pipe; return {state:P.state, tries:P.tries, exp:REEL.R().exp && REEL.R().exp.state, fin:!!P.final && (REEL.R().finals || []).some(f => f.id===P.final)}; });
+  ok(rt.state==='done' && rt.exp==='done' && rt.tries && rt.tries[1]===2 && rt.fin && seen.size >= 1, '↻ the export failed twice and was tried again; the third try worked and the 🏁 finished video was kept (' + JSON.stringify({rt, seen:[...seen]}) + ')');
   // 5. …and a third failure of the same step stops the run and deletes what it made
   EXPFAIL = 9; const b5 = await page.evaluate(() => REEL.clips().map(c => c.pick));
   await page.evaluate(() => { REEL.S().pipe = {sm:true, up:false, seam:false, exp:true, k4:false}; REEL.pipeStart(); });
