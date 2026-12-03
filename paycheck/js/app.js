@@ -27,8 +27,9 @@ const ISO = /^\d{4}-\d\d-\d\d$/;
 // bank: last typed balance, less spends since · pay: {next, every} · bills: monthly {id,name,amt,due,from,until} · once: {id,name,amt,date}
 // cats: your categories {id,name,amt} · out: {'billId@date': true|false} when you said a bill did or didn't come out
 // landed: the payday whose paycheck already landed early · spends: [{id,t,amt,cat,took}] · favorites: [{id,name,cents}]
+// paid: {'billId@date': cents} taken off the bank when you tapped a bill out, so tapping it back puts exactly that back
 // Older fields (goals, adv, cleared, cushion, ...) ride along untouched so a backup never loses anything.
-const blank = () => ({ v: 1, bank: null, bankAt: null, pay: null, bills: [], once: [], cats: [], out: {}, landed: null, spends: [], favorites: [] });
+const blank = () => ({ v: 1, bank: null, bankAt: null, pay: null, bills: [], once: [], cats: [], out: {}, paid: {}, landed: null, spends: [], favorites: [] });
 function fix(s) {
   const c = n => Math.max(0, Math.round(Number(n) || 0));
   if (!s || typeof s !== 'object') return blank();
@@ -41,6 +42,7 @@ function fix(s) {
   b.cats = Array.isArray(s.cats) ? s.cats.filter(x => x && x.id).map(x => ({ id: String(x.id), name: String(x.name || 'Category').slice(0, 30), amt: c(x.amt) }))
     : c(s.cushion) ? [{ id: uid(), name: 'Cushion', amt: c(s.cushion) }] : [];
   b.out = s.out && typeof s.out === 'object' ? s.out : {};
+  b.paid = {}; if (s.paid && typeof s.paid === 'object') for (const k in s.paid) { const v = c(s.paid[k]); if (v) b.paid[k] = v; }
   b.landed = ISO.test(s.landed) ? s.landed : null;
   b.spends = (Array.isArray(s.spends) ? s.spends : []).filter(x => x && x.amt > 0).slice(-300).map(x => ({ id: String(x.id || uid()), t: Number(x.t) || Date.now(), amt: c(x.amt), cat: String(x.cat || ''), took: c(x.took) }));
   b.favorites = (Array.isArray(s.favorites) ? s.favorites : []).filter(f => f && f.cents > 0).slice(0, 3).map(f => ({ id: String(f.id || uid()), name: String(f.name || '').slice(0, 24), cents: c(f.cents) }));
@@ -150,6 +152,17 @@ function billsAll() {
   return h + `<button class="pp-big alt pp-add" data-act="newbill">＋ Add a bill</button>`;
 }
 
+// Tapping a bill out takes it off the bank, so the bank number matches your bank app without retyping it.
+// What's left doesn't move: the bill stops counting as "still coming" by the same amount. Tapping it back puts the
+// same amount back. A bill that counts as out only because its date passed never touched the bank, so nothing comes back.
+function markOut(o, out) {
+  let took = 0, back = 0;
+  if (out) { if (state.bank != null && !(o.key in state.paid)) { took = Math.min(state.bank, o.amt); state.bank -= took; if (took) state.paid[o.key] = took; } }
+  else if (o.key in state.paid) { back = state.paid[o.key]; delete state.paid[o.key]; if (state.bank != null) state.bank += back; }
+  state.out[o.key] = out; fitCats(); save(); render();
+  toast(out ? `${o.name} paid ✓` + (took ? ` · ${m(took)} off your bank` : '') : `${o.name} not out yet` + (back ? ` · ${m(back)} back in your bank` : `: it's counted as still coming`));
+}
+
 /* ---------- bank update ---------- */
 let bankAns = {};
 function askList() {   // bills this pay period dated today or before, and the paycheck if payday is close
@@ -172,6 +185,7 @@ function applyAnswers(S) {
   for (const k in bankAns) { if (k === 'pay') S.landed = bankAns[k] ? P.payday : null; else S.out[k] = !!bankAns[k]; }
   // forget answers about bills more than two months back
   const old = isoAdd(today(), -62); for (const k in S.out) if (k.split('@')[1] < old) delete S.out[k];
+  for (const k in S.paid) if (k.split('@')[1] < old) delete S.paid[k];
 }
 function bankPrev() {
   const v = $('bankAmt').value.trim(); if (v === '') { $('bankPrev').innerHTML = ''; $('bankGo').disabled = true; return; }
@@ -181,7 +195,7 @@ function bankPrev() {
 }
 function bankGo() {
   const v = $('bankAmt').value.trim(); if (v === '') return;
-  applyAnswers(state); state.bank = toC(v); state.bankAt = new Date().toISOString(); fitCats(); save(); hideAsk(); render();
+  applyAnswers(state); state.bank = toC(v); state.bankAt = new Date().toISOString(); state.paid = {}; fitCats(); save(); hideAsk(); render();   // a typed balance is the truth: older taps have nothing to give back
   const Z = money(); toast(Z ? `${m(Z.left)} left until payday` : 'Saved ✓');
 }
 
@@ -477,7 +491,7 @@ document.addEventListener('click', e => {
   else if (a === 'editbill') openBill(id, 'month');
   else if (a === 'editonce') openBill(id, 'once');
   else if (a === 'outflip') { const k = t.dataset.k, P = period(), o = P && occ(P.start, isoAdd(P.start, P.every * 3)).find(x => x.key === k);
-    if (o) { state.out[k] = !isOut(o); save(); render(); toast(state.out[k] ? `${o.name} came out ✓` : `${o.name} not out yet: it's counted as still coming`); } }
+    if (o) markOut(o, !isOut(o)); }
   else if (a === 'unspend') unspend(id);
 });
 $('spendFab').onclick = () => openSpend('');
