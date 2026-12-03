@@ -4622,6 +4622,9 @@ async function queueGraph(url, G, front){
   const r = await fetch(url + '/prompt', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(Object.assign({prompt:g, client_id:CID, extra_data:VHS_PREVIEW}, front ? {front:true} : {}))});
   let j = {}; try{ j = await r.json(); }catch(e){}
   if(!r.ok || j.error){ const ne = j.node_errors && Object.values(j.node_errors)[0], er = ne && ne.errors && ne.errors[0];
+    const gv = er && ne.class_type==='LoadVideo' && /Invalid video file/i.test(er.details || er.message || '') && (String(er.details || '').match(/Invalid video file:\s*([^\[]+?)\s*(\[|$)/) || [])[1];
+    // (Jordan 2026-12-03: "LoadVideo: file - Invalid video file" = the video it starts from was deleted from the PC's output folder; say so)
+    if(gv) throw new Error('Video deleted: ' + gv.split(/[\\/]/).slice(-2).join('/') + ' is no longer on ' + pcName(url) + '. Pick another option, or bring it back from Dropbox\'s deleted files');
     throw new Error((er ? (ne.class_type + ': ' + (er.details || er.message)) : (j.error && (j.error.message || j.error)) || ('ComfyUI said ' + r.status))); }
   return j.prompt_id;
 }
@@ -4875,12 +4878,21 @@ function cutDrop(gone){ if(!gone.length) return; const q = dropQ();
     const used = S.takes.some(o => o!==t && (o.dir===t.dir || (o.ctxDirs || []).some(d => d && mine(d)) || tFiles(o).some(x => mine(x.subfolder))
       || (o.pieces || []).some(p => p.pid && pids.has(p.pid)) || [o.carry && o.carry.src, o.redo && o.redo.src, o.redo && o.redo.root, o.from && o.from.id, o.lead && o.lead.src].includes(t.id)));
     if(used) continue;
-    q.push({pc:t.pc, dir:outDir(t), files:tFiles(t).map(x => ({filename:x.filename, subfolder:x.subfolder || ''})), at:Date.now(), tries:0, next:0}); }
+    q.push({id:t.id, pc:t.pc, dir:outDir(t), files:tFiles(t).map(x => ({filename:x.filename, subfolder:x.subfolder || ''})), at:Date.now(), tries:0, next:0}); }
   dropQSet(q); dropRun(); }
+// 🛡 (Jordan 2026-12-03: a picked option's video was gone, "LoadVideo: file - Invalid video file") a delete waits in this list while
+// its PC is off, for up to 7 days, and then ran without looking again. By then the take can be back: 🛟 found again from the PC's
+// history, ↩ restored, or still on a clip in a Reel copy. So right before deleting, it checks again: the take (or any take using that
+// folder) is on the list again, or the Reel still has it on a clip → the delete is dropped
+function dropInUse(d){ const dir = dSlash(d.dir || '').replace(/\/$/, ''), mine = x => !!dir && dSlash(x).replace(/\/$/, '').endsWith(dir);
+  if(S.takes.some(o => (d.id && o.id===d.id) || (dir && (mine(outDir(o)) || (o.ctxDirs || []).some(x => x && mine(x)) || tFiles(o).some(x => mine(x.subfolder)))))) return true;
+  try{ const P = window.parent!==window && window.parent.ReelUses; if(P && P(d.id, dir)) return true; }catch(e){}
+  return false; }
 let DROPBUSY = false;
 async function dropRun(){ if(DROPBUSY) return; DROPBUSY = true; try{ const q = dropQ(), now = Date.now(), keep = [];
   for(const d of q){ if(d.next > now){ keep.push(d); continue; }
     if(!pcOf(d.pc).online){ if(now - d.at < 7 * 864e5) keep.push(d); continue; }
+    if(dropInUse(d)) continue; // (back in use since it was let go: never delete it)
     let ok = false;
     try{ const r = await fetch(d.pc + '/renderdeck/h3drop', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({dirs:[d.dir]})}); ok = r.ok; }catch(e){}
     if(!ok && d.files.length){ try{ const r = await fetch(d.pc + '/renderdeck/delete', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({items:d.files})}); ok = r.ok; }catch(e){} }
