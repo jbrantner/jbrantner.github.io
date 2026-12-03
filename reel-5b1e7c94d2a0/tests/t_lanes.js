@@ -125,5 +125,15 @@ const OTHER = ['ColorMatch','ConditioningSetTimestepRange','ConditioningCombine'
   ok(r4.fin===M && r4.user===R && (await T(u5)).pc===R, 'Main picked for Run it all: shots go to Render (' + JSON.stringify(r4) + ')');
   await page.waitForTimeout(800); await page.reload(); await page.waitForFunction(() => window.REEL && REEL.E() && REEL.E().ready(), null, {timeout:30000});
   const r5 = await page.evaluate(() => REEL.E().roles()); ok(r5.lanes && r5.fin===M, 'still on after a reload (' + JSON.stringify(r5) + ')');
+  // 🧠 (2026-12-03) a ✨ that runs out of GPU memory goes again once by itself, decoding in smaller pieces
+  HIST['oom1'] = {status:{completed:false, status_str:'error', messages:[['execution_error', {exception_message:'Allocation on device 0 would exceed allowed memory. (out of memory)'}]]}, outputs:{}};
+  await page.waitForTimeout(800); const eng2 = page.frames().find(f => /engine=1/.test(f.url()));
+  const om = await eng2.evaluate(async r => { const t = {id:'oomT', pc:r, state:'working', pieces:[], up:{}, upStage:'queued', upPid:'oom1', tu:Date.now(), t:Date.now()}; H3.S.takes.push(t);
+    await tickUpscale(t); const a = {stage:t.upStage, oom:t.oomTry, err:t.upErr || ''}; t.upStage = 'queued'; t.upPid = 'oom1'; await tickUpscale(t); const a2 = {stage:t.upStage, oom:t.oomTry, err:t.upErr || ''};
+    t.upStage = 'queued'; t.upPid = 'oom1'; await tickUpscale(t); const b = {stage:t.upStage, err:t.upErr || ''}; pcOf(r).online = true;
+    H3.S.takes.splice(H3.S.takes.indexOf(t), 1); return {a, a2, b}; }, R);
+  const rs = await eng2.evaluate(([r, m]) => ({own:finJob({id:'a', mine:'a', up:{}}), copy:finJob({id:'b', mine:'a', up:{}}), to:roleUrl({id:'a', mine:'a', up:{}, pieces:[]}, () => true), fin:roleUrl({id:'c', up:{}, pieces:[]}, () => true), r:finUrl(), m:userUrl()}), [R, M]);
+  ok(rs.own===false && rs.copy===true && rs.to===rs.m && rs.fin===rs.r, '🧬 a Restyle ✨ goes like her shots (shots PC), a copy made from it later is a final pass again (' + JSON.stringify(rs) + ')');
+  ok(om.a.stage==='start' && om.a.oom===1 && !om.a.err && om.a2.stage==='start' && om.a2.oom===2 && om.b.stage==='done' && /Allocation/.test(om.b.err), '🧠 out of GPU memory: freed + smaller tiles, then ComfyUI restart, then shown as failed (' + JSON.stringify(om) + ')');
   await br.close(); srv.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);
 })();

@@ -3427,7 +3427,8 @@ const chainStay = u => !!u && roleUp(u) && !(lanesOn() && u===userUrl() && roleU
 const rolesOn = () => lanesOn() || (!ROLES_OFF && ENGINE && S.roles!==false && S.pcs.length===2 && !testPc() && !S.pcs.some(p => p.wild));
 const finUrl = () => { if(S.finPc && S.pcs.some(p => p.url===S.finPc)) return S.finPc; const p = S.pcs.find(x => /render|desktop/i.test((x.name || '') + ' ' + x.url)); return ((p || S.pcs[0]) || {}).url || ''; };
 const userUrl = () => (S.pcs.find(p => p.url!==finUrl()) || {}).url || '';
-const finJob = t => !!t && !!(t.sm || t.up || t.combo || t.snd || t.smClip);
+// (Jordan 2026-12-03: "it was a restyle not a final render") a ✨ pass she makes as a new version of a clip (🧬 Restyle, t.mine) goes like her shots
+const finJob = t => !!t && !(t.mine && t.mine===t.id) && !!(t.sm || t.up || t.combo || t.snd || t.smClip);
 const roleUp = u => { const P = S.pcs.find(x => x.url===u); return !!P && P.on!==false && !!pcOf(u).online; };
 // the PC a new job should go to under the split, or '' (the usual least-busy pick)
 function roleUrl(job, ok){ if(FORCE_PC && job && roleUp(FORCE_PC) && (ok ? ok(FORCE_PC) : !canRun(FORCE_PC, job))) return FORCE_PC;
@@ -4374,7 +4375,7 @@ function upGraph(t, oi, names){
       if(k < np - 1) lat = [add('LTXVConcatAVLatent', {video_latent:[add('LTXVSeparateAVLatent', {av_latent:[out, 0]}), 0], audio_latent:[sep, 1]}), 0]; }
     if(chn && !Z && oi.MiniMaxH3MotionContextSaveLatent) add('MiniMaxH3MotionContextSaveLatent', {latent:[out, 0], filename_prefix:chn.dir + '/ctx', clip_index:chn.idx + 1}); // for the clip after it
     const vl = add('LTXVSeparateAVLatent', {av_latent:[out, 0]});
-    const dec = [add('VAEDecodeTiled', {samples:[vl, 0], vae, tile_size:512, overlap:64, temporal_size:64, temporal_overlap:8}), 0];
+    const dec = [add('VAEDecodeTiled', t.oomTry ? {samples:[vl, 0], vae, tile_size:256, overlap:32, temporal_size:32, temporal_overlap:4} : {samples:[vl, 0], vae, tile_size:512, overlap:64, temporal_size:64, temporal_overlap:8}), 0]; // (🧠 smaller tiles after running out of GPU memory)
     return pre && !Z ? [add('ImageFromBatch', {image:dec, batch_index:pre, length:crop.L}), 0] : dec; };
   const faces = facesOn(t) && refs ? u.faces.filter(f => { const R = faceRefs(t, f.n); return R.length && R.every(r => names[r.id]); }) : [];
   let ims = faces.length ? null : once(refs ? upRefSet(t, oi) : null, null, null, upFitAll(t, oi)), fmid = null;
@@ -4503,6 +4504,15 @@ async function tickUpscale(t){
     if(f) t.final = {filename:f.filename, subfolder:f.subfolder || '', type:'output'}; else t.upErr = 'the regenerate gave nothing back'; upDone(t); }
   else if(h && h.status && h.status.status_str==='error'){ const e = (h.status.messages || []).find(x => x[0]==='execution_error'), cut = !e && (h.status.messages || []).some(x => x[0]==='execution_interrupted');
     if(cut){ Object.assign(t, {cut:1, upErr:CUT_ERR(t.pc), upStage:'done', state:'done'}); delete t.waitPrev; return; } // ✋ stopped in ComfyUI (its ✕, ☰ or the queue): a cancel, not sent again
+    // 🧠 (Jordan 2026-12-03: a ✨ on Render failed at 141/141 with "Allocation on device 0…") out of GPU memory: sent again once by itself,
+    // decoding in smaller pieces (ComfyUI frees the memory after the error)
+    // (Jordan: "isn't it supposed to like restart comfy and retry"): 1st time it frees the memory and goes again with smaller tiles; 2nd time
+    // ComfyUI is restarted through the Render Deck agent and it goes again; a 3rd time shows the error
+    if(e && /allocation on device|out of memory/i.test(e[1].exception_message || '') && (t.oomTry || 0) < 2){ const u = t.pc; t.oomTry = (t.oomTry || 0) + 1; t.upTries = Math.max(0, (t.upTries || 0) - 1);
+      let how = 'freed the memory and sent it again decoding in smaller pieces';
+      if(t.oomTry===1){ try{ await fetch(u + '/free', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({unload_models:true, free_memory:true})}); }catch(e2){} }
+      else { const x = await restartPc(u); how = x && x.ok ? 'restarted its ComfyUI and will send it again once it is back' : 'sent it again (' + ((x && x.err) || "couldn't restart ComfyUI") + ')'; }
+      if(upAgain(t)){ toast('🧠 ' + pcName(u) + ' ran out of GPU memory on a ✨ pass, so Reel ' + how, 7000); return; } }
     if(!e && upAgain(t)) return; t.upErr = (e || [0, {}])[1].exception_message || 'the regenerate was stopped on ' + pcName(t.pc);
     // (🔍 zoom can't crop a face that isn't there: BatchCropFromMask stops on a stretch with no face for over ~2 s)
     if(facesOn(t) && /zero-size array|no identity/i.test(t.upErr)) t.upErr = "🎭 that face number isn't in the clip for long enough at the start (or at all) to zoom in on it. Check the number in the scan";
@@ -4732,6 +4742,11 @@ const RESTARTS = {}; const ourRestart = u => !!u && Date.now() - (RESTARTS[u] ||
 // ⇄ (Jordan 2026-12-02: "I notice more fails recently": an option Render took from Main showed "Cancelled on Main (taken out of its queue)")
 // a job Reel itself takes out of a PC's line to move it is remembered on the take (t.gone), so a look at that PC that was already under way
 // when it moved never reads it as her cancel
+// 🔧 restart a PC's ComfyUI through its Render Deck agent (v2), quietly; the engine's jobs it was holding go back into its line once it's up
+async function restartPc(u){ let st = null; try{ st = await getJ(u + '/agent/status', null, 6000); }catch(e){} if(!st || !st.agent) return {err:'no Render Deck agent answers on ' + pcName(u)};
+  if(!(+st.v >= 2)) return {err:pcName(u) + "'s Render Deck agent is too old to restart ComfyUI quietly"};
+  RESTARTS[u] = Date.now(); try{ const r = await fetch(u + '/agent/restart', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({clean:false})}); if(!r.ok) return {err:pcName(u) + "'s agent said " + r.status}; }catch(e){ return {err:"couldn't reach " + pcName(u) + "'s agent"}; }
+  pcOf(u).online = false; return {ok:true}; }
 const goneAdd = (t, ids) => { t.gone = (t.gone || []).concat(ids.filter(Boolean)).slice(-16); };
 const goneHas = (t, id) => !!id && (t.gone || []).includes(id);
 const CUT_ERR = (url, q) => 'Cancelled on ' + pcName(url) + (q ? ' (taken out of its queue)' : ' (stopped in ComfyUI)');
@@ -4933,6 +4948,7 @@ function offMove(t){ const pc = S.pcs.find(x => x.url===t.pc); if(!pc || pc.on!=
   const to = S.pcs.filter(p => p.url!==t.pc && p.on!==false && pcOf(p.url).online && !canRun(p.url, t)).map(p => p.url).sort((a, b) => busySecs(a) - busySecs(b))[0]; if(!to) return false;
   if(t.ctxDirs) t.ctxDirs.length = Math.min(t.ctxDirs.length, 1); t.pieces.forEach(x => { x.pid = null; x.state = 'failed'; x.file = null; }); t.pc = to; t.moved = (t.moved || 0) + 1; return true; }
 async function retryTake(t){ if(!t) return false; offMove(t); const p = pcOf(t.pc); if(!p.online) return false; t.selfAt = 0; delete t.cut; // (↻ by hand: from here it can fail and be sent again like any other)
+  if(/allocation on device|out of memory/i.test(t.upErr || '')) t.oomTry = 1; // (🧠 a ✨ that ran out of GPU memory goes again decoding in smaller pieces)
   try{ await fetch(t.pc + '/free', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({unload_models:true, free_memory:true})}); }catch(e){}
   let i = (t.pieces || []).findIndex(x => x.state==='failed'); if(i < 0 && t.state==='failed') i = Math.max(0, (t.pieces || []).findIndex(x => x.state!=='done'));
   t.retries = (t.retries || 0) + 1;
@@ -6948,6 +6964,7 @@ window.H3Nudge = async o => { const src = deckTake(o.take), fl = takeFile(src);
   let sent = 0; const extra = {};
   for(let k = 0; k < n; k++){
     const t = JSON.parse(JSON.stringify(src)); if(o.descOff) t.descOff = JSON.parse(JSON.stringify(o.descOff)); t.id = uid('t'); t.t = Date.now(); t.seed = o.seed ? +o.seed + k : Math.floor(Math.random() * 2 ** 31); shufMark(t, k);
+    if(o.mine) t.mine = t.id; else delete t.mine; // (🧬 Restyle: her own render, not a final render, for 🤝 Teamwork; a copy made from it later is its own kind)
     t.name = 'h3_' + new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '') + '_' + t.id.slice(-4); t.dir = 'H3Deck/' + t.name;
     const text = (o.prompt || '').trim() || src.prompt;
     Object.assign(t, {prompt:text, seconds:F / FPS, carry:null, combo:null, lead:null, toFilm:null, sm:null, upImgs:[], final:null, joinPid:null, joinErr:'', joinSave:null, upPid:null, upErr:'', smoothed:fl, state:'working', reviewed:false, t0r:Date.now(),
@@ -7378,10 +7395,7 @@ if(ENGINE){
     force:u => { FORCE_PC = u && S.pcs.some(p => p.url===u) ? u : ''; return FORCE_PC; },
     // 🔧 restart a PC's ComfyUI through its Render Deck agent, without closing her other apps (needs agent v2); the engine's jobs it was holding
     // go back into its line, oldest first, once it's up (see ourRestart)
-    restartPc:async u => { let st = null; try{ st = await getJ(u + '/agent/status', null, 6000); }catch(e){} if(!st || !st.agent) return {err:'no Render Deck agent answers on ' + pcName(u)};
-      if(!(+st.v >= 2)) return {err:pcName(u) + "'s Render Deck agent is too old to restart ComfyUI quietly"};
-      RESTARTS[u] = Date.now(); try{ const r = await fetch(u + '/agent/restart', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({clean:false})}); if(!r.ok) return {err:pcName(u) + "'s agent said " + r.status}; }catch(e){ return {err:"couldn't reach " + pcName(u) + "'s agent"}; }
-      pcOf(u).online = false; return {ok:true}; },
+    restartPc:u => restartPc(u),
     // 🔁 (Jordan 2026-12-01: "I want both PC's to be in sync completely from now on") what one PC has that the other doesn't: node types, and the
     // models / LoRAs / upscalers each loader lists
     // (the full node list of each PC, fetched at most every 10 min: the engine itself only asks for the nodes it uses)
@@ -7530,7 +7544,7 @@ if(ENGINE){
         const ctxc = on ? {dir:ch.dir, idx:ch.idx + 1, prev:ch.prev, pc:ch.pc} : {dir:'H3Deck/hqctx_' + uid('r'), idx:0, prev:pvf ? pv.id : '', pc:'', vid:pvf ? {f:pvf, at:+c.ctx.at || 0} : null};
         const act = o.act ? actFor(o.act, sigT0(o.den || 0.9)) : +o.den >= 0.99 ? actFor({}) : null; /* (🦴 read inside the ✨ job itself: nothing to wait for here; ✨ All new (Jordan 2026-11-29: "100% Denoise redraw") keeps nothing of the video, so it always follows the acting) */
         let n = 0; const cw = String(c.words || '').trim() ? whoWords(c.words, c.who) : ''; /* (Reel's ⬆ Upscale this option with changed words, 2026-11-28) */
-        try{ n = await window.H3Nudge({take:src.id, ...(cw ? {prompt:cw, descOff:DOFF} : {}), a:+c.a || 0, b:+c.b || takeFrames(src) / FPS, scale:1.5, den:+o.den || 0.9, clean:0, look:lookFrom(src), unet:pk, van, str:o.lstr != null ? +o.lstr : 0.8, ctxc, keep:!!ctxc.prev && o.keep!==false, key, quiet:true, ...(act ? {act} : {}), ...(upSl.length ? {loras:lorasOf(src).filter(l => !upSl.some(x => x.name===l.name)).map(l => Object.assign({}, l)).concat(upSl)} : {})}); }catch(e){ console.warn(e); }
+        try{ n = await window.H3Nudge({take:src.id, ...(cw ? {prompt:cw, descOff:DOFF} : {}), a:+c.a || 0, b:+c.b || takeFrames(src) / FPS, scale:1.5, den:+o.den || 0.9, clean:0, look:lookFrom(src), unet:pk, van, str:o.lstr != null ? +o.lstr : 0.8, ctxc, keep:!!ctxc.prev && o.keep!==false, key, quiet:true, ...(act ? {act} : {}), ...(o.mine ? {mine:true} : {}), ...(upSl.length ? {loras:lorasOf(src).filter(l => !upSl.some(x => x.name===l.name)).map(l => Object.assign({}, l)).concat(upSl)} : {})}); }catch(e){ console.warn(e); }
         const t = n && S.takes.find(x => x.redo && x.redo.key===key); ids.push(t ? t.id : null);
         { const u = t && src.smOf && upOf(src); if(u){ t.boost = u.boost; if(u.styled) t.styled = u.styled; else delete t.styled; } } // (and its ✨ boost LoRAs on or off, as that ✨ had them)
         ch = t ? {dir:ctxc.dir, idx:ctxc.idx, prev:t.id, pc:t.pc, w:src.w, h:src.h} : null; }
