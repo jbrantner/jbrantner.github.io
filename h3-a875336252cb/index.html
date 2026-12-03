@@ -3861,7 +3861,7 @@ function pieceGraph(t, i, oi, names, X){ // X (🧵 seams in one job): {add, g, 
     const u = ULT(t.model), tr = TRI(t.model), b57 = tr && (combo(oi, 'BasicScheduler', 'scheduler') || []).includes('beta57'), N = den >= 0.995 ? steps : Math.max(steps, Math.floor(steps / den)), smp = [add('KSamplerSelect', {sampler_name:u ? 'er_sde' : tr ? 'lcm' : 'res_multistep'}), 0];
     return segs([add('BasicScheduler', {model, scheduler:u || tr ? (b57 ? 'beta57' : 'beta') : 'simple', steps:N, denoise:1}), 0], N, N - steps, N, TL, mk1, noise, lat0, smp, '', 0, 1)[0]; }
   if(chain && !X) add('MiniMaxH3MotionContextSaveLatent', {latent:[out, 0], filename_prefix:t.dir + '/ctx', clip_index:i + 1}); // kept so the next piece (or ➕ Add more) carries on from it
-  let ims = [add('VAEDecodeTiled', {samples:[out, 0], vae, tile_size:512, overlap:64, temporal_size:64, temporal_overlap:8}), 0], aud = [add('VAEDecodeAudio', {samples:[out, 0], vae:avae}), 0];
+  let ims = [add('VAEDecodeTiled', t.oomTry ? {samples:[out, 0], vae, tile_size:256, overlap:32, temporal_size:32, temporal_overlap:4} : {samples:[out, 0], vae, tile_size:512, overlap:64, temporal_size:64, temporal_overlap:8}), 0], aud = [add('VAEDecodeAudio', {samples:[out, 0], vae:avae}), 0];
   if(trim){ const tr = add('MiniMaxH3MotionContextTrim', {images:ims, trim_frames:trim, audio:aud, fps:FPS, match_tail:true}); ims = [tr, 0]; aud = [tr, 1];
     // then HEAD more frames (sound too): the first frame after the carried-over overlap decodes too bright and flashes at the join
     const t2 = add('MiniMaxH3MotionContextTrim', {images:ims, trim_frames:HEAD, audio:aud, fps:FPS, match_tail:true}); ims = [t2, 0]; aud = [t2, 1]; }
@@ -4784,7 +4784,14 @@ async function tick(){
           if(f){ pc.file = {filename:f.filename, subfolder:f.subfolder || '', type:'output'}; pc.state = 'done'; pc.t1 = Date.now(); } else { pc.state = 'failed'; pc.err = 'nothing came back'; }
           const jo = pc.join && (h.outputs || {})[pc.join], jf = jo && (jo.images || jo.videos || [])[0]; if(jf) t.final = {filename:jf.filename, subfolder:jf.subfolder || '', type:'output'}; }
         else if(h && h.status && h.status.status_str==='error'){ const e = (h.status.messages || []).find(x => x[0]==='execution_error'), cut = (h.status.messages || []).some(x => x[0]==='execution_interrupted');
-          pc.state = 'failed'; pc.err = e ? e[1].exception_message : cut ? CUT_ERR(t.pc) : 'ComfyUI hit an error'; pc.lost = !e && !cut; if(cut && !e) t.cut = 1; }
+          pc.state = 'failed'; pc.err = e ? e[1].exception_message : cut ? CUT_ERR(t.pc) : 'ComfyUI hit an error'; pc.lost = !e && !cut; if(cut && !e) t.cut = 1;
+          // 🧠 (2026-12-03 hardening) out of GPU memory on a render (🧬 Restyle All new reads the skeleton + depth in the same job, 🧵 seams, any
+          // shot): the ✨ pass's ladder (PR #877) for every render too. 1st time the memory is freed and it goes again decoding in smaller pieces,
+          // 2nd time ComfyUI is restarted through the agent and it goes again, a 3rd time shows the error
+          if(e && /allocation on device|out of memory/i.test(pc.err) && (t.oomTry || 0) < 2){ const u = t.pc; t.oomTry = (t.oomTry || 0) + 1; let how = 'freed the memory and will send it again decoding in smaller pieces';
+            if(t.oomTry===1){ try{ await fetch(u + '/free', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({unload_models:true, free_memory:true})}); }catch(e2){} }
+            else { const x = await restartPc(u); how = x && x.ok ? 'restarted its ComfyUI and will send it again once it is back' : 'will send it again (' + ((x && x.err) || "couldn't restart ComfyUI") + ')'; }
+            pc.lost = true; pc.oom = 1; toast('🧠 ' + pcName(u) + ' ran out of GPU memory on a render, so it ' + how, 7000); } }
         else if(!h){ const q = p.queue || {}, inQ = [...(q.queue_running || []), ...(q.queue_pending || [])];
           const at = inQ.findIndex(x => x[1]===pc.pid);
           if(at < 0 && Date.now() - (pc.tq || 0) > 20000){ let h2 = null; try{ h2 = (await getJ(t.pc + '/history/' + pc.pid))[pc.pid]; }catch(e){} if(h2) continue; // (it finished between the two looks)
@@ -4796,7 +4803,7 @@ async function tick(){
           else if(at >= 0){ pc.state = (q.queue_running || []).some(x => x[1]===pc.pid) ? 'running' : 'queued'; } }
       }
       if(t.pieces.some(x => x.state==='failed')){ t.state = 'failed'; const bad = t.pieces.findIndex(x => x.state==='failed');
-        if(t.pieces[bad].lost && ((t.selfTries || 0) < SELF_TRIES || ourRestart(t.pc))){ t.selfAt = Date.now() + (ourRestart(t.pc) ? 5000 : SELF_WAIT); t.pieces[bad].lost = false; }
+        if(t.pieces[bad].lost && (t.pieces[bad].oom || (t.selfTries || 0) < SELF_TRIES || ourRestart(t.pc))){ t.selfAt = Date.now() + (t.pieces[bad].oom && !ourRestart(t.pc) ? 3000 : ourRestart(t.pc) ? 5000 : SELF_WAIT); if(t.pieces[bad].oom) t.selfTries = Math.max(0, (t.selfTries || 0) - 1); t.pieces[bad].lost = false; t.pieces[bad].oom = 0; }
         const later = t.pieces.slice(bad + 1).filter(x => x.pid && (x.state==='queued' || x.state==='running')).map(x => x.pid);
         if(later.length){ try{ await fetch(t.pc + '/queue', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({delete:later})}); }catch(e){} }
         t.pieces.slice(bad + 1).forEach(x => { if(x.state==='queued' || x.state==='running') x.state = 'new'; }); }
@@ -4948,7 +4955,7 @@ function offMove(t){ const pc = S.pcs.find(x => x.url===t.pc); if(!pc || pc.on!=
   const to = S.pcs.filter(p => p.url!==t.pc && p.on!==false && pcOf(p.url).online && !canRun(p.url, t)).map(p => p.url).sort((a, b) => busySecs(a) - busySecs(b))[0]; if(!to) return false;
   if(t.ctxDirs) t.ctxDirs.length = Math.min(t.ctxDirs.length, 1); t.pieces.forEach(x => { x.pid = null; x.state = 'failed'; x.file = null; }); t.pc = to; t.moved = (t.moved || 0) + 1; return true; }
 async function retryTake(t){ if(!t) return false; offMove(t); const p = pcOf(t.pc); if(!p.online) return false; t.selfAt = 0; delete t.cut; // (↻ by hand: from here it can fail and be sent again like any other)
-  if(/allocation on device|out of memory/i.test(t.upErr || '')) t.oomTry = 1; // (🧠 a ✨ that ran out of GPU memory goes again decoding in smaller pieces)
+  if(/allocation on device|out of memory/i.test(t.upErr || '') || (t.pieces || []).some(x => x.state==='failed' && /allocation on device|out of memory/i.test(x.err || ''))) t.oomTry = 1; // (🧠 a ✨ or a render that ran out of GPU memory goes again decoding in smaller pieces)
   try{ await fetch(t.pc + '/free', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({unload_models:true, free_memory:true})}); }catch(e){}
   let i = (t.pieces || []).findIndex(x => x.state==='failed'); if(i < 0 && t.state==='failed') i = Math.max(0, (t.pieces || []).findIndex(x => x.state!=='done'));
   t.retries = (t.retries || 0) + 1;
