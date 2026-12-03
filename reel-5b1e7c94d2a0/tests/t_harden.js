@@ -80,7 +80,10 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   await page.click('#editBtn'); await page.waitForTimeout(400); await page.click('#edM [data-m="restyle"]'); await page.waitForTimeout(300);
   ok(await page.evaluate(() => !document.querySelector('#edRsBW').hidden && document.querySelector('#edRsB').checked && /into clip 3$/.test(document.querySelector('#edRsBL').textContent)), 'All new with ⛓: the sheet offers 🧵 Then blend it into clip 3, on by default');
   await page.click('#edRsLv [data-v="0.75"]'); await page.waitForTimeout(200);
-  ok(await page.evaluate(() => /clips 1 and 3$/.test(document.querySelector('#edRsBL').textContent)), 'a partial restyle offers to blend into clips 1 and 3 (both its ends are redrawn)');
+  ok(await page.evaluate(() => /into clip 3$/.test(document.querySelector('#edRsBL').textContent) && !document.querySelector('#edRsCW').hidden), 'a partial restyle of a standard clip carries on with ⛓ too, so it only blends into clip 3');
+  await page.click('#edRsC'); await page.waitForTimeout(150);
+  ok(await page.evaluate(() => /clips 1 and 3$/.test(document.querySelector('#edRsBL').textContent)), 'with ⛓ off it offers to blend into clips 1 and 3 (both its ends are redrawn)');
+  await page.click('#edRsC'); await page.waitForTimeout(150);
   await page.click('#edRsLv [data-v="1"]'); await page.waitForTimeout(200);
   await page.fill('#edRsW', 'Mia walks on, watercolour'); await page.click('#edRs [data-n="2"]');
   await page.click('#edRsGo'); await page.waitForTimeout(6000);
@@ -100,6 +103,23 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   ok(await page.evaluate(() => (REEL.R().pairs || []).filter(z => z.rs).length)===1, 'nothing more is sent while it blends');
   await finish(); await page.evaluate(() => REEL.R().pairs.forEach(() => REEL.pairTick())); await page.waitForTimeout(800);
   const S2 = await st(); ok(S2.every(x => !x.jump) && S2[1].m.seam && S2[2].m.seam && !S2[1].m.rsBlend, 'blended: both clips pick the blended stretch, no ⚠ left (' + JSON.stringify(S2.map(x => [x.jump, !!x.m.seam, x.m.rsBlend || null])) + ')');
+  // ⛓ a Medium restyle of a standard clip after a standard clip carries on from it (the same-size chained ✨ pass), like ⬆ Upscale
+  await page.evaluate(() => { REEL.go(1); REEL.refresh(); }); await page.waitForTimeout(400);
+  await page.click('#editBtn'); await page.waitForTimeout(400); await page.click('#edM [data-m="restyle"]'); await page.waitForTimeout(300);
+  await page.click('#edRsLv [data-v="0.75"]'); await page.waitForTimeout(200);
+  ok(await page.evaluate(() => !document.querySelector('#edRsCW').hidden && document.querySelector('#edRsC').checked && /clip 3$/.test(document.querySelector('#edRsBL').textContent)), 'a partial restyle of a standard clip shows ⛓ Carry on (on), so it only blends into clip 3');
+  await page.click('#edRs [data-n="1"]'); const P0 = await page.evaluate(() => REEL.clips()[0].pick), c1 = await page.evaluate(() => { const c = REEL.clips()[1]; return {pick:c.pick, in:c.in || 0, out:c.out}; });
+  const gq = graphs().length, b6 = await eng.evaluate(() => H3.S.takes.map(t => t.id)); await page.click('#edRsGo'); await page.waitForTimeout(6000);
+  const ct = await eng.evaluate(b0 => { const t = H3.S.takes.find(x => !b0.includes(x.id) && x.up); if(!t) return null; const G = H3.upGraph(t, H3.PC[t.pc].oi, {}).g, cls = Object.values(G).map(n => n.class_type);
+    return {scale:t.up.scale, crop:!!t.up.crop, part:!!t.up.part, prev:t.up.chain && t.up.chain.prev, vid:!!(t.up.chain && t.up.chain.vid), mc:cls.includes('MiniMaxH3MotionContext'), lu:cls.includes('MinimaxH3LatentUpscaler3D'), w:t.w, w0:H3.S.takes.find(x => x.id===t.redo.src).w, a:t.redo.a, b:t.redo.b, Fout:t.redo.Fout}; }, b6);
+  ok(ct && ct.scale===1 && ct.crop && !ct.part && ct.prev===P0 && ct.vid && ct.mc && !ct.lu && ct.w===ct.w0, 'it carries on from clip 1 through Motion Context at its own size, no upscaler (' + JSON.stringify(ct) + ')');
+  ok(ct && ct.Fout===ct.b - ct.a, 'only this clip\'s own frames come out');
+  const mc = await page.evaluate(() => { const c = REEL.clips()[1], id = c.takes[c.takes.length - 1]; return Object.assign({id}, c.meta[id]); });
+  ok(mc.after===P0 && mc.upCtx===P0 && mc.loose.sides.join()==='N' && mc.rsBlend && mc.rsBlend.P===false && mc.rsBlend.N===true && mc.trim.in===0, 'its option is tied to clip 1, only loose into clip 3 (' + JSON.stringify(mc) + ')');
+  await finish(); await page.evaluate(id => { const c = REEL.clips()[1]; c.pick = id; c.in = 0; c.out = null; REEL.refresh(); }, mc.id); await page.waitForTimeout(400);
+  const S6 = await st(); ok(!S6[1].jump && S6[2].jump, 'no ⚠ from clip 1, ⚠ into clip 3 until it blends (' + JSON.stringify(S6.map(x => x.jump)) + ')');
+  await page.evaluate(() => REEL.rsBlendTick(REEL.R())); await page.waitForTimeout(3000); await finish(); await page.evaluate(() => REEL.pairTick()); await page.waitForTimeout(800);
+  ok((await st()).every(x => !x.jump), 'after its blend into clip 3, no ⚠ anywhere');
   // 🧬 Medium restyle of clip 2: loose both sides, never ✨ upscaled again, blends clip 1 side first, then clip 3
   await page.evaluate(() => { const c = REEL.clips()[1]; c.meta[c.pick].fin = true; c.meta[c.pick].src = c.takes[0]; REEL.refresh(); }); // (as if it were ⬆ upscaled)
   await page.evaluate(() => { const cs = REEL.clips(); [0, 2].forEach(i => { const c = cs[i]; c.meta[c.pick] = Object.assign({}, c.meta[c.pick], {fin:true}); }); });
@@ -173,8 +193,8 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   ok(await page.evaluate(id => { const z = (REEL.R().pairs || []).find(q => q.id===id); return !!z && z.state==='failed' && z.stopped && !document.querySelector('[data-sj="' + id + '"]'); }, sj), '✕ twice stops it: the card goes, the clips keep what they had');
   // a clip moved while its blend runs: the blend is left out
   await page.evaluate(() => { REEL.go(0); REEL.pairSheet(0); }); await page.waitForTimeout(400); await page.click('#prGo'); await page.waitForTimeout(3000);
-  const pk = await page.evaluate(() => REEL.clips().map(c => c.pick)); await page.evaluate(() => { const cs = REEL.clips(); const [c] = cs.splice(2, 1); cs.splice(0, 0, c); });
+  const pk = await page.evaluate(() => REEL.clips().map(c => c.pick)); await page.evaluate(() => { const cs = REEL.clips(); const [c] = cs.splice(1, 1); cs.push(c); });
   await finish(); await page.evaluate(() => REEL.pairTick()); await page.waitForTimeout(800);
-  ok(await page.evaluate(pk => { const z = REEL.R().pairs.slice(-1)[0]; const cs = REEL.clips(); return z.state==='failed' && cs[1].pick===pk[0] && cs[2].pick===pk[1]; }, pk), 'a clip moved while it blended: the blend is left out, the clips keep their picks');
+  ok(await page.evaluate(pk => { const z = REEL.R().pairs.slice(-1)[0]; const cs = REEL.clips(); return z.state==='failed' && cs[0].pick===pk[0] && cs[2].pick===pk[1]; }, pk), 'a clip moved while it blended: the blend is left out, the clips keep their picks');
   await br.close(); srv.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);
 })();
