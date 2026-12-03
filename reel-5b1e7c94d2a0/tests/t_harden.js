@@ -214,7 +214,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   // 🧠 a ✨ pass that ran out of GPU memory goes again with one reference picture (the sampler ran out, not the decode)
   { const r = await eng.evaluate(() => { const t = H3.S.takes.find(x => x.up && x.state==='done' && regenRefsOn(x, pcOf(x.pc).oi)) || H3.S.takes.find(x => x.up); if(!t) return {none:true}; const oi = pcOf(t.pc).oi, names = {}, im0 = t.upImgs; const one = (t.imgs || [])[0] || upRefs(t)[0]; if(one) t.upImgs = [0, 1, 2, 3].map(k => Object.assign({}, one, {id:(one.id || 'm') + '_' + k}));
       const all = upRefs(t); all.forEach(r => names[r.id] = 'n_' + r.id + '.png'); const cnt = G => Object.values(G.g).filter(n => n.class_type==='LoadImage').length;
-      const a = upRefSet(t, oi).length, g0 = cnt(upGraph(t, oi, names)); t.oomTry = 1; const b = upRefSet(t, oi).length, g1 = cnt(upGraph(t, oi, names)); delete t.oomTry; t.upImgs = im0; return {a, b, g0, g1, all:all.length}; });
-    ok(!r.none && r.a >= 2 && r.b===1 && r.g1 < r.g0, 'after running out of memory a ✨ pass goes again with one reference picture (' + JSON.stringify(r) + ')'); }
+      const sc0 = t.up.scale, w0 = t.w, h0 = t.h; t.up.scale = 1.5; t.w = 640; t.h = 640; const big = upRefSet(t, oi).length; t.up.scale = 1; const same = upRefSet(t, oi).length; t.up.scale = sc0; t.w = w0; t.h = h0; const a = upRefSet(t, oi).length, g0 = cnt(upGraph(t, oi, names)); t.oomTry = 1; const b = upRefSet(t, oi).length, g1 = cnt(upGraph(t, oi, names)); delete t.oomTry; t.upImgs = im0; return {a, b, g0, g1, all:all.length, big, same}; });
+    ok(!r.none && r.big===2 && r.same===r.all && r.all > 2 && r.b===1 && r.g1 < r.g0, 'a ✨ upscale sends 2 reference pictures (same-size passes all of theirs); after running out of memory it goes again with one (' + JSON.stringify(r) + ')'); }
   await br.close(); srv.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);
 })();
