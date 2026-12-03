@@ -4272,7 +4272,10 @@ const upPick = t => { const all = upRefs(t), keyOf = r => r.cast ? 'c' + r.cast 
 // different"): the render had all her pictures, fitted to the 8 GB budget by MMH3FitReferences; the ✨ pass only had the first 3-4, at full
 // size. A Pika pass now gets every picture the take's render had (up to 9), through the same fit node, like the render
 const upFitAll = (t, oi) => !!(oi && oi.MMH3FitReferences && t && t.up && t.up.unet && (!officialH3(t.up.unet) || t.up.van) && !facesOn(t));
-const upRefSet = (t, oi) => upFitAll(t, oi) ? upRefs(t).slice(0, 9) : upPick(t);
+// 🧠 (Jordan 2026-12-03: "Upscale on render failed again. Keeps doing that") a 768² ✨ with 4 pictures (26k tokens) ran out of GPU memory
+// in the sampler, not the decode, so smaller decode tiles alone couldn't help. Each picture adds a frame's worth of tokens: after running
+// out once, the pass goes again with only the first picture (and without the extra depth read of 🦴 Keep the acting)
+const upRefSet = (t, oi) => { const R = upFitAll(t, oi) ? upRefs(t).slice(0, 9) : upPick(t); return t.oomTry && R.length > 1 ? R.slice(0, 1) : R; };
 const regenUpModel = oi => { const m = combo(oi, 'MinimaxH3LatentUpscaler3D', 'model_name'); return m.find(x => /3d.*bf16/i.test(x)) || m[0]; };
 // t (optional): a same-size window (nudge / ✨ quality pass) needs no upscaler, and with its pictures it runs on the Reference model,
 // so a PC without the First/last frame model (Main) can take it too
@@ -4336,7 +4339,7 @@ function upGraph(t, oi, names){
   // so a strong pass can restyle while the movement and expressions stay; the skeleton lets go early (no eye-nose lines painted on)
   if(u.act && oi.MiniMaxH3FunControlNetApply && patchOf(oi)){ const patch = [add('ModelPatchLoader', {name:patchOf(oi)}), 0];
     const on = (kind, st, en) => { const cv = inlRead(add, oi, px, kind, {w:t.w, h:t.h}); if(cv) model = [add('MiniMaxH3FunControlNetApply', {model, model_patch:patch, vae, strength:+st, start_percent:0, end_percent:+en, control_video:cv}), 0]; };
-    on('pose', u.act.str, u.act.end); if(u.act.dp) on('depth', u.act.str2, u.act.end2); }
+    on('pose', u.act.str, u.act.end); if(u.act.dp && !t.oomTry) on('depth', u.act.str2, u.act.end2); }
   const clip = [add('CLIPLoader', {clip_name:clipOf(oi), type:'minimax', device:'default'}), 0];
   // MiniMax snaps lengths up to its 17k+5 frame grid; a joined take usually isn't on it, so it is cut down to the grid first
   const lw = uls.map(l => (l.words || '').trim()).filter(Boolean).filter(w => !(u.prompt || t.prompt || '').includes(w)).join(', ');
@@ -4515,9 +4518,9 @@ async function tickUpscale(t){
     // (Jordan: "isn't it supposed to like restart comfy and retry"): 1st time it frees the memory and goes again with smaller tiles; 2nd time
     // ComfyUI is restarted through the Render Deck agent and it goes again; a 3rd time shows the error
     if(e && /allocation on device|out of memory/i.test(e[1].exception_message || '') && (t.oomTry || 0) < 2){ const u = t.pc; t.oomTry = (t.oomTry || 0) + 1; t.upTries = Math.max(0, (t.upTries || 0) - 1);
-      let how = 'freed the memory and sent it again decoding in smaller pieces';
+      let how = 'sent it again lighter (one reference picture, smaller decode pieces)';
       if(t.oomTry===1){ try{ await fetch(u + '/free', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({unload_models:true, free_memory:true})}); }catch(e2){} }
-      else { const x = await restartPc(u); how = x && x.ok ? 'restarted its ComfyUI and will send it again once it is back' : 'sent it again (' + ((x && x.err) || "couldn't restart ComfyUI") + ')'; }
+      else { const x = await restartPc(u); how = x && x.ok ? 'restarted its ComfyUI and will send it again (lighter) once it is back' : 'sent it again (' + ((x && x.err) || "couldn't restart ComfyUI") + ')'; }
       if(upAgain(t)){ toast('🧠 ' + pcName(u) + ' ran out of GPU memory on a ✨ pass, so Reel ' + how, 7000); return; } }
     if(!e && upAgain(t)) return; t.upErr = (e || [0, {}])[1].exception_message || 'the regenerate was stopped on ' + pcName(t.pc);
     // (🔍 zoom can't crop a face that isn't there: BatchCropFromMask stops on a stretch with no face for over ~2 s)
