@@ -3861,7 +3861,7 @@ function pieceGraph(t, i, oi, names, X){ // X (🧵 seams in one job): {add, g, 
     const u = ULT(t.model), tr = TRI(t.model), b57 = tr && (combo(oi, 'BasicScheduler', 'scheduler') || []).includes('beta57'), N = den >= 0.995 ? steps : Math.max(steps, Math.floor(steps / den)), smp = [add('KSamplerSelect', {sampler_name:u ? 'er_sde' : tr ? 'lcm' : 'res_multistep'}), 0];
     return segs([add('BasicScheduler', {model, scheduler:u || tr ? (b57 ? 'beta57' : 'beta') : 'simple', steps:N, denoise:1}), 0], N, N - steps, N, TL, mk1, noise, lat0, smp, '', 0, 1)[0]; }
   if(chain && !X) add('MiniMaxH3MotionContextSaveLatent', {latent:[out, 0], filename_prefix:t.dir + '/ctx', clip_index:i + 1}); // kept so the next piece (or ➕ Add more) carries on from it
-  let ims = [add('VAEDecodeTiled', {samples:[out, 0], vae, tile_size:512, overlap:64, temporal_size:64, temporal_overlap:8}), 0], aud = [add('VAEDecodeAudio', {samples:[out, 0], vae:avae}), 0];
+  let ims = [add('VAEDecodeTiled', t.oomTry ? {samples:[out, 0], vae, tile_size:256, overlap:32, temporal_size:32, temporal_overlap:4} : {samples:[out, 0], vae, tile_size:512, overlap:64, temporal_size:64, temporal_overlap:8}), 0], aud = [add('VAEDecodeAudio', {samples:[out, 0], vae:avae}), 0];
   if(trim){ const tr = add('MiniMaxH3MotionContextTrim', {images:ims, trim_frames:trim, audio:aud, fps:FPS, match_tail:true}); ims = [tr, 0]; aud = [tr, 1];
     // then HEAD more frames (sound too): the first frame after the carried-over overlap decodes too bright and flashes at the join
     const t2 = add('MiniMaxH3MotionContextTrim', {images:ims, trim_frames:HEAD, audio:aud, fps:FPS, match_tail:true}); ims = [t2, 0]; aud = [t2, 1]; }
@@ -4276,8 +4276,11 @@ const regenUpModel = oi => { const m = combo(oi, 'MinimaxH3LatentUpscaler3D', 'm
 // 🔍 bigger from sharp frames (Jordan 2026-11-07): the 4K finish's Real-ESRGAN 4x, fitted down to MiniMax's size, instead of the latent upscaler
 const pixUpModel = (oi, t) => { const m = combo(oi, 'RenderDeckUpscaleFit', 'model_name'), anime = t && t.up && t.up.look==='anime';
   return (anime && m.find(x => /animevideov3/i.test(x))) || m.find(x => /realesr-general-x4v3/i.test(x)) || m.find(x => /RealESRGAN_x4plus\./i.test(x)); };
-const pixUpOn = (t, oi) => !!(t && t.up && !t.up.part && t.up.pix!==false && oi.RenderDeckUpscaleFit && pixUpModel(oi, t));
-function regenMissing(oi, t){ const part = !!(t && t.up && t.up.part), refs = !!(t && regenRefsOn(t, oi)), pix = pixUpOn(t, oi);
+// ⛓ a same-size pass that carries on from the clip before (Reel's partial 🧬 Restyle with ⛓, 2026-12-03 hardening): the chained ✨ layout
+// (only the clip's own frames, room in front for the carried-over latent) at scale 1, so nothing is upscaled: no latent upscaler, no ESRGAN
+const same1 = t => !!(t && t.up && !t.up.part && t.up.crop && (+t.up.scale || 1) <= 1);
+const pixUpOn = (t, oi) => !!(t && t.up && !t.up.part && !same1(t) && t.up.pix!==false && oi.RenderDeckUpscaleFit && pixUpModel(oi, t));
+function regenMissing(oi, t){ const part = !!(t && t.up && t.up.part) || same1(t), refs = !!(t && regenRefsOn(t, oi)), pix = pixUpOn(t, oi);
   if(!part && !pix && !oi.MinimaxH3LatentUpscaler3D) return 'no H3 latent upscaler node'; if(!part && !pix && !regenUpModel(oi)) return 'no latent upscaler model';
   if(!regenLora(oi) && !(t && t.up && +t.up.str===0)) return 'no Open-H3 regenerate LoRA';
   if(t && t.up && t.up.act && !(oi.DWPreprocessor && oi.ImageScale && oi.MiniMaxH3FunControlNetApply && oi.ModelPatchLoader && patchOf(oi))) return "can't keep the acting (needs DWPose and the MiniMax H3 ControlNet)";
@@ -4311,7 +4314,7 @@ function upGraph(t, oi, names){
   const cl = +u.clean || 0, pxc = cl && oi.ImageBlur ? [add('ImageBlur', {image:px, blur_radius:cl > 1 ? 2 : 1, sigma:cl}), 0] : px;
   const pix = pixUpOn(t, oi), pxu = pix ? [add('RenderDeckUpscaleFit', {image:pxc, model_name:pixUpModel(oi, t), width:d.w, height:d.h}), 0] : pxc;
   const enc = add('VAEEncode', {pixels:pxu, vae});
-  const big = part || pix ? enc : add('MinimaxH3LatentUpscaler3D', {latent:[enc, 0], model_name:regenUpModel(oi), mode:'target dimensions', 'mode.width':d.w, 'mode.height':d.h, align:32, enable_temporal_chunking:true, force_unload:true, device:'cuda', precision:'bf16'});
+  const big = part || pix || same1(t) ? enc : add('MinimaxH3LatentUpscaler3D', {latent:[enc, 0], model_name:regenUpModel(oi), mode:'target dimensions', 'mode.width':d.w, 'mode.height':d.h, align:32, enable_temporal_chunking:true, force_unload:true, device:'cuda', precision:'bf16'});
   const refs = regenRefsOn(t, oi) && names; // ↩ the take's own reference pictures keep the likeness (Ref2VA + the regenerate LoRA)
   // a Ref2VA model (Prism Pika) always goes through MiniMaxH3ReferenceToVideo, pictures or not (Jordan 2026-11-12: ✨ failed on an 📤 uploaded
   // clip, which has no pictures: the Pika model was being driven by the first/last-frame node), as the main render does
@@ -4784,7 +4787,14 @@ async function tick(){
           if(f){ pc.file = {filename:f.filename, subfolder:f.subfolder || '', type:'output'}; pc.state = 'done'; pc.t1 = Date.now(); } else { pc.state = 'failed'; pc.err = 'nothing came back'; }
           const jo = pc.join && (h.outputs || {})[pc.join], jf = jo && (jo.images || jo.videos || [])[0]; if(jf) t.final = {filename:jf.filename, subfolder:jf.subfolder || '', type:'output'}; }
         else if(h && h.status && h.status.status_str==='error'){ const e = (h.status.messages || []).find(x => x[0]==='execution_error'), cut = (h.status.messages || []).some(x => x[0]==='execution_interrupted');
-          pc.state = 'failed'; pc.err = e ? e[1].exception_message : cut ? CUT_ERR(t.pc) : 'ComfyUI hit an error'; pc.lost = !e && !cut; if(cut && !e) t.cut = 1; }
+          pc.state = 'failed'; pc.err = e ? e[1].exception_message : cut ? CUT_ERR(t.pc) : 'ComfyUI hit an error'; pc.lost = !e && !cut; if(cut && !e) t.cut = 1;
+          // 🧠 (2026-12-03 hardening) out of GPU memory on a render (🧬 Restyle All new reads the skeleton + depth in the same job, 🧵 seams, any
+          // shot): the ✨ pass's ladder (PR #877) for every render too. 1st time the memory is freed and it goes again decoding in smaller pieces,
+          // 2nd time ComfyUI is restarted through the agent and it goes again, a 3rd time shows the error
+          if(e && /allocation on device|out of memory/i.test(pc.err) && (t.oomTry || 0) < 2){ const u = t.pc; t.oomTry = (t.oomTry || 0) + 1; let how = 'freed the memory and will send it again decoding in smaller pieces';
+            if(t.oomTry===1){ try{ await fetch(u + '/free', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({unload_models:true, free_memory:true})}); }catch(e2){} }
+            else { const x = await restartPc(u); how = x && x.ok ? 'restarted its ComfyUI and will send it again once it is back' : 'will send it again (' + ((x && x.err) || "couldn't restart ComfyUI") + ')'; }
+            pc.lost = true; pc.oom = 1; toast('🧠 ' + pcName(u) + ' ran out of GPU memory on a render, so it ' + how, 7000); } }
         else if(!h){ const q = p.queue || {}, inQ = [...(q.queue_running || []), ...(q.queue_pending || [])];
           const at = inQ.findIndex(x => x[1]===pc.pid);
           if(at < 0 && Date.now() - (pc.tq || 0) > 20000){ let h2 = null; try{ h2 = (await getJ(t.pc + '/history/' + pc.pid))[pc.pid]; }catch(e){} if(h2) continue; // (it finished between the two looks)
@@ -4796,7 +4806,7 @@ async function tick(){
           else if(at >= 0){ pc.state = (q.queue_running || []).some(x => x[1]===pc.pid) ? 'running' : 'queued'; } }
       }
       if(t.pieces.some(x => x.state==='failed')){ t.state = 'failed'; const bad = t.pieces.findIndex(x => x.state==='failed');
-        if(t.pieces[bad].lost && ((t.selfTries || 0) < SELF_TRIES || ourRestart(t.pc))){ t.selfAt = Date.now() + (ourRestart(t.pc) ? 5000 : SELF_WAIT); t.pieces[bad].lost = false; }
+        if(t.pieces[bad].lost && (t.pieces[bad].oom || (t.selfTries || 0) < SELF_TRIES || ourRestart(t.pc))){ t.selfAt = Date.now() + (t.pieces[bad].oom && !ourRestart(t.pc) ? 3000 : ourRestart(t.pc) ? 5000 : SELF_WAIT); if(t.pieces[bad].oom) t.selfTries = Math.max(0, (t.selfTries || 0) - 1); t.pieces[bad].lost = false; t.pieces[bad].oom = 0; }
         const later = t.pieces.slice(bad + 1).filter(x => x.pid && (x.state==='queued' || x.state==='running')).map(x => x.pid);
         if(later.length){ try{ await fetch(t.pc + '/queue', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({delete:later})}); }catch(e){} }
         t.pieces.slice(bad + 1).forEach(x => { if(x.state==='queued' || x.state==='running') x.state = 'new'; }); }
@@ -4948,7 +4958,7 @@ function offMove(t){ const pc = S.pcs.find(x => x.url===t.pc); if(!pc || pc.on!=
   const to = S.pcs.filter(p => p.url!==t.pc && p.on!==false && pcOf(p.url).online && !canRun(p.url, t)).map(p => p.url).sort((a, b) => busySecs(a) - busySecs(b))[0]; if(!to) return false;
   if(t.ctxDirs) t.ctxDirs.length = Math.min(t.ctxDirs.length, 1); t.pieces.forEach(x => { x.pid = null; x.state = 'failed'; x.file = null; }); t.pc = to; t.moved = (t.moved || 0) + 1; return true; }
 async function retryTake(t){ if(!t) return false; offMove(t); const p = pcOf(t.pc); if(!p.online) return false; t.selfAt = 0; delete t.cut; // (↻ by hand: from here it can fail and be sent again like any other)
-  if(/allocation on device|out of memory/i.test(t.upErr || '')) t.oomTry = 1; // (🧠 a ✨ that ran out of GPU memory goes again decoding in smaller pieces)
+  if(/allocation on device|out of memory/i.test(t.upErr || '') || (t.pieces || []).some(x => x.state==='failed' && /allocation on device|out of memory/i.test(x.err || ''))) t.oomTry = 1; // (🧠 a ✨ or a render that ran out of GPU memory goes again decoding in smaller pieces)
   try{ await fetch(t.pc + '/free', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({unload_models:true, free_memory:true})}); }catch(e){}
   let i = (t.pieces || []).findIndex(x => x.state==='failed'); if(i < 0 && t.state==='failed') i = Math.max(0, (t.pieces || []).findIndex(x => x.state!=='done'));
   t.retries = (t.retries || 0) + 1;
@@ -6955,9 +6965,9 @@ window.H3Nudge = async o => { const src = deckTake(o.take), fl = takeFile(src);
   // from clip to clip): the clip carries on from the ✨ result of the clip before it, through H3 Motion Context's saved latent. The window
   // is exactly the clip's frames (so the ending the next clip carries on from is this clip's own ending, not the take after the cut),
   // with frames in front to fill MiniMax's frame count: room for the carried-over latent, then the clip's first frame held (cut off after)
-  const chn = +o.scale > 1 && o.ctxc ? Object.assign({}, o.ctxc) : null;
+  const chn = (+o.scale > 1 || o.chain1) && o.ctxc ? Object.assign({}, o.ctxc) : null; // (o.chain1: a same-size pass that carries on, see same1)
   if(chn){ const n0 = b - a, T = gridUp(n0 + (chn.prev ? CTX + HEAD : 0)); L = n0; s0 = a; pad = 0; chn.pre = T - n0; chn.L2 = T; }
-  const part = {a, b, s0, L, F, pad}, key = o.key || uid('k'), n = Math.max(1, Math.min(4, +o.n || 1)), big = +o.scale > 1;
+  const part = {a, b, s0, L, F, pad}, key = o.key || uid('k'), n = Math.max(1, Math.min(4, +o.n || 1)), big = +o.scale > 1, cm = big || !!chn; // (cm: only the window's frames come out)
   // (Jordan 2026-11-08: 🎭 on a ✨ High quality clip did little: its video is 1248×704 but the take still said 832×480, so MiniMax was
   // told the wrong size and the face points landed on the wall) a same-size pass uses the size its video really is
   const sd = !big && src.up && src.up.crop && src.final ? upDims(src) : null;
@@ -6968,10 +6978,10 @@ window.H3Nudge = async o => { const src = deckTake(o.take), fl = takeFile(src);
     t.name = 'h3_' + new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '') + '_' + t.id.slice(-4); t.dir = 'H3Deck/' + t.name;
     const text = (o.prompt || '').trim() || src.prompt;
     Object.assign(t, {prompt:text, seconds:F / FPS, carry:null, combo:null, lead:null, toFilm:null, sm:null, upImgs:[], final:null, joinPid:null, joinErr:'', joinSave:null, upPid:null, upErr:'', smoothed:fl, state:'working', reviewed:false, t0r:Date.now(),
-      up:Object.assign({scale:big ? +o.scale : 1, rep:o.rep || 'light', den:o.den ? +o.den : 0, clean:o.clean ? +o.clean : 0, look:o.look==='anime' ? 'anime' : 'live', str:o.str != null ? +o.str : 0.8, ...(Array.isArray(o.only) ? {only:o.only.map(Number), passes:Math.max(1, Math.min(4, Math.round(+o.passes || 1)))} : {}), unet:o.unet || '', ...(o.van ? {van:true} : {}), ...(o.keep ? {keep:true} : {}), ...(o.act ? {act:Object.assign({}, o.act)} : {}), qw:String(o.qw || '').trim(), refs:o.faces && o.faces.length ? true : Array.isArray(o.only) ? o.only.length > 0 : o.refs != null ? !!o.refs : upRefs(src).length > 0, prompt:text}, o.faces && o.faces.length && !big ? Object.assign({faces:o.faces.map(f => f.obj != null ? {n:+f.n, obj:+f.obj} : {n:+f.n, x:+f.x, y:+f.y}), find:o.find || '', zoom:!!o.zoom}, o.trk ? {trk:faceAB(src, o.trk.a, o.trk.b)} : {}) : {}, big ? {crop:{s0, L, pad, F}} : {part}, chn ? {chain:chn} : {}), upStage:'start',
-      redo:{src:src.id, root:src.redo ? src.redo.root : src.id, file:fileArg(fl), sound:src.sound!==false, film:o.film || '', clip:o.clip || '', key, wi:o.wi != null ? +o.wi : null, nudge:true, qp:!!o.qp, big, cin:(part.a - s0) / FPS, cout:(part.b - s0) / FPS, a:part.a, b:part.b, s0, L, F, Fout:big ? L : F},
-      pieces:[{start:0, gen:big ? L : F, deliv:big ? L : F, ctx:0, prompt:text, state:'done', file:null}]});
-    if(big) t.seconds = L / FPS; if(sd){ t.w = sd.w; t.h = sd.h; }
+      up:Object.assign({scale:big ? +o.scale : 1, rep:o.rep || 'light', den:o.den ? +o.den : 0, clean:o.clean ? +o.clean : 0, look:o.look==='anime' ? 'anime' : 'live', str:o.str != null ? +o.str : 0.8, ...(Array.isArray(o.only) ? {only:o.only.map(Number), passes:Math.max(1, Math.min(4, Math.round(+o.passes || 1)))} : {}), unet:o.unet || '', ...(o.van ? {van:true} : {}), ...(o.keep ? {keep:true} : {}), ...(o.act ? {act:Object.assign({}, o.act)} : {}), qw:String(o.qw || '').trim(), refs:o.faces && o.faces.length ? true : Array.isArray(o.only) ? o.only.length > 0 : o.refs != null ? !!o.refs : upRefs(src).length > 0, prompt:text}, o.faces && o.faces.length && !big ? Object.assign({faces:o.faces.map(f => f.obj != null ? {n:+f.n, obj:+f.obj} : {n:+f.n, x:+f.x, y:+f.y}), find:o.find || '', zoom:!!o.zoom}, o.trk ? {trk:faceAB(src, o.trk.a, o.trk.b)} : {}) : {}, cm ? {crop:{s0, L, pad, F}} : {part}, chn ? {chain:chn} : {}), upStage:'start',
+      redo:{src:src.id, root:src.redo ? src.redo.root : src.id, file:fileArg(fl), sound:src.sound!==false, film:o.film || '', clip:o.clip || '', key, wi:o.wi != null ? +o.wi : null, nudge:true, qp:!!o.qp, big, cin:(part.a - s0) / FPS, cout:(part.b - s0) / FPS, a:part.a, b:part.b, s0, L, F, Fout:cm ? L : F},
+      pieces:[{start:0, gen:cm ? L : F, deliv:cm ? L : F, ctx:0, prompt:text, state:'done', file:null}]});
+    if(cm) t.seconds = L / FPS; if(sd){ t.w = sd.w; t.h = sd.h; }
     // the pass always runs on the official (vanilla) MiniMax H3 model + the regenerate LoRA, never the take's own model or LoRAs
     // (Jordan 2026-11-07: the card said Pika because the copy kept its source's model name)
     Object.assign(t, {model:famKey(t.up.refs ? 'minimax_h3_ref2va_pruned_int8_convrot.safetensors' : 'minimax_h3_fl2va_pruned_int8_convrot.safetensors'), turbo:false, loras:(Array.isArray(o.loras) ? JSON.parse(JSON.stringify(o.loras)).filter(l => l && l.name) : lorasOf(t)).filter(l => !/turbo|regenerate|lightning|4.?step|8.?step/i.test(l.name))}); // (🎭 Faces' own LoRA list, Jordan 2026-11-14)
@@ -7545,7 +7555,7 @@ if(ENGINE){
         const ctxc = on ? {dir:ch.dir, idx:ch.idx + 1, prev:ch.prev, pc:ch.pc} : {dir:'H3Deck/hqctx_' + uid('r'), idx:0, prev:pvf ? pv.id : '', pc:'', vid:pvf ? {f:pvf, at:+c.ctx.at || 0} : null};
         const act = o.act ? actFor(o.act, sigT0(o.den || 0.9)) : +o.den >= 0.99 ? actFor({}) : null; /* (🦴 read inside the ✨ job itself: nothing to wait for here; ✨ All new (Jordan 2026-11-29: "100% Denoise redraw") keeps nothing of the video, so it always follows the acting) */
         let n = 0; const cw = String(c.words || '').trim() ? whoWords(c.words, c.who) : ''; /* (Reel's ⬆ Upscale this option with changed words, 2026-11-28) */
-        try{ n = await window.H3Nudge({take:src.id, ...(cw ? {prompt:cw, descOff:DOFF} : {}), a:+c.a || 0, b:+c.b || takeFrames(src) / FPS, scale:o.same ? 1 : 1.5, den:+o.den || 0.9, clean:0, look:lookFrom(src), unet:pk, van, str:o.lstr != null ? +o.lstr : 0.8, ctxc, keep:!!ctxc.prev && o.keep!==false, key, quiet:true, ...(act ? {act} : {}), ...(o.mine ? {mine:true} : {}), ...(upSl.length ? {loras:lorasOf(src).filter(l => !upSl.some(x => x.name===l.name)).map(l => Object.assign({}, l)).concat(upSl)} : {})}); }catch(e){ console.warn(e); }
+        try{ n = await window.H3Nudge({take:src.id, ...(cw ? {prompt:cw, descOff:DOFF} : {}), a:+c.a || 0, b:+c.b || takeFrames(src) / FPS, scale:o.same ? 1 : 1.5, ...(o.same && pvf && !on && !(src.up && src.up.crop && (+src.up.scale || 1) > 1) ? {chain1:true} : {}), den:+o.den || 0.9, clean:0, look:lookFrom(src), unet:pk, van, str:o.lstr != null ? +o.lstr : 0.8, ctxc, keep:!!ctxc.prev && o.keep!==false, key, quiet:true, ...(act ? {act} : {}), ...(o.mine ? {mine:true} : {}), ...(upSl.length ? {loras:lorasOf(src).filter(l => !upSl.some(x => x.name===l.name)).map(l => Object.assign({}, l)).concat(upSl)} : {})}); }catch(e){ console.warn(e); }
         const t = n && S.takes.find(x => x.redo && x.redo.key===key); ids.push(t ? t.id : null);
         { const u = t && src.smOf && upOf(src); if(u){ t.boost = u.boost; if(u.styled) t.styled = u.styled; else delete t.styled; } } // (and its ✨ boost LoRAs on or off, as that ✨ had them)
         ch = t ? {dir:ctxc.dir, idx:ctxc.idx, prev:t.id, pc:t.pc, w:src.w, h:src.h} : null; }
