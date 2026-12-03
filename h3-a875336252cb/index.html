@@ -6629,6 +6629,7 @@ window.H3Redo = async o => { const src = deckTake(o.take), fl = takeFile(src);
     if(o.lines){ t.lines = o.lines; loraChips(t); } // 🧩 Reel's LoRA chips
     if(o.str != null && +o.str < 0.995) t.redo.str = Math.max(0.2, Math.min(1, +o.str));
     if(o.guide) applyGuide(t, o.guide);
+    if(o.ctl && o.ctl.ctl){ t.ctl = Object.assign({}, o.ctl.ctl); t.ctl2 = o.ctl.ctl2 ? Object.assign({}, o.ctl.ctl2) : null; t.actRedo = true; } // 🦴 (Reel's 🎨 Change it: the clip's own skeleton + depth, from its frame 0 = the redo window's own frames)
     if(o.bridge){ t.redo.bridge = o.bridge; t.pc = src.pc; // 🧵 the seams left to bridge after this one; the last one gets the smoothing's ⬆ upscale/regenerate
       if(!o.bridge.rest.length && o.bridge.up){ t.up = o.bridge.up; t.upImgs = o.bridge.upImgs || []; }
       if(!o.bridge.rest.length && o.bridge.fin) t.fin = o.bridge.fin; }
@@ -7252,8 +7253,14 @@ if(ENGINE){
     const sk = uid('m'), dp = uid('m'); S.media[sk] = Object.assign({id:sk, name:'🦴 acting of ' + fl.filename, inl:'pose', mode:'pose'}, base); S.media[dp] = Object.assign({id:dp, name:'🦴 depth of ' + fl.filename, inl:'depth', mode:'depth'}, base);
     g = RSTY[k] = {sk, dp}; save(); return g; }
   // 🦴 the guide settings for a ✨ pass that keeps the acting: o.act = {follow 0..1, depth}
-  const actFor = a => { const u = Math.max(0, Math.min(1, a.follow != null ? +a.follow : GUIDE_FOLLOW)), dp = a.depth!==false, w = followSet(u), tm = rsTiming(u, dp);
-    return {inl:true, dp, str:w.ctlStr, end:tm.ctlEnd, str2:tm.ctl2Str || w.ctl2Str, end2:tm.ctl2End || w.ctl2End, follow:u}; };
+  // (2026-12-03) t0 = where in the model's time a partial pass starts (1 = from noise). The guide's end is a share of the whole schedule, so a
+  // pass that starts part way down (✨ Strong 0.9 starts at t 0.43) let the skeleton go before its first step: it never steered at all. The
+  // ends are now the same share of the steps the pass really runs, as a fresh render has them
+  const actFor = (a, t0) => { const u = Math.max(0, Math.min(1, a.follow != null ? +a.follow : GUIDE_FOLLOW)), dp = a.depth!==false, w = followSet(u), tm = rsTiming(u, dp);
+    const k = t0 > 0 && t0 < 0.999 ? +t0 : 1, sc = p => Math.round((1 - k * (1 - p)) * 1000) / 1000;
+    return {inl:true, dp, str:w.ctlStr, end:sc(tm.ctlEnd), str2:tm.ctl2Str || w.ctl2Str, end2:sc(tm.ctl2End || w.ctl2End), follow:u, ...(k < 1 ? {t0:Math.round(k * 1000) / 1000} : {})}; };
+  // ✨'s strength is a real noise level (sig8 / sigN): the time it starts at on the shifted schedule
+  const sigT0 = d => { d = +d || 0; return d >= 0.99 || d <= 0 ? 1 : d / (H3_SHIFT - (H3_SHIFT - 1) * d); };
   const RSTY = {}, RSTY_MAX = 10; // 🎭 Restyle: {take id: {sk, dp}} the clip's skeleton / depth guide, made once per clip (this session); clips up to 10 s (split in ≤5 s parts joined by Motion Context)
   const before = () => new Set(S.takes.map(t => t.id)), newIds = b => S.takes.filter(t => !b.has(t.id)).map(t => t.id);
   // the render settings ✍ / ➕ / ↻ use (the take's own, then H3 Deck's bare-bones form on top), for ⇿ / ⏪ which copy a take instead
@@ -7521,7 +7528,7 @@ if(ENGINE){
         const on = !!ch && ch.w===src.w && ch.h===src.h, pv = !on && c.ctx && deckTake(c.ctx.take), pvf = pv && takeFile(pv), key = uid('k');
         // (Reel's ⬆ Upscale this option, Jordan 2026-11-24) nothing chained before it: carry on from the clip before's picked video itself
         const ctxc = on ? {dir:ch.dir, idx:ch.idx + 1, prev:ch.prev, pc:ch.pc} : {dir:'H3Deck/hqctx_' + uid('r'), idx:0, prev:pvf ? pv.id : '', pc:'', vid:pvf ? {f:pvf, at:+c.ctx.at || 0} : null};
-        const act = o.act ? actFor(o.act) : +o.den >= 0.99 ? actFor({}) : null; /* (🦴 read inside the ✨ job itself: nothing to wait for here; ✨ All new (Jordan 2026-11-29: "100% Denoise redraw") keeps nothing of the video, so it always follows the acting) */
+        const act = o.act ? actFor(o.act, sigT0(o.den || 0.9)) : +o.den >= 0.99 ? actFor({}) : null; /* (🦴 read inside the ✨ job itself: nothing to wait for here; ✨ All new (Jordan 2026-11-29: "100% Denoise redraw") keeps nothing of the video, so it always follows the acting) */
         let n = 0; const cw = String(c.words || '').trim() ? whoWords(c.words, c.who) : ''; /* (Reel's ⬆ Upscale this option with changed words, 2026-11-28) */
         try{ n = await window.H3Nudge({take:src.id, ...(cw ? {prompt:cw, descOff:DOFF} : {}), a:+c.a || 0, b:+c.b || takeFrames(src) / FPS, scale:1.5, den:+o.den || 0.9, clean:0, look:lookFrom(src), unet:pk, van, str:o.lstr != null ? +o.lstr : 0.8, ctxc, keep:!!ctxc.prev && o.keep!==false, key, quiet:true, ...(act ? {act} : {}), ...(upSl.length ? {loras:lorasOf(src).filter(l => !upSl.some(x => x.name===l.name)).map(l => Object.assign({}, l)).concat(upSl)} : {})}); }catch(e){ console.warn(e); }
         const t = n && S.takes.find(x => x.redo && x.redo.key===key); ids.push(t ? t.id : null);
@@ -7563,7 +7570,11 @@ if(ENGINE){
       const m0 = S.reelModel; if(o.model) S.reelModel = o.model; let q; try{ q = await go(o.n); }finally{ S.reelModel = m0; Object.assign(S.f, {ctl:false, ctlVid:null, ctl2Vid:null, fl:false, first:null, ref:false}); save(); }
       if(q && q.ids) q.ids.forEach(id => { const x = deckTake(id); if(x) x.restyle = {src:t.id, follow:u, depth:!!(x.ctl2), a, ctx:cx ? pv.id : null}; }); save(); return q && q.ids ? Object.assign({}, q, {a, ctx:!!cx}) : q; },
     restyleReady:id => { const g = RSTY[id]; return !!(g && S.media[g.sk]); },
-    redo:async o => { const b = before(); fresh(); const m0 = S.reelModel; if(o.model) S.reelModel = o.model; let pk; try{ pk = pickModel(); }finally{ S.reelModel = m0; } /* (Reel's ✂ Edit › 🎨 Change it Model pick, 2026-11-28: this send only) */ const n = await window.H3Redo({fin:pk && pk.v ? null : {at:+S.f.finAt || 0.5, u:false, t:pk ? pk.t : !!S.f.finT}, ...(pk ? {model:pk.model, turbo:false, van:!!pk.v} : {}), take:o.take, a:+o.a, b:+o.b, prompt:whoWords(o.words, o.who), descOff:DOFF, lines:engLines(), n:nOf(o.n), str:o.str != null ? +o.str : 1});
+    // 🦴 o.act = {follow, depth} (Reel's 🎨 Change it, Jordan 2026-12-03): the clip's own skeleton (+ depth), read inside the job, steers the
+    // changed stretch; with a strength below 1 the steps run are the last share of the schedule (BasicScheduler denoise), so t0 = the strength
+    redo:async o => { const b = before(); let ctl = null; if(o.act){ const t = deckTake(o.take); if(t && takeFile(t)){ const g = rsGuide(t, 0), sv = o.str != null ? +o.str : 1, A = actFor(o.act, sv < 0.995 ? Math.max(0.2, sv) : 1);
+        ctl = {ctl:{vid:g.sk, str:A.str, end:A.end, face:null}, ctl2:A.dp && S.media[g.dp] ? {vid:g.dp, str:A.str2, end:A.end2} : null}; } }
+      fresh(); const m0 = S.reelModel; if(o.model) S.reelModel = o.model; let pk; try{ pk = pickModel(); }finally{ S.reelModel = m0; } /* (Reel's ✂ Edit › 🎨 Change it Model pick, 2026-11-28: this send only) */ const n = await window.H3Redo({fin:pk && pk.v ? null : {at:+S.f.finAt || 0.5, u:false, t:pk ? pk.t : !!S.f.finT}, ...(pk ? {model:pk.model, turbo:false, van:!!pk.v} : {}), take:o.take, a:+o.a, b:+o.b, prompt:whoWords(o.words, o.who), descOff:DOFF, lines:engLines(), n:nOf(o.n), str:o.str != null ? +o.str : 1, ...(ctl ? {ctl} : {})});
       const ids = newIds(b); return n && ids.length ? {ids} : {err:'Not sent'}; },
     // 🔑 Phase 2: a stretch of the joined reel made again between its refined keyframes (see H3KeyPass)
     keys:async o => { const b = before(); fresh(); const n = await window.H3KeyPass(Object.assign({}, o, {fin:{at:+S.f.finAt || 0.5, u:false, t:!!S.f.finT}, prompt:whoWords(o.words, o.who), descOff:DOFF, lines:engLines()}));

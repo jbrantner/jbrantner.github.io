@@ -121,9 +121,11 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   await page.click('#fnGo'); await page.waitForTimeout(6000);
   // (the fake PC has no latent upscaler, so the ✨ graph is built here the way the deck builds it, with the guide clips' names)
   const upG = await eng.evaluate(b0 => { const t = H3.S.takes.find(x => !b0.includes(x.id) && x.up); if(!t) return null; const g = Object.values(H3.upGraph(t, H3.PC[t.pc].oi, {}).g), C = c => g.filter(n => n.class_type===c);
-    return {act:!!t.up.act, dw:C('DWPreprocessor').length, da:C('DepthAnythingV2Preprocessor').length, cn:C('MiniMaxH3FunControlNetApply').map(n => [n.inputs.strength, n.inputs.end_percent]), lv:C('LoadVideo').map(n => n.inputs.file), win:C('ImageFromBatch').length}; }, before);
+    return {den:t.up.den, act:!!t.up.act, dw:C('DWPreprocessor').length, da:C('DepthAnythingV2Preprocessor').length, cn:C('MiniMaxH3FunControlNetApply').map(n => [n.inputs.strength, n.inputs.end_percent]), lv:C('LoadVideo').map(n => n.inputs.file), win:C('ImageFromBatch').length}; }, before);
   ok(guides.length===gd0 && upG && upG.act, 'the ✨ pass keeps the acting, read inside its own job (' + (guides.length - gd0) + ' separate reads)');
-  if(upG){ ok(upG.cn.length===2 && upG.cn.some(([s0, e]) => s0===1.05 && e===0.45) && upG.cn.some(([s0, e]) => s0===0.55 && e===0.75), 'skeleton lets go at 45%, depth to 75% (' + JSON.stringify(upG.cn) + ')');
+  // (2026-12-03) the ends are a share of the steps the pass really runs: a Strong pass starts at t 0.43, so 45% / 75% of its own steps
+  const T0 = d => d >= 0.99 ? 1 : d / (12 - 11 * d), SC = (d, p) => Math.round((1 - T0(d) * (1 - p)) * 1000) / 1000;
+  if(upG){ ok(upG.cn.length===2 && upG.cn.some(([s0, e]) => s0===1.05 && e===SC(upG.den, 0.45)) && upG.cn.some(([s0, e]) => s0===0.55 && e===SC(upG.den, 0.75)), 'skeleton lets go at 45% of the pass\'s own steps, depth at 75% (den ' + upG.den + ': ' + JSON.stringify(upG.cn) + ')');
     ok(upG.dw===1 && upG.da===1 && upG.lv.length===1, 'skeleton + depth read from the same frames the pass redraws (' + JSON.stringify(upG) + ')'); }
   // switched off, a pass has no guide
   await finish(); await page.evaluate(() => { const c = REEL.clips()[0]; c.pick = c.takes[0]; REEL.S().upAct = false; REEL.refresh(); }); await page.waitForTimeout(400);
@@ -159,5 +161,43 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   const ct = await eng.evaluate(p0 => { const t = H3.S.takes.find(x => x.restyle); return {ctx:t.restyle.ctx===p0, cont:!!t.cont}; }, two.p0);
   ok(ct.ctx && ct.cont, 'the take remembers it carried on from clip 1 (' + JSON.stringify(ct) + ')');
   ok(await eng.evaluate(() => !H3.S.f.ctl && !H3.S.f.fl && !H3.S.f.first), 'the form is back to a fresh one after');
+  // 🧬 How much it changes (Jordan 2026-12-03: "restyle only has the option of full denoising and not partial like upscale does")
+  await finish(); await page.evaluate(() => { REEL.go(0); }); await page.waitForTimeout(400);
+  await page.click('#editBtn'); await page.waitForTimeout(400); await page.click('#edM [data-m="restyle"]'); await page.waitForTimeout(300);
+  ok(await page.evaluate(() => [...document.querySelectorAll('#edRsLv button')].map(b => b.textContent).join(',')==='Light,Medium,Strong,Stronger,All new' && document.querySelector('#edRsLv .on').dataset.v==='1' && document.querySelector('#edRsPart').hidden && !document.querySelector('#edRsNew').hidden), 'Restyle has Light to All new, All new by default (the fresh render as before)');
+  await page.click('#edRsLv [data-v="0.75"]'); await page.waitForTimeout(200);
+  ok(await page.evaluate(() => !document.querySelector('#edRsPart').hidden && document.querySelector('#edRsNew').hidden && /✨ pass/.test(document.querySelector('#edRsLvN').textContent) && !!document.querySelector('#edRsHm .on')), 'Medium: the ✨ model pick shows, the fresh-render model and props rows hide, the note says it runs as a ✨ pass');
+  if(process.env.SHOT3) await page.screenshot({path:process.env.SHOT3, fullPage:true});
+  await page.fill('#edRsW', 'Pip dances in the kitchen, painted watercolour'); await page.dispatchEvent('#edRsW', 'input'); await page.click('#edRs [data-n="1"]');
+  const b4 = await eng.evaluate(() => H3.S.takes.map(t => t.id)); await page.click('#edRsGo'); await page.waitForTimeout(5000);
+  const pt = await eng.evaluate(b0 => { const t = H3.S.takes.find(x => !b0.includes(x.id) && x.up); if(!t) return null; const g = Object.values(H3.upGraph(t, H3.PC[t.pc].oi, {}).g);
+    return {den:t.up.den, src:t.redo && t.redo.src, act:!!t.up.act, cn:g.filter(n => n.class_type==='MiniMaxH3FunControlNetApply').map(n => [n.inputs.strength, n.inputs.end_percent]), sig:(g.find(n => n.class_type==='ManualSigmas') || {inputs:{}}).inputs.sigmas, pr:t.up.prompt || t.prompt}; }, b4);
+  ok(pt && pt.den===0.75 && /^0\.7500,/.test(pt.sig || '') && pt.src===src, 'a Medium restyle is a ✨ pass from the clip\'s own video at 0.75 (' + JSON.stringify(pt && {den:pt.den, sig:pt.sig, src:pt.src}) + ')');
+  ok(pt && pt.act && pt.cn.length===2 && pt.cn.some(([, e]) => e===SC(0.75, 0.45)) && pt.cn.some(([, e]) => e===SC(0.75, 0.75)), 'it always follows the skeleton + depth, timed to its own steps (' + JSON.stringify(pt && pt.cn) + ')');
+  ok(pt && /watercolour/.test(pt.pr || ''), 'with the Restyle words (' + String(pt && pt.pr).slice(0, 120) + ')');
+  const pm = await page.evaluate(() => { const c = REEL.clips()[0], id = c.takes[c.takes.length - 1], m = (c.meta || {})[id] || {}; return {fin:m.fin, restyle:m.restyle, rsDen:m.rsDen, src:m.src}; });
+  ok(pm.fin && pm.restyle===src && pm.rsDen===0.75 && pm.src===src, 'it shows up as an ⬆ option of the clip that remembers it is a restyle (' + JSON.stringify(pm) + ')');
+  ok(await page.evaluate(() => REEL.S().rsDen===0.75), 'the pick is remembered');
+  // 🎨 Change it with 🦴 Keep the acting (Jordan 2026-12-03: "Could we have edit also use the skeleton and depth map as an option?")
+  await finish(); await page.evaluate(() => { const c = REEL.clips()[0]; c.pick = c.takes[0]; REEL.refresh(); }); await page.waitForTimeout(400);
+  await page.click('#editBtn'); await page.waitForTimeout(400); await page.click('#edM [data-m="change"]'); await page.waitForTimeout(300);
+  ok(await page.evaluate(() => !!document.querySelector('#edCAct') && !document.querySelector('#edCAct').checked && document.querySelector('#edCActB').hidden), '🎨 Change it has a 🦴 Keep the acting switch, off by default');
+  await page.click('#edCAct'); await page.waitForTimeout(200);
+  ok(await page.evaluate(() => !document.querySelector('#edCActB').hidden && !!document.querySelector('#edCActF .on')), 'switched on, it shows the how-closely pick');
+  if(process.env.SHOT4) await page.screenshot({path:process.env.SHOT4, fullPage:true});
+  await page.evaluate(() => { const s = document.querySelector('#edS'); s.value = '0.6'; s.dispatchEvent(new Event('input')); });
+  await page.fill('#edW', 'Mia dances in the kitchen, oil painting style');
+  n0 = graphs().length; const b5 = await eng.evaluate(() => H3.S.takes.map(t => t.id)); await page.click('#edCGo'); await page.waitForTimeout(5000);
+  g = graphs().slice(n0); const GC = (g[0] || {}).g || {}, ccn = nodes(GC, 'MiniMaxH3FunControlNetApply').map(n => [n.inputs.strength, n.inputs.end_percent]), bs = nodes(GC, 'BasicScheduler').map(n => n.inputs.denoise);
+  const rt = await eng.evaluate(b0 => { const t = H3.S.takes.find(x => !b0.includes(x.id)); return t ? {s0:t.redo.s0, str:t.redo.str, ctl:!!t.ctl, ctl2:!!t.ctl2} : null; }, b5);
+  ok(g.length >= 1 && rt && rt.ctl && rt.ctl2 && ccn.length===2 && nodes(GC, 'DWPreprocessor').length===1 && nodes(GC, 'DepthAnythingV2Preprocessor').length===1, 'the change is steered by the clip\'s own skeleton + depth, read in its job (' + JSON.stringify({rt, ccn}) + ')');
+  ok(bs.includes(0.6) && ccn.some(([, e]) => e===Math.round((1 - 0.6 * 0.55) * 1000) / 1000), 'at 60% the guide is timed to the steps it runs (' + JSON.stringify({bs, ccn}) + ')');
+  const sl = nodes(GC, 'Video Slice').filter(n => { const lv = GC[n.inputs.video[0]]; return lv && lv.class_type==='LoadVideo'; }).map(n => n.inputs.start_time);
+  ok(rt && sl.length >= 1 && sl.every(x => Math.abs(x - rt.s0 / 24) < 0.01), 'the guide is read from the same frames the change redraws (' + JSON.stringify({sl, s0:rt && rt.s0}) + ')');
+  // switched off: an ordinary change
+  await finish(); await page.evaluate(() => { const c = REEL.clips()[0]; c.pick = c.takes[0]; REEL.refresh(); }); await page.waitForTimeout(400);
+  await page.click('#editBtn'); await page.waitForTimeout(400); await page.click('#edM [data-m="change"]'); await page.waitForTimeout(300); await page.click('#edCAct');
+  await page.fill('#edW', 'Mia waves'); n0 = graphs().length; await page.click('#edCGo'); await page.waitForTimeout(4000);
+  g = graphs().slice(n0); ok(g.length >= 1 && !nodes(g[0].g, 'MiniMaxH3FunControlNetApply').length, 'switch off: an ordinary 🎨 Change it');
   await br.close(); srv.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);
 })();
