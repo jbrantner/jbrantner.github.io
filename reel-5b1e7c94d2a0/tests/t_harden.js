@@ -31,7 +31,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     const ch = (ty, d) => { const l = Buffer.alloc(4); l.writeUInt32BE(d.length); const td = Buffer.concat([Buffer.from(ty), d]), c = Buffer.alloc(4); c.writeUInt32BE(crc(td)); return Buffer.concat([l, td, c]); };
     const h = Buffer.alloc(13); h.writeUInt32BE(W, 0); h.writeUInt32BE(W, 4); h[8] = 8; h[9] = 0;
     return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), ch('IHDR', h), ch('IDAT', zlib.deflateSync(Buffer.concat(rows))), ch('IEND', Buffer.alloc(0))]); })();
-  const exps = [];
+  const exps = [], dels = []; let BADVID = 0;
   const fake = async rt => { const u = new URL(rt.request().url()), p = u.pathname, J = o => rt.fulfill({status:200, contentType:'application/json', headers:{'Access-Control-Allow-Origin':'*'}, body:JSON.stringify(o)});
     if(p==='/system_stats') return J({devices:[]});
     // 🙂 the face finder: a 64x64 mask with the face box at x 20-35, y 4-19
@@ -50,6 +50,8 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     if(p==='/upload/image') return J({name:'up_' + Date.now() + '.png', subfolder:'h3deck', type:'input'});
     if(p==='/prompt' && /DWPreprocessor/.test(rt.request().postData() || '') && !/SamplerCustomAdvanced/.test(rt.request().postData() || '')){ const g = JSON.parse(rt.request().postData()).prompt; guides.push(g); return J({prompt_id:'guide' + guides.length}); }
     if(p.startsWith('/history/guide')){ const id = p.slice(9), g = guides[+id.slice(5) - 1], out = {}; Object.entries(g).filter(([, n]) => n.class_type==='SaveVideo').forEach(([k, n]) => { out[k] = {videos:[{filename:n.inputs.filename_prefix.split('/').pop() + '.mp4', subfolder:'H3Deck/guides', type:'output'}]}; }); return J({[id]:{status:{completed:true, status_str:'success'}, outputs:out}}); }
+    if(p.startsWith('/renderdeck/h3drop') || p.startsWith('/renderdeck/delete')){ dels.push(JSON.parse(rt.request().postData() || '{}')); return J({moved:1}); }
+    if(p==='/prompt' && BADVID){ BADVID--; return rt.fulfill({status:400, contentType:'application/json', headers:{'Access-Control-Allow-Origin':'*'}, body:JSON.stringify({error:{type:'prompt_outputs_failed_validation', message:'Prompt outputs failed validation'}, node_errors:{1:{class_type:'LoadVideo', errors:[{message:'Custom validation failed for node', details:'file - Invalid video file: Output_Main\\H3Deck\\h3_202612021859_j6p5/piece_01_00001_.mp4 [output]'}]}}})}); }
     if(p==='/prompt'){ const pid = 'p' + (sent.length + 1); sent.push({pid, g:JSON.parse(rt.request().postData()).prompt}); return J({prompt_id:pid}); }
     if(p.startsWith('/history/') && OOM.has(p.slice(9))){ const id = p.slice(9); return J({[id]:{status:{completed:false, status_str:'error', messages:[['execution_error', {exception_message:'Allocation on device 0 would exceed allowed memory. (out of memory)'}]]}, outputs:{}}}); }
     if(p.startsWith('/history')) return J({});
@@ -196,5 +198,18 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   const pk = await page.evaluate(() => REEL.clips().map(c => c.pick)); await page.evaluate(() => { const cs = REEL.clips(); const [c] = cs.splice(1, 1); cs.push(c); });
   await finish(); await page.evaluate(() => REEL.pairTick()); await page.waitForTimeout(800);
   ok(await page.evaluate(pk => { const z = REEL.R().pairs.slice(-1)[0]; const cs = REEL.clips(); return z.state==='failed' && cs[0].pick===pk[0] && cs[2].pick===pk[1]; }, pk), 'a clip moved while it blended: the blend is left out, the clips keep their picks');
+  // 🛡 a delete queued while its PC was off never runs once the take is back (on the list, or on a Reel clip)
+  { const d0 = dels.length, pid = await page.evaluate(() => REEL.clips()[0].pick);
+    const r = await eng.evaluate(async pid => { const t = H3.S.takes.find(x => x.id===pid); const e = {id:t.id, pc:t.pc, dir:(typeof outDir==='function' ? outDir(t) : t.dir), files:[{filename:'x.mp4', subfolder:t.dir}], at:Date.now(), tries:0, next:0};
+      localStorage.setItem('h3reel_drop', JSON.stringify([e])); await dropRun(); const q1 = JSON.parse(localStorage.getItem('h3reel_drop') || '[]').length;
+      const keep = H3.S.takes; H3.S.takes = keep.filter(x => x!==t); localStorage.setItem('h3reel_drop', JSON.stringify([e])); await dropRun(); H3.S.takes = keep;
+      return {id:t.id, q1, typ:typeof dropRun}; }, pid);
+    const used = await page.evaluate(id => window.ReelUses(id), r.id);
+    ok(r.typ==='function' && used && dels.length===d0, 'a waiting delete of a take that is back in use (on the list, or on a Reel clip) is dropped, nothing deleted (' + JSON.stringify({r, used, dels}) + ')');
+    await eng.evaluate(async () => { localStorage.setItem('h3reel_drop', JSON.stringify([{id:'tNobody', pc:H3.S.takes[0].pc, dir:'H3Deck/h3_nobody', files:[{filename:'n.mp4', subfolder:'H3Deck/h3_nobody'}], at:Date.now(), tries:0, next:0}])); await dropRun(); });
+    ok(dels.length===d0 + 1, 'a take nobody uses is still deleted (' + (dels.length - d0) + ')'); }
+  // 🗑 a job whose starting video was deleted says so, instead of ComfyUI's "LoadVideo: file - Invalid video file"
+  { BADVID = 1; const e = await eng.evaluate(async r => { try{ await queueGraph(r, {g:{1:{class_type:'LoadVideo', inputs:{file:'Output_Main\\H3Deck\\h3_202612021859_j6p5/piece_01_00001_.mp4 [output]'}}, 2:{class_type:'SaveVideo', inputs:{filename_prefix:'H3Deck/x'}}}}); return 'sent'; }catch(err){ return err.message; } }, R);
+    ok(/^Video deleted: h3_202612021859_j6p5\/piece_01_00001_\.mp4 is no longer on Render\. Pick another option/.test(e), 'a deleted starting video is named in the error (' + e + ')'); BADVID = 0; }
   await br.close(); srv.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);
 })();

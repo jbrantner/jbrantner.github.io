@@ -85,7 +85,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   await page.evaluate(id => REEL.E().forget([id]), a); await page.waitForTimeout(800);
   ok(drops.length===0, 'a finished option another take carried on from keeps its folder');
   const a3d = await eng.evaluate(id => H3.S.takes.find(x => x.id===id).dir, a3);
-  await page.evaluate(id => REEL.E().forget([id]), a3); await page.waitForTimeout(800);
+  await page.evaluate(id => { REEL.clips().forEach(c => { c.takes = c.takes.filter(t => t!==id); if(c.pick===id) c.pick = null; }); REEL.E().forget([id]); }, a3); await page.waitForTimeout(800); // (taken off its clip first, as Reel does: one still on a clip is never deleted, 2026-12-03)
   ok(drops.length===1 && drops[0].dirs[0].endsWith(a3d), 'a finished option that is let go has its folder deleted (' + JSON.stringify(drops) + ')');
   // one that failed on its own keeps its files
   drops.length = 0; const f1 = await mk('Mia, fails');
@@ -99,7 +99,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   ok(drops.length===0, 'a stopped option whose piece another option shares keeps its folder');
   // an older helper: only the videos go, through /renderdeck/delete
   OLD = true; await eng.evaluate(id => { const t = H3.S.takes.find(x => x.id===id); t.pieces[0].state = 'done'; t.pieces[0].file = {filename:'piece_01_00001_.mp4', subfolder:'Output_Render/' + t.dir, type:'output'}; t.pieces.push({state:'running', pid:'pz'}); }, d);
-  await page.evaluate(async id => { await REEL.E().stop(id); REEL.E().forget([id]); }, d); await page.waitForTimeout(1200);
+  await page.evaluate(async id => { await REEL.E().stop(id); REEL.clips().forEach(c => { c.takes = c.takes.filter(t => t!==id); if(c.pick===id) c.pick = null; }); REEL.E().forget([id]); }, d); await page.waitForTimeout(1200);
   ok(drops.length===1 && dels.length===1 && dels[0].items.length===1 && dels[0].items[0].filename==='piece_01_00001_.mp4', 'older helper: its finished piece video is deleted instead (' + JSON.stringify(dels) + ')');
   await br.close(); srv.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);
 })();
