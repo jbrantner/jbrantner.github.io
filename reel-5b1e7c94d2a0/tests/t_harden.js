@@ -211,5 +211,10 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   // 🗑 a job whose starting video was deleted says so, instead of ComfyUI's "LoadVideo: file - Invalid video file"
   { BADVID = 1; const e = await eng.evaluate(async r => { try{ await queueGraph(r, {g:{1:{class_type:'LoadVideo', inputs:{file:'Output_Main\\H3Deck\\h3_202612021859_j6p5/piece_01_00001_.mp4 [output]'}}, 2:{class_type:'SaveVideo', inputs:{filename_prefix:'H3Deck/x'}}}}); return 'sent'; }catch(err){ return err.message; } }, R);
     ok(/^Video deleted: h3_202612021859_j6p5\/piece_01_00001_\.mp4 is no longer on Render\. Pick another option/.test(e), 'a deleted starting video is named in the error (' + e + ')'); BADVID = 0; }
+  // 🧠 a ✨ pass that ran out of GPU memory goes again with one reference picture (the sampler ran out, not the decode)
+  { const r = await eng.evaluate(() => { const t = H3.S.takes.find(x => x.up && x.state==='done' && regenRefsOn(x, pcOf(x.pc).oi)) || H3.S.takes.find(x => x.up); if(!t) return {none:true}; const oi = pcOf(t.pc).oi, names = {}, im0 = t.upImgs; const one = (t.imgs || [])[0] || upRefs(t)[0]; if(one) t.upImgs = [0, 1, 2, 3].map(k => Object.assign({}, one, {id:(one.id || 'm') + '_' + k}));
+      const all = upRefs(t); all.forEach(r => names[r.id] = 'n_' + r.id + '.png'); const cnt = G => Object.values(G.g).filter(n => n.class_type==='LoadImage').length;
+      const a = upRefSet(t, oi).length, g0 = cnt(upGraph(t, oi, names)); t.oomTry = 1; const b = upRefSet(t, oi).length, g1 = cnt(upGraph(t, oi, names)); delete t.oomTry; t.upImgs = im0; return {a, b, g0, g1, all:all.length}; });
+    ok(!r.none && r.a >= 2 && r.b===1 && r.g1 < r.g0, 'after running out of memory a ✨ pass goes again with one reference picture (' + JSON.stringify(r) + ')'); }
   await br.close(); srv.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);
 })();
