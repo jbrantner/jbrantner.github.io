@@ -144,7 +144,7 @@ function billsAll() {
       h += `<div class="pp-sec pp-sec-home"><h3 class="pp-h2">${now ? 'Now: ' : ''}Payday ${dayTxt(s)} <small class="pc-hs">${m(tot)} · to ${dayTxt(isoAdd(e, -1))}</small></h3></div><div class="pp-panel pc-list">`
         + (L.length ? L.map(o => { const out = isOut(o), past = o.d <= t;
           return `<div class="pc-li${out ? ' done' : ''}"><button class="grow link pc-catb" data-act="${o.kind === 'once' ? 'editonce' : 'editbill'}" data-id="${o.id}"><b>${esc(o.name)}</b><small>${wkTxt(o.d)}${o.kind === 'once' ? ' · just once' : ''}</small></button><span class="num">${m(o.amt)}</span>`
-            + (past ? `<button class="vl-pay${out ? ' undo' : ''}" data-act="outflip" data-k="${esc(o.key)}" aria-label="${esc(o.name)}: ${out ? 'came out. Tap if it has not' : 'not out yet. Tap if it came out'}">${out ? 'Out ✓' : 'Not yet'}</button>` : `<small class="pc-soon">coming</small>`) + `</div>`; }).join('')
+            + `<button class="vl-pay${out ? ' undo' : ''}" data-act="outflip" data-k="${esc(o.key)}" aria-label="${esc(o.name)}: ${out ? 'came out. Tap if it has not' : past ? 'not out yet. Tap if it came out' : 'coming. Tap if you paid it early'}">${out ? 'Out ✓' : past ? 'Not yet' : 'Paid early?'}</button></div>`; }).join('')
           : `<div class="pc-li"><span class="grow">No bills this pay period</span></div>`) + `</div>`;
       s = e;
     }
