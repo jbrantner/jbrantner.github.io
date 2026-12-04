@@ -119,6 +119,14 @@ const OTHER = ['ColorMatch','ConditioningSetTimestepRange','ConditioningCombine'
   const u4 = await mk('Mia spins'); ok((await T(u4)).pc===R, 'Main off: shots go to Render (' + (await T(u4)).pc + ')');
   await eng.evaluate(m => { H3.S.pcs.find(p => p.url===m).on = true; }, M);
 
+  // 3b. (Jordan 2026-12-04) a 🧵 bridge over a smoothing's join is part of the final render: with Render on a final pass and 🙋 Help off,
+  //     it waits on Render instead of moving to Main as if it were her shot
+  reset(); await settle(); const gb = await grade(v0, u0); start(R);
+  const br1 = await eng.evaluate(async src => { const n0 = H3.S.takes.length; await window.H3Redo({take:src, a:2.3, b:2.7, ctx:24, n:1, bridge:{rest:[], n:1, k:1, seam:60, words:'', up:null, from:src}}); return H3.S.takes.length > n0 ? H3.S.takes[0].id : null; }, u0);
+  ok(br1 && (await T(br1)).pc===R && await eng.evaluate(id => finJob(H3.S.takes.find(x => x.id===id)), br1), 'a 🧵 bridge redo counts as a final pass and goes to Render (' + (br1 && (await T(br1)).pc) + ')');
+  await sweep(); await rebal();
+  ok(br1 && (await T(br1)).pc===R && !Q[M].pend.length, 'Render busy with a final pass: the bridge waits on Render, not moved to Main (' + line(R) + ' | ' + line(M) + ')');
+
   // 4. picking Main as the Run it all PC swaps the lanes; it sticks over a reload
   reset(); await settle(); await page.evaluate(() => { setSheet(); document.querySelector('#stLaneFin [data-f="http://main.test"]').click(); });
   const r4 = await page.evaluate(() => REEL.E().roles()), u5 = await mk('Mia dreams');
