@@ -131,7 +131,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   const lu = C('LoraLoaderModelOnly').map(n => n.inputs.lora_name + '@' + n.inputs.strength_model); ok(lu.some(x => /open_regenerate.*@0\.4/.test(x)), 'the regenerate LoRA at 0.4 (' + lu.join(', ') + ')');
   const imgs = C('LoadImage').length; ok(imgs >= 1, "her Library picture goes with it (" + imgs + ')');
   const sf = await page.evaluate(([k0]) => { const c = REEL.cur(), nid = c.takes[c.takes.length - 1]; return {more:c.takes.length===k0 + 1, meta:c.meta[nid], closed:document.querySelector('#sheet').hidden}; }, [tk0]);
-  ok(sf.more && sf.meta && sf.meta.faces===true && sf.meta.same===pick && sf.closed, 'the fixed version is a new option of the clip, marked as the same shot as its source (' + JSON.stringify(sf) + ')');
+  ok(sf.more && sf.meta && typeof sf.meta.faces==='string' && sf.meta.faces!==pick && sf.meta.same===pick && sf.closed, 'the fixed version is a new option of the clip, marked as the same shot as its source (' + JSON.stringify(sf) + ')');
   // 🎛 the face pass's own model and 🎨 style LoRA (Jordan 2026-11-28)
   { await page.click('#editBtn'); await page.waitForTimeout(300); await page.click('#edM [data-m="faces"]'); await page.waitForTimeout(400);
     const m0 = await page.evaluate(() => ({hm:[...document.querySelectorAll('#edFxHm button')].map(b => b.textContent + (b.classList.contains('on') ? '*' : '')).join(), sl:!!document.querySelector('#edFxSl [data-sa]'), sub:(document.querySelector('#edFxSl .note') || {}).textContent}));

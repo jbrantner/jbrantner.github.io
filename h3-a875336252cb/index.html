@@ -3304,6 +3304,15 @@ function canRun0(url, job){
   if(m.fl2v && (job.imgs.length || job.vids.length || job.auds.length)) return 'the First/last frame model takes no references';
   return '';
 }
+// what's ahead of a take's first waiting piece in its PC's line (running job by its live steps, our pieces by their estimates, the rest ~5 min);
+// a piece not in the line yet (still being sent) waits behind everything
+function aheadSecs(t){ const mine = t.pieces.filter(p => p.state==='queued' || p.state==='running'), own = mine.reduce((s, p) => s + (p.est || 0), 0);
+  const q = pcOf(t.pc).queue || {}, all = [...(q.queue_running || []), ...(q.queue_pending || []).slice().sort((a, b) => (a[0] || 0) - (b[0] || 0))], ids = new Set(mine.map(p => p.pid).filter(Boolean)), at = all.findIndex(x => ids.has(x[1]));
+  if(at < 0) return Math.max(0, busySecs(t.pc) - own);
+  let left = 0; for(const x of all.slice(0, at)){ let est = 300; const L = LIVE[x[1]];
+    for(const o of S.takes){ for(const p of o.pieces || []) if(p.pid===x[1]) est = p.est || 300; }
+    if(L && L.max && L.v && L.pt > L.ps) est = (L.pt - L.ps) / 1000 / L.v * (L.max - L.v) + 25; left += est; }
+  return left; }
 function busySecs(url){ // what's ahead on that PC: our own pieces by their estimates, anything else ~5 min each
   let ours = 0, ids = new Set();
   for(const t of S.takes) if(t.pc===url) for(const pc of t.pieces) if(pc.pid && (pc.state==='queued' || pc.state==='running')){ ours += pc.est || 300; ids.add(pc.pid); }
@@ -5642,7 +5651,9 @@ function timeLeft(t){
     return left < 60 ? 'under a minute' : 'about ' + Math.round(left / 60) + ' min left'; }
   let left = 0; for(const p of t.pieces){ if(p.state==='queued') left += p.est || 0; else if(p.state==='running'){ const L = LIVE[p.pid] || {};
     if(L.max && L.v){ const r = (L.pt - L.ps) / 1000 / L.v, fr = p.stf && p.stf[L.pn]; left += r * (L.max - L.v) + 25 + (fr && fr[1] > fr[0] ? r * L.max * (0.95 - fr[1]) / (fr[1] - fr[0]) : 0); } else left += (p.est || 0) * 0.9; } } // (🔑 keyframe redo: the parts still to come count too)
-  const ahead = Math.max(0, busySecs(t.pc) - t.pieces.filter(p => p.state==='queued' || p.state==='running').reduce((s, p) => s + (p.est || 0), 0));
+  // (Jordan 2026-12-04, Reel: 4 options waiting on Main all said "~28 min left") a take waiting in its PC's line counts only the jobs AHEAD
+  // of it there, not the whole line (which includes the takes behind it)
+  const ahead = aheadSecs(t);
   left += t.pieces.some(p => p.state==='running') ? 0 : ahead; if(left < 60) return 'under a minute';
   return 'about ' + Math.round(left / 60) + ' min left';
 }

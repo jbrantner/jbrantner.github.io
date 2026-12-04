@@ -93,6 +93,23 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   ok(fid.length===2 && fx.length===2 && fx.every(x => x.zoom===true && x.den===0.6 && x.scale===1 && x.faces[0].obj===0) && o0.every(id => fx.some(x => x.src===id)), 'once done, each option gets its faces found and a zoomed, same-size face pass at Medium (' + JSON.stringify(fx) + ')');
   let c0 = await page.evaluate(() => { const c = REEL.clips()[0]; return {takes:c.takes, pick:c.pick, m:c.takes.map(id => c.meta[id] || {})}; });
   ok(c0.takes.length===4 && c0.takes[0]===o0[0] && c0.takes[2]===o0[1] && c0.m[1].faces && c0.m[1].same===o0[0] && c0.m[3].same===o0[1] && c0.pick===c0.takes[1], 'while it renders, each fixed option sits right after its own and the clip uses the fixed one (' + JSON.stringify(c0) + ')');
+  // (2026-12-04, Jordan: "they're all standard def but I see one as upscaled") a rendering face pass reads 🎭 Face pass, never ⬆
+  await eng.evaluate(() => H3.S.takes.filter(t => t.up && t.up.faces).forEach(t => { t.state = 'working'; t.upStage = 'running'; }));
+  await page.evaluate(() => REEL.refresh()); await page.waitForTimeout(300);
+  const lab = await page.evaluate(() => [...document.querySelectorAll('#opts .optGrid > .opt .st')].map(e => e.textContent));
+  ok(lab.length===2 && lab.every(x => /🎭 Face pass/.test(x) && !/⬆/.test(x)), 'a rendering face pass of a standard option says 🎭 Face pass, not ⬆ (' + JSON.stringify(lab) + ')');
+  const lab2 = await page.evaluate(() => { const c = REEL.clips()[0], id = c.takes[1], up = {state:'working', step:'⬆ 3/8', big:true}; c.meta.zz = Object.assign({}, c.meta[id], {fin:true, src:id});
+    const r = [stepTxt(c, id, up), stepTxt(c, 'zz', up), stepTxt(c, 'zz', {step:'⬆', big:false}), stepTxt(c, 'q', {step:'waiting'})]; delete c.meta.zz; return r; });
+  ok(lab2[0]==='🎭 Face pass 3/8' && lab2[1]==='⬆ Upscale 3/8' && lab2[2]==='✨ Redraw' && lab2[3]==='waiting', 'labels: an upscale of a face-fixed option is ⬆ Upscale, a same-size pass ✨ Redraw (' + JSON.stringify(lab2) + ')');
+  // thumbnails that couldn't be made are never saved as given up, and are tried again
+  const th = await page.evaluate(() => { TH['zz@0.1'] = 'v'; saveTh(); const saved = LZ.get('h3reel_th') || ''; return {saved:/zz@0\.1/.test(saved), gone:!('zz@0.1' in TH)}; });
+  ok(!th.saved && th.gone, "a thumbnail that couldn't be made isn't saved as given up (" + JSON.stringify(th) + ')');
+  // ⏱ takes waiting in a PC's line: each counts only what's ahead of it
+  const tl = await eng.evaluate(() => { const u = 'http://render.test', P = pcOf(u), q0 = P.queue; const mk = (id, est) => ({id, pc:u, state:'working', pieces:[{state:'queued', pid:'q' + id, est}]});
+    const ts = [mk('a', 600), mk('b', 600), mk('c', 600)]; S.takes.push(...ts);
+    P.queue = {queue_running:[[0, 'other']], queue_pending:[[3, 'qc'], [1, 'qa'], [2, 'qb']]};
+    const r = ts.map(t => timeLeft(t)); S.takes = S.takes.filter(t => !ts.includes(t)); P.queue = q0; return r; });
+  ok(tl[0]==='about 15 min left' && tl[1]==='about 25 min left' && tl[2]==='about 35 min left', 'waiting takes each count only the jobs ahead of them (' + JSON.stringify(tl) + ')');
   await finish(); await gtick();
   g = await page.evaluate(() => REEL.R().gfx.items.map(x => x.st)); ok(g.join()==='done,done' && !(await page.evaluate(() => REEL.gfxBusy(REEL.R()))), 'all done (' + g + ')');
   { const sw = await page.evaluate(([a, b]) => { const c = REEL.clips()[0]; return {takes:c.takes, pick:c.pick, fx:c.takes.map(id => !!(c.meta[id] || {}).faces), same:c.takes.map(id => (c.meta[id] || {}).same)}; }, o0);
