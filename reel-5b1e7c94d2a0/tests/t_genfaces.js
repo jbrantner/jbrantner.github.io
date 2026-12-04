@@ -92,9 +92,12 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   let fx = t.filter(x => x.faces);
   ok(fid.length===2 && fx.length===2 && fx.every(x => x.zoom===true && x.den===0.6 && x.scale===1 && x.faces[0].obj===0) && o0.every(id => fx.some(x => x.src===id)), 'once done, each option gets its faces found and a zoomed, same-size face pass at Medium (' + JSON.stringify(fx) + ')');
   let c0 = await page.evaluate(() => { const c = REEL.clips()[0]; return {takes:c.takes, pick:c.pick, m:c.takes.map(id => c.meta[id] || {})}; });
-  ok(c0.takes.length===4 && c0.takes[0]===o0[0] && c0.takes[2]===o0[1] && c0.m[1].faces && c0.m[1].same===o0[0] && c0.m[3].same===o0[1] && c0.pick===c0.takes[1], 'each fixed option sits right after its own and the clip uses the fixed one (' + JSON.stringify(c0) + ')');
+  ok(c0.takes.length===4 && c0.takes[0]===o0[0] && c0.takes[2]===o0[1] && c0.m[1].faces && c0.m[1].same===o0[0] && c0.m[3].same===o0[1] && c0.pick===c0.takes[1], 'while it renders, each fixed option sits right after its own and the clip uses the fixed one (' + JSON.stringify(c0) + ')');
   await finish(); await gtick();
   g = await page.evaluate(() => REEL.R().gfx.items.map(x => x.st)); ok(g.join()==='done,done' && !(await page.evaluate(() => REEL.gfxBusy(REEL.R()))), 'all done (' + g + ')');
+  { const sw = await page.evaluate(([a, b]) => { const c = REEL.clips()[0]; return {takes:c.takes, pick:c.pick, fx:c.takes.map(id => !!(c.meta[id] || {}).faces), same:c.takes.map(id => (c.meta[id] || {}).same)}; }, o0);
+    const gone = await eng.evaluate(ids => ids.map(id => !!H3.S.takes.find(t => t.id===id)), o0);
+    ok(sw.takes.length===2 && sw.fx.join()==='true,true' && sw.same[0]===o0[0] && sw.same[1]===o0[1] && sw.pick===sw.takes[0] && gone.join()==='false,false', 'done: each fixed option took its original\'s place (2 options, as asked), and the originals are deleted (' + JSON.stringify({sw, gone}) + ')'); }
   // ➕ Next remembers it on, and carries on from the face-fixed option
   await page.evaluate(() => REEL.go(0)); await page.waitForTimeout(300);
   await page.evaluate(() => document.querySelector('[data-act="next"]') ? document.querySelector('[data-act="next"]').click() : REEL.go(0)); await page.waitForTimeout(300);
@@ -116,5 +119,27 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   // nobody with Library pictures: told, no face pass
   const nb = await page.evaluate(() => { const S = REEL.S(); S.genFx = true; const r = REEL.R(), c = REEL.clips()[1]; r.cast = []; const w = c.who; c.who = []; c.words = 'A cat walks by'; const tw = Object.assign({}, c.tw); Object.keys(c.tw).forEach(k => c.tw[k] = 'A cat walks by'); const before = r.gfx.items.length; REEL.gfxAdd(c, ['zz']); const after = r.gfx.items.length; c.who = w; c.tw = tw; r.cast = ['Lmia']; return before===after; });
   ok(nb, 'with nobody from the Library in the clip, no face pass is queued');
+  // ⏳ something carrying on from the original while its face pass finishes: the swap waits until that's done
+  { await page.evaluate(() => { REEL.S().genFx = true; }); const c = await page.evaluate(() => REEL.clips().length);
+    await page.evaluate(async () => { const c = REEL.clips()[1], x = await REEL.E().carry({take:REEL.clips()[0].pick, at:4, words:'Mia sits down', who:['Lmia'], secs:5, n:1}); if(!x.ids) throw new Error('carry: ' + JSON.stringify(x)); REEL.addTakes(c, x.ids, {}, 'Mia sits down'); REEL.gfxAdd(c, x.ids); });
+    await page.waitForTimeout(1500); await finish(); await gtick();
+    const orig = await page.evaluate(() => REEL.R().gfx.items.slice(-1)[0].up);
+    // a ➕ Next from the original, still rendering
+    await page.evaluate(async o => { const c = REEL.clips()[1], x = await REEL.E().carry({take:o, at:4, words:'She stands', who:['Lmia'], secs:3, n:1}); const nc = REEL.addClip(2, {kind:'next', words:'She stands', who:['Lmia']}); REEL.addTakes(nc, x.ids, {after:o}, 'She stands'); }, orig);
+    await page.waitForTimeout(1500);
+    await eng.evaluate(o => { H3.S.takes.forEach(t => { if(t.up && t.up.faces && t.state==='working'){ t.state = 'done'; t.pieces.forEach(p => { p.state = 'done'; p.file = {filename:t.name + '_p.webm', subfolder:'Output_Render/' + t.dir, type:'output'}; }); t.upStage = 'done'; t.upErr = ''; t.upPid = null; t.final = {filename:t.name + '.webm', subfolder:'Output_Render/' + t.dir, type:'output'}; } }); H3.saveNow(); }, orig);
+    await page.evaluate(() => REEL.refresh()); await page.waitForTimeout(800); await gtick();
+    const h = await page.evaluate(o => ({st:REEL.R().gfx.items.slice(-1)[0].st, has:REEL.clips()[1].takes.includes(o)}), orig);
+    ok(h.st==='fx' && h.has, 'while ➕ Next still renders from the original, the original is kept (' + JSON.stringify(h) + ')');
+    await finish(); await gtick();
+    const h2 = await page.evaluate(o => ({st:REEL.R().gfx.items.slice(-1)[0].st, has:REEL.clips()[1].takes.includes(o)}), orig);
+    ok(h2.st==='done' && !h2.has, 'once it is done, the fixed one replaces the original (' + JSON.stringify(h2) + ')'); }
+  // ✕ a failed face pass: the original stays and the failed one goes
+  { await page.evaluate(async () => { const c = REEL.clips()[1], x = await REEL.E().carry({take:REEL.clips()[0].pick, at:4, words:'Mia sits down', who:['Lmia'], secs:5, n:1}); if(!x.ids) throw new Error('carry: ' + JSON.stringify(x)); REEL.addTakes(c, x.ids, {}, 'Mia sits down'); REEL.gfxAdd(c, x.ids); });
+    await page.waitForTimeout(1500); await finish(); await gtick();
+    const it = await page.evaluate(() => REEL.R().gfx.items.slice(-1)[0]);
+    await eng.evaluate(id => { const t = H3.S.takes.find(x => x.id===id); t.state = 'failed'; H3.saveNow(); }, it.fx); await page.evaluate(() => REEL.refresh()); await page.waitForTimeout(500); await gtick();
+    const f = await page.evaluate(([u, x]) => { const c = REEL.clips()[1]; return {u:c.takes.includes(u), x:c.takes.includes(x)}; }, [it.up, it.fx]);
+    ok(f.u && !f.x, 'a failed face pass is dropped and the original option stays (' + JSON.stringify(f) + ')'); }
   await br.close(); srv.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);
 })();
