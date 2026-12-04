@@ -99,7 +99,7 @@ const OTHER = ['MiniMaxH3ReferenceToVideo','MiniMaxH3ImageToVideo','MiniMaxH3Mot
   ok(e.again && e.again.at===0.375, '↻ More options of an older clip in Reel use the split set now, not the clip\'s own ' + JSON.stringify(e.again));
   ok(e.rr[0] && e.rr[1]==='0.375' && /vanilla 3 · PIKA 5/.test(e.rr[2]) && e.rr.length===3 /* no Ultima finish switch in Reel since 2026-11-27 */, '🎲 New take sheet shows the split, starting on today\'s setting ' + JSON.stringify(e.rr));
   ok(Array.isArray(e.ff) && e.ff.every(Boolean) && e.ffOff===true, '🖼 Reel first frame: the picture is the take\'s First frame (and none when left off) ' + JSON.stringify([e.ff, e.ffOff]));
-  ok(e.labels.join('|')==='H3 Reference → PIKA finish|MiniMax only (H3 Reference)|PRISM PIKA', 'Reel lists its picks, no Ultima (Jordan 2026-11-27: "Remove Ultima"): ' + e.labels.join(' | '));
+  ok(e.labels.slice(0, 4).join('|')==='H3 Reference → PIKA finish|MiniMax only (H3 Reference)|PRISM PIKA|Ultima Hybrid Lv120' && e.labels.includes('Ultima Hybrid Lv120 → H3 Reference finish'), 'Reel lists every checkpoint, Ultima back (Jordan 2026-12-04: "Re add this model"): ' + e.labels.join(' | '));
   ok(e.look && e.finU===false && e.reelFin==='pika', 'Reel never sets an Ultima finish');
   ok(e.back, 'and back to PIKA finish');
   ok(e.reelAt, 'Reel keeps its own vanilla ↔ finish share');

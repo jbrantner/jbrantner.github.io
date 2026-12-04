@@ -8,7 +8,7 @@ const R = 'http://render.test', CLIP = process.env.CLIP;
 if(!CLIP || !fs.existsSync(CLIP)){ console.log('set CLIP to a short video'); process.exit(2); }
 let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if(!c) fails++; };
 const SCHEMA = {
-  UNETLoader:{input:{required:{unet_name:[['minimax_h3_ref2va_pruned_int8_convrot.safetensors', 'singularityV2X10eros_prismPIKA.safetensors', 'Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion_realism_int8_convrot.safetensors']], weight_dtype:[['default']]}}},
+  UNETLoader:{input:{required:{unet_name:[['minimax_h3_ref2va_pruned_int8_convrot.safetensors', 'singularityV2X10eros_prismPIKA.safetensors', 'Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion_realism_int8_convrot.safetensors', 'Ultima NSFW Lv120 Hybrid pruned Turbo int8-convrot_.safetensors', 'singularityV2X10eros_prism.safetensors', 'dasiwaMinimaxH3_dasiwaHybridV4Turbo.safetensors', 'minimax\\someNewMerge_v3.safetensors', 'minimax_h3_fl2va_pruned_int8_convrot.safetensors', 'qwen_image_edit_2511_fp8mixed.safetensors']], weight_dtype:[['default']]}}},
   LoraLoaderModelOnly:{input:{required:{lora_name:[['MMH3-Realism-V2-HyperFlow-ref2va.safetensors', 'DetailSlider-V1.safetensors', 'glow.safetensors']], strength_model:['FLOAT', {default:1}]}}},
   BasicScheduler:{input:{required:{scheduler:[['simple', 'beta', 'beta57']]}}},
   MiniMaxH3MotionContext:{input:{required:{}, optional:{context_frames:['IMAGE'], context_latent:['LATENT'], audio_vae:['VAE'], context_audio:['AUDIO']}}},
@@ -55,7 +55,7 @@ const OTHER = ['ColorMatch','ConditioningSetTimestepRange','ConditioningCombine'
   let u = await ui();
   ok(u.a && u.duo && !u.mixHidden && /PIKA/.test(u.n), 'opens on H3 Reference with Duo checkpoints on (PIKA finish) ' + JSON.stringify(u));
   await set('#stMa', M.find(x => x.label==='TriPRISM (6 steps)').key.replace(/#.*/, '')); u = await ui();
-  ok(u.duo && u.look===key('TriPRISM → PRISM PIKA finish') && JSON.stringify(u.bs)==='["H3 Reference","PRISM PIKA"]', 'start TriPRISM keeps the duo on, finish list leaves TriPRISM out ' + JSON.stringify(u));
+  ok(u.duo && u.look===key('TriPRISM → PRISM PIKA finish') && u.bs[0]==='H3 Reference' && u.bs[1]==='PRISM PIKA' && !u.bs.includes('TriPRISM'), 'start TriPRISM keeps the duo on, finish list leaves TriPRISM out ' + JSON.stringify(u));
   await set('#stMb', u.bs.length && M.find(x => x.label==='TriPRISM → H3 Reference finish').key.split('#d=')[1]); u = await ui();
   ok(u.look===key('TriPRISM → H3 Reference finish') && u.n==='🎚 TriPRISM ↔ MiniMax' && u.v==='TriPRISM 50% · MiniMax 50%', 'TriPRISM into H3 Reference picked, 50/50 ' + JSON.stringify(u));
   await page.evaluate(() => { const i = document.querySelector('#stMixIn'); i.value = 0.25; i.dispatchEvent(new Event('input', {bubbles:true})); }); u = await ui();
@@ -108,5 +108,24 @@ const OTHER = ['ColorMatch','ConditioningSetTimestepRange','ConditioningCombine'
   const ag2 = await page.evaluate(async id => (await REEL.E().again({take:id, words:'she waves', n:1})).ids[0], ag);
   const tb = await eng.evaluate(id => { const t = H3.S.takes.find(x => x.id===id) || {}; return {model:t.model, fin:t.fin}; }, ag2);
   ok(/triprism/i.test(tb.model) && tb.fin && /ref2va/.test(tb.fin.m), '…and back to TriPRISM → MiniMax ' + JSON.stringify(tb));
+
+  // (Jordan 2026-12-04) every MiniMax H3 checkpoint on the PCs is a pick, alone or in any duo; Ultima is back
+  const M2 = await page.evaluate(() => REEL.E().models().map(x => ({key:x.key, label:x.label, a:x.an, b:x.bn})));
+  const l2 = M2.map(x => x.label), alone = M2.filter(x => !x.b).map(x => x.label);
+  ok(['Ultima Hybrid Lv120', 'Singularity PRISM', 'DaSiWa Hybrid V4', 'Somenewmerge V3'].every(l => alone.includes(l)), 'Ultima, plain PRISM, DaSiWa and a file in a minimax folder are offered alone ' + JSON.stringify(alone));
+  ok(!l2.some(l => /First\/last|qwen/i.test(l)), 'first/last-frame and non-H3 files are not offered');
+  ok(l2.includes('Ultima Hybrid Lv120 → H3 Reference finish') && l2.includes('TriPRISM → Ultima Hybrid Lv120 finish') && l2.includes('Somenewmerge V3 → PRISM PIKA finish'), 'they pair both ways in 🔀 duos');
+  await page.evaluate(k => REEL.E().setLook({model:k}), M2.find(x => x.label==='Ultima Hybrid Lv120').key);
+  x = await graphOf();
+  ok(/ultima/i.test(x.t.model) && !x.t.fin && x.sas.length===1 && /Ultima/.test(x.sas[0].unet) && x.sas[0].steps===6, 'Ultima alone renders on its own 6 steps ' + JSON.stringify([x.t, x.sas]));
+  await page.evaluate(k => REEL.E().setLook({model:k}), M2.find(x => x.label==='Somenewmerge V3').key);
+  x = await graphOf();
+  ok(!x.t.fin && x.sas.length===1 && /someNewMerge/.test(x.sas[0].unet) && x.sas[0].steps===20, 'a new file alone renders on it (20 steps, no PIKA finish) ' + JSON.stringify([x.t, x.sas]));
+  await page.evaluate(k => REEL.E().setLook({model:k}), M2.find(x => x.label==='DaSiWa Hybrid V4').key);
+  x = await graphOf();
+  ok(!x.t.fin && x.sas.length===1 && /dasiwaHybridV4Turbo/.test(x.sas[0].unet), 'a turbo-only file alone runs as Turbo ' + JSON.stringify([x.t, x.sas]));
+  await page.evaluate(k => REEL.E().setLook({model:k, finAt:0.5}), M2.find(x => x.label==='Somenewmerge V3 → Ultima Hybrid Lv120 finish').key);
+  x = await graphOf();
+  ok(x.sas.length===2 && /someNewMerge/.test(x.sas[0].unet) && /Ultima/.test(x.sas[1].unet) && x.sas[1].noise==='DisableNoise', 'new file → Ultima duo renders on both ' + JSON.stringify(x.sas));
   await br.close(); srv.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);
 })();
