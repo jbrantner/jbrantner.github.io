@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="reel-build" content="2026-12-03-7">
+<meta name="reel-build" content="2026-12-04-1">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#111217">
@@ -314,6 +314,9 @@ function load(){ let s = {}; try{ s = JSON.parse(LZ.get(KEY) || '{}') || {}; }ca
   s.n = s.n || 2; return s; }
 function newReel(name){ return {id:uid('r'), name, clips:[], cur:0, t:Date.now()}; }
 let S = load(), TH = {}; try{ TH = JSON.parse(LZ.get(THK) || '{}') || {}; }catch(e){}
+// (Jordan 2026-12-04: options and the wheel stayed blank for good) a thumbnail that couldn't be made used to be saved as 'v' for ever: now it
+// never is, so old 'v' marks are dropped and tried again
+for(const k of Object.keys(TH)) if(TH[k]==='v') delete TH[k];
 // (Jordan 2026-11-30: "I will always want Minimax vanilla to be the final upscale model") ✨ Upscale with starts on MiniMax, once for everyone
 if(!S.upHmMx){ S.upHm = 'minimax'; S.upHmMx = 1; }
 let saveT = 0; const save = () => { clearTimeout(saveT); saveT = setTimeout(() => { stampReels(); const j = JSON.stringify(S); try{ LZ.set(KEY, j); }catch(e){
@@ -363,7 +366,7 @@ setInterval(async () => { if(document.hidden || !RESTORED || !E) return; let pcs
 let REELSIG = {};
 function stampReels(){ for(const r of S.reels){ const sig = JSON.stringify(r, (k, v) => k==='mt' ? undefined : v); if(REELSIG[r.id]!=null && REELSIG[r.id]!==sig) r.mt = Date.now(); REELSIG[r.id] = sig; } }
 // preview pictures: at most about 1.5 MB kept (newest), so they never crowd out the reels themselves
-const saveTh = () => { let ks = Object.keys(TH); if(ks.length > 500) ks.slice(0, ks.length - 500).forEach(k => delete TH[k]);
+const saveTh = () => { for(const k of Object.keys(TH)) if(TH[k]==='v') delete TH[k]; let ks = Object.keys(TH); if(ks.length > 500) ks.slice(0, ks.length - 500).forEach(k => delete TH[k]);
   let j = JSON.stringify(TH); while(j.length > 1.5e6 && (ks = Object.keys(TH)).length){ ks.slice(0, Math.ceil(ks.length / 4)).forEach(k => delete TH[k]); j = JSON.stringify(TH); }
   try{ LZ.set(THK, j); }catch(e){ try{ localStorage.removeItem(THK); }catch(e2){} } };
 const R = () => S.reels.find(r => r.id===S.open);
@@ -445,16 +448,23 @@ function autoPick(c){ if(c.pick && c.takes.includes(c.pick) && !/failed|gone/.te
   if(d!==c.pick){ c.pick = d; return true; } return false; }
 
 // ---------- thumbnails (a frame of each option, kept small on the phone) ----------
-const GRAB = [], GRABBING = {};
-function thumbOf(id, at){ const k = id + '@' + (Math.round((at || 0) * 10) / 10); if(TH[k]) return TH[k];
-  if(!GRABBING[k] && doneOf(id)){ GRABBING[k] = 1; GRAB.push({k, id, at}); grabNext(); } return ''; }
+const GRAB = [], GRABBING = {}, THV = {}; // THV: grabbing keeps failing (a slow phone connection, a busy PC): the tile shows the video itself meanwhile
+const thKey = (id, at) => id + '@' + (Math.round((at || 0) * 10) / 10);
+function thumbOf(id, at){ const k = thKey(id, at); if(TH[k]) return TH[k];
+  if(!GRABBING[k] && doneOf(id)){ GRABBING[k] = 1; GRAB.push({k, id, at}); grabNext(); } return THV[k] ? 'v' : ''; }
+// 0 = none yet, 1 = picture, 2 = the video stands in (the drawings' signatures use it so a tile redraws when one arrives)
+const thState = (id, at) => { const k = thKey(id, at); return TH[k] ? 1 : THV[k] ? 2 : 0; };
 let grabBusy = false;
+// (Jordan 2026-12-04, 11 options with 6 rendering on 5G: some finished options and clip 3 on the wheel stayed blank) a thumbnail is made
+// from the option's video on its PC; with both PCs busy and the phone on mobile data that can take a while, and after 3 quick misses it
+// used to give up for good. Now it keeps trying, further apart each time (up to every 5 min), and the video stands in after the 3rd miss.
 async function grabNext(){ if(grabBusy) return; const j = GRAB.shift(); if(!j) return; grabBusy = true;
-  try{ TH[j.k] = await frameAt(info(j.id).url, j.at); saveTh(); draw(); }
-  catch(e){ const n = GFAIL[j.k] = (GFAIL[j.k] || 0) + 1; if(n < 3) setTimeout(() => { delete GRABBING[j.k]; draw(); }, 6000 * n); else { TH[j.k] = 'v'; draw(); } } grabBusy = false; grabNext(); }
+  try{ const I = info(j.id); if(I.state!=='done' || !I.url) throw new Error('not ready'); TH[j.k] = await frameAt(I.url, j.at); delete THV[j.k]; delete GFAIL[j.k]; saveTh(); draw(); }
+  catch(e){ const n = GFAIL[j.k] = (GFAIL[j.k] || 0) + 1; if(n >= 3 && !THV[j.k]){ THV[j.k] = 1; draw(); }
+    setTimeout(() => { delete GRABBING[j.k]; draw(); }, Math.min(300e3, n < 3 ? 6000 * n : 30e3 * (n - 2))); } grabBusy = false; grabNext(); }
 const GFAIL = {};
 function frameAt(url, at){ return new Promise((ok, no) => { const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto'; v.crossOrigin = 'anonymous';
-  const tm = setTimeout(() => { v.removeAttribute('src'); v.load(); no(new Error('slow')); }, 20000);
+  const tm = setTimeout(() => { v.removeAttribute('src'); v.load(); no(new Error('slow')); }, 45000);
   v.onloadeddata = () => { try{ v.currentTime = clamp(at || 0.05, 0.05, Math.max(0.05, (v.duration || 1) - 0.05)); }catch(e){ no(e); } };
   v.onseeked = () => { try{ const c = document.createElement('canvas'), s = 320 / Math.max(v.videoWidth, v.videoHeight); c.width = Math.round(v.videoWidth * s); c.height = Math.round(v.videoHeight * s);
     c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); const u = c.toDataURL('image/jpeg', 0.72); clearTimeout(tm); v.removeAttribute('src'); v.load(); ok(u); }catch(e){ clearTimeout(tm); no(e); } };
@@ -624,7 +634,7 @@ function untie(m, side){ if(m && m.loose){ const s2 = (m.loose.sides || []).filt
 function drawWheel(){ const box = $('#wheel'), cs = clips();
   if(box.children.length!==cs.length || box.dataset.r!==S.open){ box.dataset.r = S.open; box.innerHTML = cs.map((c, i) => `<div class="wi" data-i="${i}"></div>`).join(''); }
   cs.forEach((c, i) => { const el = box.children[i], I = c.pick ? info(c.pick) : {state:'none'};
-    const sig = [c.pick, I.state, I.pct, c.in || 0, TH[c.pick + '@' + (Math.round(((c.in || 0) + 0.05) * 10) / 10)] ? 1 : 0, c.kind, isCut(c) ? 1 : 0, isUp(c, c.pick) ? 1 : 0, seamJumps(cs, i) ? 1 : 0].join('|');
+    const sig = [c.pick, I.state, I.pct, c.in || 0, thState(c.pick, (c.in || 0) + 0.05), c.kind, isCut(c) ? 1 : 0, isUp(c, c.pick) ? 1 : 0, seamJumps(cs, i) ? 1 : 0].join('|');
     if(el.dataset.sig===sig) return; el.dataset.sig = sig;
     el.innerHTML = (I.state==='done' ? picHtml(c.pick, (c.in || 0) + 0.05) : `${I.state==='working' ? lv(c.pick) : ''}<div class="ph">${I.state==='working' ? (I.pct || 0) + '%' : I.state==='failed' ? '✕ didn\'t work' : '…'}</div>`)
       + `<span class="n">${i + 1}${c.kind==='blend' ? ' 🪄' : c.kind==='insert' ? ' ⇿' : ''}${seamJumps(cs, i) ? ' <b class="jmp" title="may jump from the clip before">⚠</b>' : ''}</span>` + (isUp(c, c.pick) ? '<span class="upb">⬆ Upscaled</span>' : '') + (I.state==='working' ? `<span class="bar" style="width:${I.pct || 0}%"></span>` : ''); });
@@ -645,6 +655,13 @@ function placeWheel(){ const box = $('#wheel'), W = box.clientWidth || 360, STEP
     const on = el.classList.contains('on'), w = Math.max(0, gap); // (the tap area never reaches over a card)
     el.style.width = w.toFixed(1) + 'px'; el.style.transform = `translate(${((L + Rr) / 2 - w / 2).toFixed(1)}px, ${(cy - 18).toFixed(1)}px)`;
     const show = op > 0.05 && gap >= (on ? 6 : 14); el.style.opacity = show ? op.toFixed(2) : 0; el.style.pointerEvents = show && op > 0.5 ? 'auto' : 'none'; }); }
+// what a rendering option is doing, in words (Jordan 2026-12-04: a 🎭 face pass of a standard option read '⬆', so it looked like an
+// upscale): the engine says '⬆ 3/8' for any second pass over a finished video (⬆ upscale, 🧬 restyle, 🎭 face pass); Reel knows which
+function stepTxt(c, id, I){ const s = (I && I.step) || '', m = (c && c.meta || {})[id] || {}, up = /^⬆/.test(s), n = s.replace(/^⬆\s*/, ''), tail = n ? ' ' + n : '';
+  // (meta is copied onto options made from this one, so faces holds the id of the face pass itself: an upscale of a face-fixed option isn't one)
+  if(m.faces===id || (m.faces===true && !I.big)) return '🎭 Face pass' + (up ? tail : s ? ' · ' + s : '');
+  if(!up) return m.restyle && !m.fin ? '🧬 Restyle' + (s ? ' · ' + s : '') : s;
+  return (I.big ? '⬆ Upscale' : m.restyle ? '🧬 Restyle' : '✨ Redraw') + tail; }
 // ⬆ an option is upscaled (made by 🎬 Final pass, or an edit of one that came out at the ✨ size)
 const isUp = (c, id) => !!(c && id && ((c.meta || {})[id] || {}).fin), isRs = (c, id) => !!(c && id && ((c.meta || {})[id] || {}).restyle);
 // 🧹 Keep only this option (Jordan 2026-11-20: "so I don't forget which clip we hit next on"): the others go, except the original an
@@ -673,13 +690,13 @@ function drawOpts(){ drawRetry(); const c = cur(), box = $('#opts'); { const a =
   const live = c.takes.filter(id => vis(id) && (!isArch(c, id) || id===c.pick)), arch = c.takes.filter(id => vis(id) && isArch(c, id) && id!==c.pick);
   const order = live;
   $('#optNote').textContent = c.takes.length ? live.length + (live.length===1 ? ' option' : ' options') + (work ? ' · ' + work + ' rendering' : '') + (live.length > 1 ? ' · tap one to use it' : '') + (hid && c.takes.some(id => hid.has(id)) ? ' · ▶ Run it all is working on this clip (its in-between versions stay hidden)' : '') : '';
-  const sig = JSON.stringify([c.id, c.pick, c.in, S.archOpen ? 1 : 0, arch, live, sj.map(j => { const I = info(j.id); return [j.id, I.state, I.pct, I.left, I.step]; }), c.takes.map(id => { const I = info(id); return [id, I.state, I.pct, I.left, I.step, TH[id + '@' + (Math.round(((c.in || 0) + 0.05) * 10) / 10)] ? 1 : 0]; }), SURE]);
+  const sig = JSON.stringify([c.id, c.pick, c.in, S.archOpen ? 1 : 0, arch, live, sj.map(j => { const I = info(j.id); return [j.id, I.state, I.pct, I.left, I.step]; }), c.takes.map(id => { const I = info(id); return [id, I.state, I.pct, I.left, I.step, thState(id, (c.in || 0) + 0.05), (c.meta || {})[id] ? 1 : 0]; }), SURE]);
   const xb = id => `<button class="x${SURE===id ? ' sure' : ''}" data-x="${id}" aria-label="Remove">${SURE===id ? '🗑' : '✕'}</button>`;
   const one = (id, ar) => { const I = info(id), on = id===c.pick;
       if(I.state==='done') return `<div class="opt${on ? ' on' : ''}${ar ? ' arc' : ''}" data-o="${id}">${picHtml(id, (c.in || 0) + 0.05)}${on ? '<span class="cb">In use</span>' : ''}${isUp(c, id) || isRs(c, id) ? '<span class="upb">' + (isRs(c, id) ? '🧬' : '') + (isUp(c, id) ? '⬆' : '') + '</span>' : ''}${on ? '' : '<span class="play">▷</span>'}${ar ? xb(id) : on ? '' : `<button class="ar" data-ar="${id}" aria-label="Archive">${ARSVG}</button>`}</div>`;
       if(I.state==='failed') return `<div class="opt bad" data-o="${id}"><div class="st"><b>✕</b>Didn't work<br><u data-retry="${id}">↻ Try again</u>${I.err ? `<br><small>${esc(I.err.length > 60 ? I.err.slice(0, 58) + '…' : I.err)}</small>` : ''}</div>${xb(id)}</div>`;
       if(I.state==='gone') return `<div class="opt bad" data-o="${id}"><div class="st"><b>?</b>Not found</div>${xb(id)}</div>`;
-      return `<div class="opt${on ? ' on' : ''}" data-o="${id}">${lv(id)}<div class="st"><b>${I.pct || 0}%</b>${isRs(c, id) ? '🧬 Restyle' : esc(I.step || '')}${I.left ? '<br>' + esc(I.left.replace(/^about /, '~')) : ''}<br>${esc(I.pc || '')}</div><span class="bar" style="width:${I.pct || 0}%"></span><button class="x${SURE===id ? ' sure' : ''}" data-x="${id}" aria-label="Stop">${SURE===id ? '🗑' : '✕'}</button></div>`; };
+      return `<div class="opt${on ? ' on' : ''}" data-o="${id}">${lv(id)}<div class="st"><b>${I.pct || 0}%</b>${esc(stepTxt(c, id, I))}${I.left ? '<br>' + esc(I.left.replace(/^about /, '~')) : ''}<br>${esc(I.pc || '')}</div><span class="bar" style="width:${I.pct || 0}%"></span><button class="x${SURE===id ? ' sure' : ''}" data-x="${id}" aria-label="Stop">${SURE===id ? '🗑' : '✕'}</button></div>`; };
   if(box.dataset.sig!==sig){ box.dataset.sig = sig;
     box.innerHTML = (c.takes.length || sj.length) ? '<div class="optGrid">' + sj.map(j => { const I = info(j.id), bad = /failed|gone/.test(I.state);
         return `<div class="opt${bad ? ' bad' : ''}" data-sj="${j.id}"><div class="st"><b>${bad ? '✕' : (I.pct || 0) + '%'}</b>${esc(j.label)}${bad ? '<br>Didn\'t work' : (I.step ? '<br>' + esc(I.step) : '') + (I.left ? '<br>' + esc(I.left.replace(/^about /, '~')) : '') + (I.pc ? '<br>' + esc(I.pc) : '')}</div>${bad ? '' : `<span class="bar" style="width:${I.pct || 0}%"></span>`}${!bad && j.pair ? `<button class="x${SURE===j.id ? ' sure' : ''}" data-sjx="${j.id}" aria-label="Stop">${SURE===j.id ? '🗑' : '✕'}</button>` : ''}</div>`; }).join('') + order.map(id => one(id, false)).join('') + '</div>'
@@ -709,7 +726,7 @@ function drawView(){ const c = cur(), v = $('#vA'), msg = $('#vmsg');
   if(!c){ msg.innerHTML = `<b>Make your first clip</b>Write what happens, or start from a clip you have.<div class="startbtns"><button class="btn pri" data-act="make">✍ New clip</button><button class="btn" data-act="upload">📤 Upload a clip</button></div>`;
     msg.hidden = false; $('#vover').hidden = true; v.removeAttribute('src'); delete v.dataset.u; VSIG = ''; return; }
   const I = info(c.pick);
-  if(I.state!=='done'){ msg.innerHTML = I.state==='working' ? `${lv(c.pick)}<b>${I.pct || 0}%</b><span>${esc(I.step || 'Rendering')}${I.left ? ' · ' + esc(I.left) : ''}</span>` : I.state==='failed' ? `<b>Didn't work</b>${esc(I.err || '')}` : !c.pick ? '<b>No options left</b>Tap ↻ Redo for new ones, or ✂ Edit › 🗑 to remove this clip' : I.state==='gone' ? '<b>Not found</b>This phone lost track of this option\'s video. Reel keeps looking for it on the PCs (every few minutes); ↻ Redo makes new ones.' : '<b>…</b>';
+  if(I.state!=='done'){ msg.innerHTML = I.state==='working' ? `${lv(c.pick)}<b>${I.pct || 0}%</b><span>${esc(stepTxt(c, c.pick, I) || 'Rendering')}${I.left ? ' · ' + esc(I.left) : ''}</span>` : I.state==='failed' ? `<b>Didn't work</b>${esc(I.err || '')}` : !c.pick ? '<b>No options left</b>Tap ↻ Redo for new ones, or ✂ Edit › 🗑 to remove this clip' : I.state==='gone' ? '<b>Not found</b>This phone lost track of this option\'s video. Reel keeps looking for it on the PCs (every few minutes); ↻ Redo makes new ones.' : '<b>…</b>';
     msg.hidden = false; $('#vover').hidden = true; if(!ALL){ v.removeAttribute('src'); delete v.dataset.u; v.load(); } /* (Jordan 2026-11-20: back on a finished option the viewport stayed black: its old address was still remembered, so it never loaded again) */ VSIG = ''; $('#view').style.aspectRatio = I.w && I.h ? I.w + '/' + I.h : ''; return; }
   msg.hidden = true; $('#vover').hidden = false; $('#vInfo').textContent = (curI() + 1) + ' · ' + fmt(lenOf(c));
   if(ALL) return;
@@ -1390,7 +1407,7 @@ function fxWire(c){ const lib = E ? E.lib() : [], ppl = [...new Set(onScreen(c).
   if(z() && !z().url && !z().err) poll();
   go.onclick = async () => { const faces = picked.map(([lib, obj]) => ({lib, obj})), src = c.pick;
     fxKeep(FXL); save(); const ids = await send(go, () => E.faces({take:src, faces, den, hm:fxHm(), sl:cl(slOn(FXL))}), '🎭 Fixing ' + (faces.length > 1 ? faces.length + ' faces' : 'the face') + ': it shows up as a new option of this clip');
-    if(ids) addTakes(c, ids, Object.assign({}, (c.meta || {})[src] || {}, {same:src, faces:true}), wordsOf(c, src)); }; }
+    if(ids) addTakes(c, ids, Object.assign({}, (c.meta || {})[src] || {}, {same:src, faces:ids[0]}), wordsOf(c, src)); }; }
 function delWire(i){ mvWire(i);
   const sv = $('#edSave'); if(sv) sv.onclick = () => saveOpt(cur());
   $('#edDel').onclick = () => { const b = $('#edDel'); if(!b.dataset.sure){ b.dataset.sure = 1; b.textContent = '🗑 Tap again to remove clip ' + (i + 1); return; }
@@ -2243,7 +2260,7 @@ async function ufxTick(r0, K){ if(UFXB || !E || !E.final || !E.faces || !READY) 
         x.faces = faces;
         const q = await eOne(() => { ufxEnv(r); return E.faces(Object.assign({take:x.up, faces, den:x.fx0 || z.fx}, z.hm ? {hm:z.hm, sl:cl(z.sl || [])} : {})); }).catch(e => ({err:e.message})), id = q && q.ids && q.ids[0];
         if(!id){ x.tries = (x.tries || 0) + 1; if(x.tries >= 3) keep(x, c, "the face pass wasn't sent (" + ((q && q.err) || 'not sent') + ')'); else save(); wait(); continue; }
-        x.fx = id; x.st = 'fx'; x.tries = 0; addTakes(c, [id], Object.assign({}, (c.meta || {})[x.up] || {}, gen ? {same:x.up, faces:true, gfx:true} : {faces:true}), wordsOf(c, x.up)); if(gen) gfxNext(c, x.up, id); if(x.pick && c.pick===x.up) c.pick = id; save(); VSIG = ''; refresh(); wait(); continue; }
+        x.fx = id; x.st = 'fx'; x.tries = 0; addTakes(c, [id], Object.assign({}, (c.meta || {})[x.up] || {}, gen ? {same:x.up, faces:id, gfx:true} : {faces:id}), wordsOf(c, x.up)); if(gen) gfxNext(c, x.up, id); if(x.pick && c.pick===x.up) c.pick = id; save(); VSIG = ''; refresh(); wait(); continue; }
       if(x.st==='fx'){ if(bad(x.fx)){ x.st = 'done'; x.res = x.up; if(c.pick===x.fx && doneOf(x.up)) c.pick = x.up; save(); toast('🎭 A face pass failed, so clip ' + num(c) + (gen ? ' keeps that option as it was' : ' keeps the upscale'), 6000); continue; }
         if(!doneOf(x.fx)){ wait(); continue; } x.st = 'done'; x.res = x.fx; save(); refresh(); continue; } }
     if(!busy() && !z.told){ z.told = true; save(); if(gen) toast('🎭 Face pass done: the new options have their faces fixed', 5000); else if(z.kind!=='one'){ toast('🎬 Final pass with 🎭 faces done', 5000); if(z.seam) seamStart(true); } else toast('🎭 Face-fixed upscales are ready as options', 5000); } }
