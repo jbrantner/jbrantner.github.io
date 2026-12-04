@@ -115,9 +115,9 @@ const OTHER = ['ColorMatch','ConditioningSetTimestepRange','ConditioningCombine'
   ok((await T(u5)).pc===R, 'Main off: her render goes to Render (' + line(R) + ')');
   await sweep();
   const u5p = (await T(u5)).pids[0];
-  ok(Q[R].run[0][1]===(await T(gg)).pids[0] && Q[R].pend[2] && Q[R].pend[2][1]===u5p, '🤝 Main off: the final steps Render has keep going first, her render waits behind them (' + line(R) + ')');
+  ok(Q[R].run[0][1]===(await T(gg)).pids[0] && Q[R].pend[0][1]===u5p, 'Main off: the final step Render is on keeps going, her render is next (' + line(R) + ')');
   ok(Q[R].pend.length===3 && [gh, gi].every(id => id), 'the other final steps wait behind it (' + line(R) + ')');
-  await sweep(); ok(Q[R].pend[2] && Q[R].pend[2][1]===u5p, 'a second look changes nothing (' + line(R) + ')');
+  await sweep(); ok(Q[R].pend[0][1]===u5p, 'a second look changes nothing (' + line(R) + ')');
   await eng.evaluate(m => { H3.S.pcs.find(p => p.url===m).on = true; }, M);
 
   // 6. Render off: final steps go to Main

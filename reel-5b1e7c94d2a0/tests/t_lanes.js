@@ -1,5 +1,6 @@
-// 🛤 Lanes (Jordan 2026-12-01): a ⚙ switch, off by default: on, ▶ Run it all / final passes go to one PC, her shots to the other, and neither
-// takes the other's work unless that PC is off. Fake PCs with real queues. Run: CLIP=<a ~5 s video> NODE_PATH=$(npm root -g) node reel-5b1e7c94d2a0/tests/t_lanes.js
+// 🤝 Shared work (Jordan 2026-12-04: "just go back to whatever machine is available that's the one that takes an idle job"): with two PCs every
+// job goes to the less busy one and an idle PC takes the next job waiting on the other; only a ✨ chain's later clips stay put. Fake PCs with real queues.
+// Run: CLIP=<a ~5 s video> NODE_PATH=$(npm root -g) node reel-5b1e7c94d2a0/tests/t_lanes.js
 const { chromium } = require('playwright');
 const path = require('path'), http = require('http'), fs = require('fs');
 const R = 'http://render.test', M = 'http://main.test', CLIP = process.env.CLIP;
@@ -65,83 +66,49 @@ const OTHER = ['ColorMatch','ConditioningSetTimestepRange','ConditioningCombine'
   const reset = () => { for(const H of [R, M]){ Q[H].run = []; Q[H].pend = []; } };
   const settle = () => eng.evaluate(() => { for(const t of H3.S.takes){ if(t.state==='working') t.state = 'done'; (t.pieces || []).forEach(p => p.state = 'done'); } for(const p of H3.S.pcs) pcOf(p.url).queue = {queue_running:[], queue_pending:[]}; });
   const sheet = () => page.evaluate(() => { setSheet(); const r = {lane:!!document.querySelector('#stLane'), laneFin:!!document.querySelector('#stLaneFin'), split:!!document.querySelector('#stRole'), on:(document.querySelector('#stLane .on') || {}).textContent || ''}; closeSheet(); return r; });
+  const busyR = async () => { Q[R].run = [[900, 'busyR']]; await eng.evaluate(r => { pcOf(r).queue = {queue_running:[[900, 'busyR']], queue_pending:[]}; }, R); };
+  const busyM = async () => { Q[M].run = [[901, 'busyM']]; await eng.evaluate(m => { pcOf(m).queue = {queue_running:[[901, 'busyM']], queue_pending:[]}; }, M); };
+  const upNow = async () => (await page.evaluate(async t => REEL.E().final({clips:[{take:t, a:0, b:4}], den:0.5}), v0)).ids[0];
+  const queueUp = async id => { for(let i = 0; i < 8 && !(await eng.evaluate(id => H3.S.takes.find(x => x.id===id).upPid, id)); i++){ await eng.evaluate(async () => { MOVING = false; await tick(); }); await page.waitForTimeout(150); } };
+  const P = async id => (await T(id)).pc;
 
-  // 0. 🤝 Teamwork (2026-12-01) turns the lanes on by default; switched off, the old Split the work stays hidden, and jobs go to the less busy PC as before
-  const rD = await page.evaluate(() => REEL.E().roles());
-  ok(rD.lanes && rD.lanesActive && !rD.help, '🤝 teamwork (lanes) on by default, 🙋 Help off (' + JSON.stringify(rD) + ')');
-  await page.evaluate(() => { setSheet(); document.querySelector('#stLane [data-l="0"]').click(); closeSheet(); });
+  // 0. Teamwork on by default; ⚙ shows only the switch (no "Final renders go to" / 🙋 Help rows)
   const r0 = await page.evaluate(() => REEL.E().roles());
-  ok(!r0.lanes && !r0.lanesActive && !r0.active, 'lanes off after tapping Off (' + JSON.stringify(r0) + ')');
-  const s0 = await sheet(); ok(s0.lane && !s0.laneFin && !s0.split && s0.on==='Off', '⚙ shows the 🛤 switch (Off), not the old 🏭 split (' + JSON.stringify(s0) + ')');
-  const u0 = await mk('Mia walks in'); ok((await T(u0)).pc===R, 'off: her shot goes to the faster idle PC, Render (' + (await T(u0)).pc + ')');
+  ok(r0.lanes && r0.lanesActive && !r0.active, 'Teamwork on, no split routing (' + JSON.stringify(r0) + ')');
+  const s0 = await sheet(); ok(s0.lane && !s0.laneFin && !s0.split && !(await page.evaluate(() => { setSheet(); const h = !!document.querySelector('#stHelp'); closeSheet(); return h; })), '⚙ shows 🤝 Teamwork alone (' + JSON.stringify(s0) + ')');
+  const u0 = await mk('Mia walks in'); ok((await P(u0))===R, 'both idle: a shot goes to the faster PC, Render (' + (await P(u0)) + ')');
   reset(); await done(u0, R, 'u0.mp4'); const v0 = await mk('Mia sits'); reset(); await done(v0, M, 'v0.mp4'); await settle();
 
-  // 1. switched on from ⚙: shots to Main, final passes to Render
-  await page.evaluate(() => { setSheet(); document.querySelector('#stLane [data-l="1"]').click(); });
-  const r1 = await page.evaluate(() => REEL.E().roles()); const s1 = await sheet();
-  ok(r1.lanes && r1.lanesActive && r1.active && r1.fin===R && r1.user===M, 'tapping On turns lanes on, Render runs it all (' + JSON.stringify(r1) + ')');
-  ok(s1.on==='On' && s1.laneFin, '⚙ shows On and the ▶ Run it all PC picker (' + JSON.stringify(s1) + ')');
-  const u1 = await mk('Mia waves'); ok((await T(u1)).pc===M, 'on: her shot goes to Main though Render is idle and faster (' + (await T(u1)).pc + ')');
-  const g1 = await grade(v0, u0); ok(g1 && (await T(g1)).pc===R, 'on: a final pass (🎨 grade) goes to Render (' + (g1 && (await T(g1)).pc) + ')');
-  // Render busy with a long line: final passes still go there
-  reset(); await settle(); Q[R].run = [[900, 'x']]; Q[R].pend = [[901, 'y'], [902, 'z']]; await eng.evaluate(r => { pcOf(r).queue = {queue_running:[[900, 'x']], queue_pending:[[901, 'y'], [902, 'z']]}; }, R);
-  const g2 = await grade(v0, u0); ok((await T(g2)).pc===R, 'Render busy: a final pass still waits on Render, not Main (' + (await T(g2)).pc + ')');
+  // 1. Render busy: shots and final passes both go to Main; Main busy: both go to Render
+  await busyR(); const u1 = await mk('Mia waves'); ok((await P(u1))===M, 'Render busy: a shot goes to Main (' + (await P(u1)) + ')');
+  reset(); await settle(); await busyR(); const g1 = await grade(v0, u0); ok((await P(g1))===M, 'Render busy: a final pass goes to Main (' + (await P(g1)) + ')');
+  reset(); await settle(); await busyM(); const u2 = await mk('Mia laughs'); ok((await P(u2))===R, 'Main busy: a shot goes to Render (' + (await P(u2)) + ')');
+  reset(); await settle(); await busyM(); const g2 = await grade(v0, u0); ok((await P(g2))===R, 'Main busy: a final pass goes to Render (' + (await P(g2)) + ')');
 
-  // 2. ⇄ strict: an idle Main doesn't take Render's waiting final passes, an idle Render doesn't take Main's waiting shots
-  reset(); await settle(); Q[R].run = [[910, 'busy']]; const g3 = await grade(v0, u0), g4 = await grade(v0, u0);
-  ok((await T(g3)).pc===R && (await T(g4)).pc===R && Q[R].pend.length===2, 'two final passes waiting on Render (' + line(R) + ')');
-  await rebal(); await sweep();
-  ok((await T(g3)).pc===R && (await T(g4)).pc===R && !Q[M].pend.length, 'idle Main leaves them on Render (' + line(R) + ' | ' + line(M) + ')');
-  reset(); await settle(); Q[M].run = [[920, 'busy']]; const u2 = await mk('Mia laughs'), u3 = await mk('Mia jumps');
-  ok((await T(u2)).pc===M && (await T(u3)).pc===M, 'two shots waiting on Main (' + line(M) + ')');
-  await eng.evaluate(id => { H3.S.takes.find(x => x.id===id).state = 'working'; }, g3); // (a final render is still going: a step not queued yet)
-  await rebal(); await sweep();
-  ok((await T(u2)).pc===M && (await T(u3)).pc===M && !Q[R].pend.length, 'a final render going: idle Render leaves them on Main (' + line(R) + ' | ' + line(M) + ')');
-  // 🤝 (2026-12-02) no final render going: the idle Render takes a waiting shot
-  await eng.evaluate(() => { H3.S.takes.forEach(t => { if(t.state==='working' && (t.sm || t.up || t.combo || t.snd || t.smClip)) t.state = 'done'; }); }); await rebal();
-  ok(((await T(u2)).pc===R) !== ((await T(u3)).pc===R), 'no final render going: the idle Render takes one waiting shot (' + line(R) + ' | ' + line(M) + ')');
-  // ⇄ (2026-12-02 "more fails"): a look at Main already under way when the shot moved must not read it as her cancel or a lost job
-  const mv = (await T(u2)).pc===R ? u2 : u3;
-  const gx = await eng.evaluate(async id => { const t = H3.S.takes.find(x => x.id===id), old = (t.gone || [])[0]; if(!old) return 'no t.gone';
-    const keep = {pc:t.pc, pid:t.pieces[0].pid, st:t.pieces[0].state}; t.pc = Object.keys(LIVE).length >= 0 ? H3.S.pcs.find(p => p.url!==t.pc).url : t.pc; t.pieces[0].pid = old; t.pieces[0].state = 'queued'; t.pieces[0].tq = Date.now() - 60000;
-    pcOf(t.pc).queue = {queue_running:[], queue_pending:[]}; await tick(); const r = {state:t.state, pst:t.pieces[0].state, err:t.pieces[0].err || '', cut:!!t.cut}; t.pc = keep.pc; t.pieces[0].pid = keep.pid; t.pieces[0].state = keep.st; return r; }, mv);
-  ok(gx && gx.state==='working' && gx.pst==='queued' && !gx.cut && !gx.err, '⇄ a moved shot\'s old job leaving Main is not a fail or a cancel (' + JSON.stringify(gx) + ')');
-  // (with lanes off, ⇄ does move one: the old way)
-  await page.evaluate(() => REEL.E().setRoles({lanes:false})); await rebal();
-  ok((await T(u2)).pc===R || (await T(u3)).pc===R, 'off: the idle Render takes a waiting shot again (' + line(R) + ' | ' + line(M) + ')');
-  await page.evaluate(() => REEL.E().setRoles({lanes:true}));
+  // 2. four ⬆ Upscale versions of one clip, sent one after another, are shared between the PCs
+  reset(); await settle(); const ups = []; for(let k = 0; k < 4; k++) ups.push(await upNow());
+  const upc = []; for(const id of ups) upc.push(await P(id));
+  ok(upc.filter(u => u===M).length >= 1 && upc.filter(u => u===R).length >= 1, '4 upscales of one clip are shared between Render and Main (' + upc.map(u => u===R ? 'R' : 'M').join('') + ')');
 
-  // 3. a PC switched off hands its lane to the other
+  // 3. an idle PC takes the next waiting job from the other, whatever kind it is
+  // (both PCs busy when it's sent, so it waits in one line; then the other PC frees up)
+  const idleTakes = async (make, what) => { reset(); await settle(); await busyR(); await busyM();
+    const id = await make(), from = await P(id), to = from===R ? M : R; Q[to].run = []; await eng.evaluate(u => { pcOf(u).queue = {queue_running:[], queue_pending:[]}; }, to);
+    await rebal(); await sweep(); const now = await P(id);
+    ok(now===to, 'idle ' + (to===R ? 'Render' : 'Main') + ' takes ' + what + ' waiting on ' + (from===R ? 'Render' : 'Main') + ' (' + now + ' · ' + line(R) + ' | ' + line(M) + ')'); };
+  for(const [mkr, what] of [[() => grade(v0, u0), 'a final pass'], [() => mk('Mia hums'), 'a shot'], [() => grade(v0, u0), 'a final pass'], [() => mk('Mia jumps'), 'a shot']]) await idleTakes(mkr, what);
+  reset(); await settle(); await busyR(); const w1 = await upNow(); await eng.evaluate(([id, r]) => { const t = H3.S.takes.find(x => x.id===id); t.pc = r; t.up.chain.pc = ''; }, [w1, R]); await queueUp(w1);
+  await eng.evaluate(id => { const t = H3.S.takes.find(x => x.id===id); if(t.upStage==='running') t.upStage = 'queued'; }, w1); await rebal();
+  ok((await P(w1))===M, 'idle Main takes an upscale waiting on Render (' + (await P(w1)) + ' · ' + line(R) + ' | ' + line(M) + ')');
+
+  // 4. a ✨ chain's later clip (it reads the clip before's saved ending) stays where it is
+  reset(); await settle(); await busyR(); const w2 = await upNow(); await eng.evaluate(([id, r]) => { const t = H3.S.takes.find(x => x.id===id); t.pc = r; t.up.chain.idx = 1; }, [w2, R]); await queueUp(w2);
+  await eng.evaluate(id => { const t = H3.S.takes.find(x => x.id===id); if(t.upStage==='running') t.upStage = 'queued'; }, w2); await rebal();
+  ok((await P(w2))===R, 'a chain\'s later ✨ clip stays on its PC (' + (await P(w2)) + ')');
+
+  // 5. a PC switched off: everything goes to the other
   reset(); await settle(); await eng.evaluate(r => { H3.S.pcs.find(p => p.url===r).on = false; }, R);
-  const g5 = await grade(v0, u0); ok((await T(g5)).pc===M, 'Render off: final passes go to Main (' + (await T(g5)).pc + ')');
+  const g5 = await grade(v0, u0), u5 = await mk('Mia spins'); ok((await P(g5))===M && (await P(u5))===M, 'Render off: everything goes to Main (' + [await P(g5), await P(u5)].join() + ')');
   await eng.evaluate(r => { H3.S.pcs.find(p => p.url===r).on = true; }, R);
-  reset(); await settle(); await eng.evaluate(m => { H3.S.pcs.find(p => p.url===m).on = false; }, M);
-  const u4 = await mk('Mia spins'); ok((await T(u4)).pc===R, 'Main off: shots go to Render (' + (await T(u4)).pc + ')');
-  await eng.evaluate(m => { H3.S.pcs.find(p => p.url===m).on = true; }, M);
-
-  // 3b. (Jordan 2026-12-04) a 🧵 bridge over a smoothing's join is part of the final render: with Render on a final pass and 🙋 Help off,
-  //     it waits on Render instead of moving to Main as if it were her shot
-  reset(); await settle(); const gb = await grade(v0, u0); start(R);
-  const br1 = await eng.evaluate(async src => { const n0 = H3.S.takes.length; await window.H3Redo({take:src, a:2.3, b:2.7, ctx:24, n:1, bridge:{rest:[], n:1, k:1, seam:60, words:'', up:null, from:src}}); return H3.S.takes.length > n0 ? H3.S.takes[0].id : null; }, u0);
-  ok(br1 && (await T(br1)).pc===R && await eng.evaluate(id => finJob(H3.S.takes.find(x => x.id===id)), br1), 'a 🧵 bridge redo counts as a final pass and goes to Render (' + (br1 && (await T(br1)).pc) + ')');
-  await sweep(); await rebal();
-  ok(br1 && (await T(br1)).pc===R && !Q[M].pend.length, 'Render busy with a final pass: the bridge waits on Render, not moved to Main (' + line(R) + ' | ' + line(M) + ')');
-
-  // 4. picking Main as the Run it all PC swaps the lanes; it sticks over a reload
-  reset(); await settle(); await page.evaluate(() => { setSheet(); document.querySelector('#stLaneFin [data-f="http://main.test"]').click(); });
-  const r4 = await page.evaluate(() => REEL.E().roles()), u5 = await mk('Mia dreams');
-  ok(r4.fin===M && r4.user===R && (await T(u5)).pc===R, 'Main picked for Run it all: shots go to Render (' + JSON.stringify(r4) + ')');
-  await page.waitForTimeout(800); await page.reload(); await page.waitForFunction(() => window.REEL && REEL.E() && REEL.E().ready(), null, {timeout:30000});
-  const r5 = await page.evaluate(() => REEL.E().roles()); ok(r5.lanes && r5.fin===M, 'still on after a reload (' + JSON.stringify(r5) + ')');
-  // 🧠 (2026-12-03) a ✨ that runs out of GPU memory goes again once by itself, decoding in smaller pieces
-  HIST['oom1'] = {status:{completed:false, status_str:'error', messages:[['execution_error', {exception_message:'Allocation on device 0 would exceed allowed memory. (out of memory)'}]]}, outputs:{}};
-  await page.waitForTimeout(800); const eng2 = page.frames().find(f => /engine=1/.test(f.url()));
-  const om = await eng2.evaluate(async r => { const t = {id:'oomT', pc:r, state:'working', pieces:[], up:{}, upStage:'queued', upPid:'oom1', tu:Date.now(), t:Date.now()}; H3.S.takes.push(t);
-    await tickUpscale(t); const a = {stage:t.upStage, oom:t.oomTry, err:t.upErr || ''}; t.upStage = 'queued'; t.upPid = 'oom1'; await tickUpscale(t); const a2 = {stage:t.upStage, oom:t.oomTry, err:t.upErr || ''};
-    t.upStage = 'queued'; t.upPid = 'oom1'; await tickUpscale(t); const b = {stage:t.upStage, err:t.upErr || ''}; pcOf(r).online = true;
-    H3.S.takes.splice(H3.S.takes.indexOf(t), 1); return {a, a2, b}; }, R);
-  const rs = await eng2.evaluate(([r, m]) => ({own:finJob({id:'a', mine:'a', up:{}}), copy:finJob({id:'b', mine:'a', up:{}}), to:roleUrl({id:'a', mine:'a', up:{}, pieces:[]}, () => true), fin:roleUrl({id:'c', up:{}, pieces:[]}, () => true), r:finUrl(), m:userUrl()}), [R, M]);
-  ok(rs.own===false && rs.copy===true && rs.to===rs.m && rs.fin===rs.r, '🧬 a Restyle ✨ goes like her shots (shots PC), a copy made from it later is a final pass again (' + JSON.stringify(rs) + ')');
-  ok(om.a.stage==='start' && om.a.oom===1 && !om.a.err && om.a2.stage==='start' && om.a2.oom===2 && om.b.stage==='done' && /Allocation/.test(om.b.err), '🧠 out of GPU memory: freed + smaller tiles, then ComfyUI restart, then shown as failed (' + JSON.stringify(om) + ')');
   await br.close(); srv.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);
 })();

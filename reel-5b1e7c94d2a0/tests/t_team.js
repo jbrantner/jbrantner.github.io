@@ -73,59 +73,23 @@ const OTHER = ['ColorMatch','ConditioningSetTimestepRange','ConditioningCombine'
   const queueOf = H => eng.evaluate(h => { pcOf(h).queue = null; }, H);
   const syncQ = () => eng.evaluate(([r, m, qr, qm]) => { pcOf(r).queue = {queue_running:qr.run, queue_pending:qr.pend}; pcOf(m).queue = {queue_running:qm.run, queue_pending:qm.pend}; }, [R, M, Q[R], Q[M]]);
 
-  // 0. 🤝 on by default, 🙋 off; ⚙ shows Teamwork, the Help switch and the 🔁 same-setup check (Render has one node Main lacks)
+  // 0. 🤝 on by default; ⚙ shows Teamwork and the 🔁 same-setup check, no 🙋 Help (Jordan 2026-12-04: the final renders / shots split is gone)
   const r0 = await page.evaluate(() => REEL.E().roles());
-  ok(r0.lanes && r0.lanesActive && !r0.help && r0.fin===R && r0.user===M, '🤝 teamwork on by default, Render does final renders, 🙋 off (' + JSON.stringify(r0) + ')');
+  ok(r0.lanes && r0.lanesActive && !r0.active, '🤝 teamwork on by default, no split routing (' + JSON.stringify(r0) + ')');
   await page.evaluate(() => setSheet()); await page.waitForTimeout(1500); const st0 = await page.evaluate(() => { const x = {help:!!document.querySelector('#stHelp'), helpOn:(document.querySelector('#stHelp .on') || {}).textContent, txt:document.querySelector('.sheet, #sheet') ? document.querySelector('.sheet, #sheet').textContent : document.body.textContent}; closeSheet(); return {help:x.help, helpOn:x.helpOn, team:/🤝 Teamwork/.test(x.txt), sync:/1 difference/.test(x.txt) && /ExtraOnRender/.test(x.txt)}; });
-  ok(st0.help && st0.helpOn==='Off' && st0.team && st0.sync, '⚙ shows 🤝 Teamwork, 🙋 Help (Off) and 🔁 the one node only Render has (' + JSON.stringify(st0) + ')');
+  ok(!st0.help && st0.team && st0.sync, '⚙ shows 🤝 Teamwork and 🔁 the one node only Render has, no 🙋 Help (' + JSON.stringify(st0) + ')');
   const u0 = await mk('Mia walks in'); reset(); await done(u0, M, 'u0.mp4'); const v0 = await mk('Mia sits'); reset(); await done(v0, M, 'v0.mp4'); await settle();
 
-  // 1. 🙋 off: Render busy, Main idle → a final step still waits on Render
+  // 1. every job goes to the less busy PC: Render busy → a final step goes to the idle Main; ⇄ an idle Main takes one waiting on Render
   reset(); await settle(); Q[R].run = [[900, 'x']]; Q[R].pend = [[901, 'y'], [902, 'z']]; await syncQ();
-  const g1 = await g(v0, u0); ok((await T(g1)).pc===R, '🙋 off: a final step waits on the busy Render, not the idle Main (' + (await T(g1)).pc + ')');
-  // 🙋 on (from ⚙): the same final step goes to the idle Main
-  await page.evaluate(() => { setSheet(); document.querySelector('#stHelp [data-h="1"]').click(); closeSheet(); });
-  ok((await page.evaluate(() => REEL.E().roles())).help, '🙋 On in ⚙ turns Help on');
-  reset(); await settle(); Q[R].run = [[900, 'x']]; Q[R].pend = [[901, 'y'], [902, 'z']]; await syncQ();
-  const g2 = await g(v0, u0); ok((await T(g2)).pc===M, '🙋 on: a final step goes to the idle Main while Render is busy (' + (await T(g2)).pc + ')');
-  // ⇄ an idle Main takes a final step waiting on Render only with 🙋 on
-  reset(); await settle(); Q[R].run = [[910, 'busy']]; await syncQ(); await page.evaluate(() => REEL.E().setRoles({help:false}));
-  const g3 = await g(v0, u0), g4 = await g(v0, u0); await page.evaluate(() => REEL.E().setRoles({help:true})); await rebal();
-  ok((await T(g3)).pc===M || (await T(g4)).pc===M, '🙋 on: ⇄ the idle Main takes a final step waiting on Render (' + line(R) + ' | ' + line(M) + ')');
-  // with one of her shots on Main, Main doesn't take final steps even with 🙋 on
-  reset(); await settle(); const s1 = await mk('Mia dances'); start(M); await syncQ(); Q[R].run = [[930, 'busy']]; Q[R].pend = [[931, 'y'], [932, 'z']]; await syncQ();
-  const g5 = await g(v0, u0); ok((await T(s1)).pc===M && (await T(g5)).pc===R, '🙋 on but Main is on her shot: the final step goes to Render (' + (await T(g5)).pc + ')');
-
-  // 1b. (Jordan 2026-12-01: Help went off with no shot of hers) a render already on Main from BEFORE Help went on doesn't turn it off
-  reset(); await settle(); await page.evaluate(() => REEL.E().setRoles({help:false})); const old = await mk('Mia waits'); await syncQ();
-  await new Promise(r => setTimeout(r, 20)); await page.evaluate(() => REEL.E().setRoles({help:true})); Q[R].run = [[930, 'busy']]; Q[R].pend = [[931, 'y'], [932, 'z']]; await syncQ();
-  const o1 = await g(v0, u0); await syncQ(); const o2 = await g(v0, u0); await syncQ(); await sweepAll(); await syncQ();
-  const ro = await page.evaluate(() => REEL.E().roles());
-  ok(ro.help && (await T(old)).pc===M, '🙋 stays on: a render that was already on Main before Help went on is not a new shot (' + JSON.stringify({help:ro.help, M:line(M), o:[(await T(o1)).pc, (await T(o2)).pc]}) + ')');
-  await eng.evaluate(id => { const t = H3.S.takes.find(x => x.id===id); if(t) t.state = 'done'; }, old);
-  // 2. a new shot while Main helps: Main keeps the step it's on, does her shot next, the waiting final steps go to Render, 🙋 turns itself off
-  reset(); await settle(); Q[R].run = [[940, 'busy']]; Q[R].pend = [[941, 'y'], [942, 'z'], [943, 'w']]; await syncQ();
-  const h1 = await g(v0, u0); start(M); await syncQ(); const h2 = await g(v0, u0); await syncQ();
-  ok((await T(h1)).pc===M && (await T(h2)).pc===M, 'two final steps on the helping Main (one running, one waiting) (' + line(M) + ')');
-  const s2 = await mk('Mia jumps'); await syncQ(); ok((await T(s2)).pc===M, 'her new shot goes to Main (' + line(M) + ')');
-  await sweepAll(); await syncQ();
-  const rr = await page.evaluate(() => REEL.E().roles());
-  ok(!rr.help && rr.helpOffAt > 0 && (await T(h1)).pc===M && (await T(h2)).pc===R && (await T(s2)).pc===M, '🙋 turned itself off: Main keeps its running step and her shot, the waiting final step went to Render (' + JSON.stringify({help:rr.help, R:line(R), M:line(M)}) + ')');
-
-  // 3. Main off: on Render the final render goes first, her shot waits behind it
-  await page.evaluate(() => REEL.E().setRoles({help:false})); reset(); await settle(); await eng.evaluate(m => { H3.S.pcs.find(p => p.url===m).on = false; }, M);
-  Q[R].run = [[950, 'busy']]; await syncQ(); const f1 = await g(v0, u0), s3 = await mk('Mia waves'), f2 = await g(v0, u0); await syncQ();
-  ok((await T(s3)).pc===R, 'Main off: her shot goes to Render (' + line(R) + ')');
-  await sweepAll(); await syncQ(); const pend = Q[R].pend.map(x => x[1]), pf = id => T(id).then(t => pend.indexOf(t.pids[0]));
-  ok(await pf(s3) > await pf(f1) && await pf(s3) > await pf(f2), 'Main off: her shot now waits behind both final steps on Render (' + line(R) + ')');
+  const g1 = await g(v0, u0); ok((await T(g1)).pc===M, 'Render busy: a final step goes to the idle Main (' + (await T(g1)).pc + ')');
+  reset(); await settle(); Q[R].run = [[910, 'busy']]; Q[M].run = [[911, 'busy']]; await syncQ();
+  const g3 = await g(v0, u0), g4 = await g(v0, u0); Q[M].run = []; await syncQ(); await rebal();
+  ok((await T(g3)).pc===M || (await T(g4)).pc===M, '⇄ the idle Main takes a final step waiting on Render (' + line(R) + ' | ' + line(M) + ')');
+  // 3. one PC off: the other does everything
+  reset(); await settle(); await eng.evaluate(m => { H3.S.pcs.find(p => p.url===m).on = false; }, M);
+  const f1 = await g(v0, u0), s3 = await mk('Mia waves'); ok((await T(f1)).pc===R && (await T(s3)).pc===R, 'Main off: final step and shot both on Render (' + line(R) + ')');
   await eng.evaluate(m => { H3.S.pcs.find(p => p.url===m).on = true; }, M);
-  // Render off: on Main her shots go first, the final render waits
-  reset(); await settle(); await eng.evaluate(r => { H3.S.pcs.find(p => p.url===r).on = false; }, R);
-  Q[M].run = [[960, 'busy']]; await syncQ(); const f3 = await g(v0, u0), s4 = await mk('Mia hops'); await syncQ();
-  ok((await T(f3)).pc===M && (await T(s4)).pc===M, 'Render off: the final step and her shot both on Main (' + line(M) + ')');
-  await sweepAll(); await syncQ(); const pm = Q[M].pend.map(x => x[1]);
-  ok(pm.indexOf((await T(s4)).pids[0]) < pm.indexOf((await T(f3)).pids[0]), 'Render off: her shot goes ahead of the final step on Main (' + line(M) + ')');
-  await eng.evaluate(r => { H3.S.pcs.find(p => p.url===r).on = true; }, R);
 
   // 4. 🔧 a send forced to one PC, a quiet restart through the agent, the same-setup check
   reset(); await settle(); await page.evaluate(m => REEL.E().force(m), M); const f4 = await g(v0, u0); await page.evaluate(() => REEL.E().force(''));
