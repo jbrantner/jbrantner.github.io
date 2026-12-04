@@ -3331,6 +3331,9 @@ function aheadSecs(t){ const mine = t.pieces.filter(p => p.state==='queued' || p
 function busySecs(url){ // what's ahead on that PC: our own pieces by their estimates, anything else ~5 min each
   let ours = 0, ids = new Set();
   for(const t of S.takes) if(t.pc===url) for(const pc of t.pieces) if(pc.pid && (pc.state==='queued' || pc.state==='running')){ ours += pc.est || 300; ids.add(pc.pid); }
+  // (Jordan 2026-12-04: "Why is main not helping with these renders?" four ⬆ Upscale versions sent one after another all went to Render) a ✨
+  // pass in its up stage has no pieces in a line: it counts too, from the moment it's sent (before it's even queued)
+  for(const t of S.takes) if(t.pc===url && t.state==='working' && t.up && t.upStage && t.upStage!=='done' && !(t.upPid && ids.has(t.upPid))){ ours += estSecs(t, url); if(t.upPid) ids.add(t.upPid); }
   const q = pcOf(url).queue || {}, other = [...(q.queue_running || []), ...(q.queue_pending || [])].filter(x => !ids.has(x[1])).length;
   return ours + other * 300;
 }
@@ -3379,7 +3382,7 @@ function movable(t, from, run, pend){
 // finished ✨ can go: the other PC reads that ✨'s saved ending from its folder through Dropbox (once it sees that ✨'s video there)
 function movableUp(t, from, run, pend){
   if(t.pc!==from || t.state!=='working' || !t.up || t.upStage!=='queued' || !t.upPid || run.has(t.upPid) || !pend.includes(t.upPid) || t.noMove || MOVE_NOW.has(t.id)) return false;
-  if(lanesOn() && t.up.chain) return false; // 🤝 (Jordan 2026-12-01: "upscales are supposed to only go on 1 computer start to finish") a ✨ chain never changes PC (only 🔌 a PC gone 4 min hands it over)
+  if(teamRun() && t.up.chain && (+t.up.chain.idx || 0) > 0) return false; // (2026-12-04: the first ✨ of a chain carries on from a video, not a saved ending, so it can still go to a helping PC) // 🤝 (Jordan 2026-12-01: "upscales are supposed to only go on 1 computer start to finish") a ✨ chain never changes PC (only 🔌 a PC gone 4 min hands it over)
   const ch = t.up.chain, pv = ch && ch.prev && S.takes.find(x => x.id===ch.prev); if(ch && ch.prev && !(pv && pv.state==='done' && pv.final && !pv.upErr)) return false;
   return !S.takes.some(o => o!==t && o.up && o.up.chain && o.up.chain.prev===t.id && o.upStage && o.upStage!=='start'); }
 async function moveUp(t, to, why){ const from = t.pc, fl = t.smoothed || t.final, oi = (pcOf(to) || {}).oi;
@@ -3409,7 +3412,7 @@ async function rebalance(){
         for(const t of S.takes){ const up = movableUp(t, from, run, order); if(!(up || movable(t, from, run, order)) || (lanesOn() && u!==(finJob(t) ? finUrl() : userUrl()) && !(finJob(t) && u===userUrl() && helpOn() && !userBusy(u)) && !(!finJob(t) && u===finUrl() && !finBusy())) || ((!t.combo || t.combo.seam) ? canRun(u, t) : wildBlock(u, t))) continue; // (a plain ⛓ join only needs Concatenate Video: moveTake checks it)
           const at = up ? order.indexOf(t.upPid) : Math.min(...t.pieces.map(x => order.indexOf(x.pid)));
           const ahead = [...run].reduce((s, id) => s + runLeft(id, est(id)), 0) + order.slice(0, at).reduce((s, id) => s + est(id), 0);
-          if(estSecs(t, u) >= ahead + estSecs(t, from)) continue; // it would still finish sooner where it is
+          if(!teamRun() && estSecs(t, u) >= ahead + estSecs(t, from)) continue; // it would still finish sooner where it is (🤝 on: an idle PC always takes it)
           if(!best || at > best.at) best = {t, at, from, up}; } }
       if(best && await (best.up ? moveUp(best.t, u) : moveTake(best.t, u))){ moved++; Q[u] = {queue_running:[[0, 'moved']], queue_pending:[]}; } }
   }catch(e){ console.warn(e); }
@@ -3438,7 +3441,12 @@ const ROLES_OFF = (() => { try{ return localStorage.getItem('reel_split')!=='1';
 // switched on once for everyone (S.teamV); the ⚙ switch can still turn them off. Render always puts final renders first; Main does her shots
 // and only helps with final renders while its 🙋 Help switch (S.help) is on.
 const teamInit = () => { if(ENGINE && !S.teamV){ S.teamV = 1; S.lanes = true; } };
-const lanesOn = () => { teamInit(); return ENGINE && S.lanes===true && S.pcs.length===2 && !testPc() && !S.pcs.some(p => p.wild); };
+// (Jordan 2026-12-04: "Maybe we need to gut the whole final render pass and just go back to whatever machine is available that's the one
+// that takes an idle job") the final-render / shots split is gone: every job goes to the less busy PC and an idle PC takes the next waiting
+// one. teamRun() is only the ⚙ 🤝 switch for ▶ Run it all's way of working (both PCs smooth, ✨ chain, seams alongside); a ✨ chain's later
+// clips still stay on the PC that made the clip before (they read its saved ending). The old split code stays (lanesOn() = false).
+const teamRun = () => { teamInit(); return ENGINE && S.lanes===true && S.pcs.length===2 && !testPc() && !S.pcs.some(p => p.wild); };
+const lanesOn = () => false;
 // 🙋 Main helps with final renders (her page: "Has a Help on/off switch whether it should help with final renders or not. If it's turned on
 // while it's rendering it finishes the render and then helps. If it's turned off during a final render it finishes the final render and then
 // starts on its regular job or goes idle"): on, a final step can go to whichever PC is less busy while Main has none of her shots to do
@@ -7460,7 +7468,7 @@ if(ENGINE){
       const L = LIVE[id] || {}, pct = kind==='up' ? (L.max ? Math.round(100 * L.v / L.max) : 0) : Math.round(progress(t) * 100);
       o.job = {take:t.id, kind, t0:L.t0 || 0, pct:Math.max(0, Math.min(100, pct)), left:(() => { try{ return timeLeft(t); }catch(e){ return null; } })(), step:(() => { try{ return H3.stepOf(t); }catch(e){ return ''; } })()}; return o; }),
     // 🏭 Split the work (Jordan 2026-11-30): on = final passes on the finishing PC, her renders on the other; fin = the finishing PC's url
-    roles:() => { const a = !!lanesOn(); return {off:ROLES_OFF, on:!ROLES_OFF && S.roles!==false, active:!!rolesOn(), fin:finUrl(), user:userUrl(), lanes:S.lanes===true, lanesActive:a, help:S.help===true, helpOffAt:+S.helpOffAt || 0, helpWhy:S.helpWhy || ''}; },
+    roles:() => { const a = !!teamRun(); return {off:ROLES_OFF, on:!ROLES_OFF && S.roles!==false, active:!!rolesOn(), fin:finUrl(), user:userUrl(), lanes:S.lanes===true, lanesActive:a, help:S.help===true, helpOffAt:+S.helpOffAt || 0, helpWhy:S.helpWhy || ''}; },
     setRoles:o => { o = o || {}; teamInit(); if(o.on!=null) S.roles = !!o.on; if(o.lanes!=null) S.lanes = !!o.lanes; if(o.help!=null){ S.help = !!o.help; if(S.help){ S.helpOffAt = 0; S.helpAt = Date.now(); S.helpWhy = ''; } } if(o.fin && S.pcs.some(p => p.url===o.fin)) S.finPc = o.fin; save(); setTimeout(() => roleSweep(true).catch(() => {}), 0); return true; },
     // 🔧 the PC the next send goes to ('' = the usual pick), for Reel's failure steps
     force:u => { FORCE_PC = u && S.pcs.some(p => p.url===u) ? u : ''; return FORCE_PC; },
