@@ -37,6 +37,12 @@ function fix(s) {
   b.bank = s.bank == null ? null : c(s.bank); b.bankAt = typeof s.bankAt === 'string' ? s.bankAt : null;
   if (s.pay && ISO.test(s.pay.next)) b.pay = Object.assign({}, s.pay, { next: s.pay.next, every: +s.pay.every === 7 ? 7 : 14 });
   b.bills = (Array.isArray(s.bills) ? s.bills : []).filter(x => x && x.id).map(x => Object.assign({}, x, { id: String(x.id), name: String(x.name || 'Bill').slice(0, 40), amt: c(x.amt), due: x.due >= 1 && x.due <= 31 ? Math.round(x.due) : 1, until: /^\d{4}-\d\d$/.test(x.until) ? x.until : null, from: /^\d{4}-\d\d$/.test(x.from) ? x.from : null }));
+  // later: a bill with no start date yet. It shows under "Starts later" and counts nowhere until it gets a first month.
+  b.bills.forEach(x => { x.later = !!x.later && !x.from; });
+  // One-time adds, so a bill deleted later doesn't come back.
+  b.added = Array.isArray(s.added) ? s.added.map(String) : [];
+  if (!b.added.includes('loan')) { b.added.push('loan');
+    if (!b.bills.some(x => x.id === 'b_loan')) b.bills.push({ id: 'b_loan', name: 'Student loan', amt: 9800, due: 1, until: null, from: null, later: true }); }
   b.once = (Array.isArray(s.once) ? s.once : []).filter(x => x && x.id && ISO.test(x.date)).map(x => ({ id: String(x.id), name: String(x.name || 'Bill').slice(0, 40), amt: c(x.amt), date: x.date }));
   // first time on v2: the old cushion becomes a category, so that money stays put
   b.cats = Array.isArray(s.cats) ? s.cats.filter(x => x && x.id).map(x => ({ id: String(x.id), name: String(x.name || 'Category').slice(0, 30), amt: c(x.amt) }))
@@ -60,7 +66,7 @@ function period() {
   const ev = state.pay.every, early = state.landed === end;   // a paycheck that landed early moves you into the next period now
   return { start: isoAdd(end, -ev), end: early ? isoAdd(end, ev) : end, payday: end, early, every: ev };
 }
-const activeIn = (b, mk) => (!b.until || mk <= b.until) && (!b.from || mk >= b.from);
+const activeIn = (b, mk) => !b.later && (!b.until || mk <= b.until) && (!b.from || mk >= b.from);
 function occ(from, to) {   // every bill dated from `from` up to (not including) `to`
   const out = [], f = new Date(from + 'T12:00');
   for (let k = 0; k < 3; k++) {
@@ -149,6 +155,9 @@ function billsAll() {
       s = e;
     }
   }
+  const W = state.bills.filter(b => b.later);
+  if (W.length) h += `<div class="pp-sec pp-sec-home"><h3 class="pp-h2">Starts later <small class="pc-hs">not counted yet</small></h3></div><div class="pp-panel pc-list">`
+    + W.map(b => `<div class="pc-li"><button class="grow link pc-catb" data-act="editbill" data-id="${b.id}"><b>${esc(b.name)}</b><small>Tap to set the first month</small></button><span class="num">${m(b.amt)}</span></div>`).join('') + `</div>`;
   return h + `<button class="pp-big alt pp-add" data-act="newbill">＋ Add a bill</button>`;
 }
 
@@ -408,7 +417,7 @@ function billGo() {
     const o = billEdit && state.once.find(x => x.id === billEdit.id); if (o) Object.assign(o, { name, amt, date }); else state.once.push({ id: uid(), name, amt, date }); }
   else { const due = Math.round(+$('billDue').value); if (!(due >= 1 && due <= 31)) return $('billErr').textContent = 'Due day is 1 to 31';
     const until = $('billUntil').value || null, from = $('billFrom').value || null, b = billEdit && state.bills.find(x => x.id === billEdit.id);
-    if (b) Object.assign(b, { name, amt, due, until, from }); else state.bills.push({ id: uid(), name, amt, due, until, from }); }
+    if (b) Object.assign(b, { name, amt, due, until, from, later: !!b.later && !from }); else state.bills.push({ id: uid(), name, amt, due, until, from }); }
   save(); hideAsk(); render();
 }
 function billDel() {
