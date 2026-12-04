@@ -3285,7 +3285,7 @@ function canRun0(url, job){
   const m = resolveModel(oi, job.model, job.turbo); if(!m) return 'has no ' + (job.turbo ? 'Turbo' : 'Regular') + ' file for ' + famLabel(job.model);
   if(!clipOf(oi) || !vaeOf(oi) || !avaeOf(oi)) return 'is missing the MiniMax H3 text encoder or VAEs';
   { const have = combo(oi, 'LoraLoaderModelOnly', 'lora_name'), miss = lorasOf(job).find(l => !have.includes(l.name)); if(miss) return 'doesn\'t have the LoRA ' + bn(miss.name); }
-  if(job.fin && finAble(job.model) && !(finOf2(oi, job) && oi.SplitSigmas && oi.DisableNoise)) return job.fin.u ? "can't finish on Ultima (no Ultima file)" : job.fin.t ? "can't finish on TriPRISM (no TriPRISM file)" : "can't finish on PIKA (no PRISM PIKA file)";
+  if(finOk(job) && !(finOf2(oi, job) && oi.SplitSigmas && oi.DisableNoise)) return job.fin.m ? "can't finish on " + finName(job) + ' (no ' + finName(job) + ' file)' : job.fin.u ? "can't finish on Ultima (no Ultima file)" : job.fin.t ? "can't finish on TriPRISM (no TriPRISM file)" : "can't finish on PIKA (no PRISM PIKA file)";
   if(job.neg && !nagOn(oi) && nagAny()) return "doesn't have the 🚫 Keep out node (ComfyUI-NAG-MiniMaxH3)";
   if(job.up){ const why = regenMissing(oi, job); if(why) return "can't regenerate bigger (" + why + ')'; }
   if(job.sm && !(oi['Video Slice'] && oi.GetVideoComponents && oi.ImageFromBatch && oi.MiniMaxH3AddGuide && oi.LoadVideo)) return "can't smooth a video (update ComfyUI)";
@@ -3609,7 +3609,7 @@ function pieceGraph(t, i, oi, names, X){ // X (🧵 seams in one job): {add, g, 
   if(M.lora) model = [add('LoraLoaderModelOnly', {model, lora_name:M.lora, strength_model:1}), 0];
   // 🏁 Finish only (Jordan 2026-11-25: "an option where LoRAs apply to the first model, the second model, or both"): l.fin2 stays off the
   // first model when a finisher runs (with no finisher there is only one model, so it goes on that one)
-  const fin2On = !!(t.fin && finAble(t.model) && finOf2(oi, t) && oi.SplitSigmas && oi.DisableNoise);
+  const fin2On = !!(finOk(t) && finOf2(oi, t) && oi.SplitSigmas && oi.DisableNoise);
   const LS = allLoras(oi, t).filter(l => !(fin2On && l.fin2)); // ✨ Quality boost rides along here
   // ⏱ a LoRA with its own start/stop (Jordan 2026-11-27: "a Lora at the first part of minimax to help with movement and the last half to
   // help with style and look") is held back here and put on only for the steps inside its window (timedRun below)
@@ -3824,25 +3824,26 @@ function pieceGraph(t, i, oi, names, X){ // X (🧵 seams in one job): {add, g, 
     out = add('SamplerCustomAdvanced', {noise:[add('RandomNoise', {noise_seed:seed}), 0], guider:[guider, 0], sampler:[add('KSamplerSelect', {sampler_name:'lcm'}), 0], sigmas:[add('ManualSigmas', {sigmas:SWAP_SIGMAS}), 0], latent_image:lat0});
   } else if(TL.length || (fin2On && allLoras(oi, Object.assign({}, t, {model:famKey(finOf2(oi, t)), turbo:false})).some(l => !l.first && loraTimed(l)))){ out = timedRun(); // ⏱ LoRAs with a start/stop
   } else { const sig = add('BasicScheduler', {model, scheduler:'simple', steps, denoise:den});
-  if(t.fin && finAble(t.model) && finOf2(oi, t) && oi.SplitSigmas && oi.DisableNoise){ // 🔀 first model for the motion, PIKA for the last steps
+  if(fin2On){ // 🔀 first model for the motion, PIKA for the last steps
     // (Jordan 2026-11-18: "does it do anything weird if pika is using 20 steps"): PIKA used to finish on the first model's 20-step schedule,
     // 10 steps for a stretch it normally covers in 4, with vanilla's stronger ✨ boost LoRAs. Now each model runs its own schedule and they
     // meet at the same point: PIKA does the tail of its own 8 steps, the first model the head of its own steps (finPlan), PIKA gets PIKA's boost mix
     // (Jordan 2026-11-20: a 🎨 Change it / redo at a strength ran PIKA 10 of 20 "when it should be 4/8"): a redo now uses the same plan. The
     // first model starts lower on its own schedule (strength = how far down it starts) and still hands over at PIKA's j of 8; a strength
     // below the handover leaves the first model out and PIKA starts from that point on its own 8 steps
-    const P = finPlan(t, steps), smp = [add('KSamplerSelect', {sampler_name:'res_multistep'}), 0], st = den >= 0.995 ? 0 : Math.round(P.s1 * (1 - den));
-    const pk = finOf2(oi, t); let m2 = [add('UNETLoader', {unet_name:pk, weight_dtype:'default'}), 0];
+    const pk = finOf2(oi, t), N2 = finSteps(pk), P = finPlan(t, steps, N2), smp = [add('KSamplerSelect', {sampler_name:'res_multistep'}), 0], st = den >= 0.995 ? 0 : Math.round(P.s1 * (1 - den));
+    let m2 = [add('UNETLoader', {unet_name:pk, weight_dtype:'default'}), 0];
     // 🎯 Vanilla half only (Jordan 2026-11-22: "a Lora only effects Minimax vanilla's half of the process"): l.first stays off the finisher
     for(const l of allLoras(oi, Object.assign({}, t, {model:famKey(pk), turbo:false})).filter(l => !l.first)) m2 = [add('LoraLoaderModelOnly', {model:m2, lora_name:l.name, strength_model:+l.str}), 0];
-    const p8 = [add('BasicScheduler', {model:m2, scheduler:'simple', steps:PIKA_STEPS, denoise:1}), 0];
+    const p8 = [add('BasicScheduler', {model:m2, scheduler:'simple', steps:N2, denoise:1}), 0];
+    const nm = (id, v) => { if(t.fin.m && g[id]) (g[id]._meta = g[id]._meta || {}).stg = v; return id; }; // (🔀 duo: name both stages, the finisher may be MiniMax)
     if(st < P.k){
       const sp = add('SplitSigmas', {sigmas:[add('BasicScheduler', {model, scheduler:'simple', steps:P.s1, denoise:1}), 0], step:P.k});
       const head = st > 0 ? [add('SplitSigmas', {sigmas:[sp, 0], step:st}), 1] : [sp, 0];
-      const a1 = add('SamplerCustomAdvanced', {noise:[add('RandomNoise', {noise_seed:seed}), 0], guider:[guider, 0], sampler:smp, sigmas:head, latent_image:lat0});
-      out = add('SamplerCustomAdvanced', {noise:[add('DisableNoise', {}), 0], guider:[guiderOf(add, oi, t, m2, cond, clip), 0], sampler:smp, sigmas:[add('SplitSigmas', {sigmas:p8, step:P.j}), 1], latent_image:[a1, 0]});
-    } else { const jj = Math.max(P.j, Math.min(PIKA_STEPS - 1, Math.round(PIKA_STEPS * (1 - den))));
-      out = add('SamplerCustomAdvanced', {noise:[add('RandomNoise', {noise_seed:seed}), 0], guider:[guiderOf(add, oi, t, m2, cond, clip), 0], sampler:smp, sigmas:[add('SplitSigmas', {sigmas:p8, step:jj}), 1], latent_image:lat0}); }
+      const a1 = nm(add('SamplerCustomAdvanced', {noise:[add('RandomNoise', {noise_seed:seed}), 0], guider:[guider, 0], sampler:smp, sigmas:head, latent_image:lat0}), 'first model');
+      out = nm(add('SamplerCustomAdvanced', {noise:[add('DisableNoise', {}), 0], guider:[guiderOf(add, oi, t, m2, cond, clip), 0], sampler:smp, sigmas:[add('SplitSigmas', {sigmas:p8, step:P.j}), 1], latent_image:[a1, 0]}), finLab(pk));
+    } else { const jj = Math.max(P.j, Math.min(N2 - 1, Math.round(N2 * (1 - den))));
+      out = nm(add('SamplerCustomAdvanced', {noise:[add('RandomNoise', {noise_seed:seed}), 0], guider:[guiderOf(add, oi, t, m2, cond, clip), 0], sampler:smp, sigmas:[add('SplitSigmas', {sigmas:p8, step:jj}), 1], latent_image:lat0}), finLab(pk)); }
   } else { const u = ULT(t.model), tr = TRI(t.model), b57 = tr && (combo(oi, 'BasicScheduler', 'scheduler') || []).includes('beta57'), sg = u || tr ? [add('BasicScheduler', {model, scheduler:b57 ? 'beta57' : 'beta', steps, denoise:den}), 0] : [sig, 0]; // Ultima: the creator's er_sde / beta; TriPRISM: lcm / beta57
     out = add('SamplerCustomAdvanced', {noise:[add('RandomNoise', {noise_seed:seed}), 0], guider:[guider, 0], sampler:[add('KSamplerSelect', {sampler_name:u ? 'er_sde' : tr ? 'lcm' : 'res_multistep'}), 0], sigmas:sg, latent_image:lat0}); } }
   function timedRun(){ // ⏱ the steps cut where a timed LoRA comes on or goes off; each stretch samples with the LoRAs that are on there
@@ -3860,15 +3861,15 @@ function pieceGraph(t, i, oi, names, X){ // X (🧵 seams in one job): {add, g, 
       return o; };
     const mk1 = on => { if(!on.length) return model; let m = mPre; for(const l of on) m = [add('LoraLoaderModelOnly', {model:m, lora_name:l.name, strength_model:+l.str}), 0]; for(const f of ctlOn) m = f(m); return m; };
     const noise = [add('RandomNoise', {noise_seed:seed}), 0];
-    if(fin2On){ const P = finPlan(t, steps), smp = [add('KSamplerSelect', {sampler_name:'res_multistep'}), 0], st = den >= 0.995 ? 0 : Math.round(P.s1 * (1 - den)), pk = finOf2(oi, t), FL = finLab(pk);
+    if(fin2On){ const pk = finOf2(oi, t), N2 = finSteps(pk), P = finPlan(t, steps, N2), smp = [add('KSamplerSelect', {sampler_name:'res_multistep'}), 0], st = den >= 0.995 ? 0 : Math.round(P.s1 * (1 - den)), FL = finLab(pk);
       const L2 = allLoras(oi, Object.assign({}, t, {model:famKey(pk), turbo:false})).filter(l => !l.first);
       let m2b = [add('UNETLoader', {unet_name:pk, weight_dtype:'default'}), 0]; for(const l of L2) if(!loraTimed(l)) m2b = [add('LoraLoaderModelOnly', {model:m2b, lora_name:l.name, strength_model:+l.str}), 0];
       const mk2 = on => { let m = m2b; for(const l of on) m = [add('LoraLoaderModelOnly', {model:m, lora_name:l.name, strength_model:+l.str}), 0]; return m; };
-      const p8 = [add('BasicScheduler', {model:m2b, scheduler:'simple', steps:PIKA_STEPS, denoise:1}), 0], T2 = L2.filter(loraTimed), h = P.j / PIKA_STEPS;
+      const p8 = [add('BasicScheduler', {model:m2b, scheduler:'simple', steps:N2, denoise:1}), 0], T2 = L2.filter(loraTimed), h = P.j / N2;
       if(st < P.k){ const a1 = segs([add('BasicScheduler', {model, scheduler:'simple', steps:P.s1, denoise:1}), 0], P.s1, st, P.k, TL, mk1, noise, lat0, smp, 'first model', 0, h);
-        return segs(p8, PIKA_STEPS, P.j, PIKA_STEPS, T2, mk2, [add('DisableNoise', {}), 0], a1, smp, FL, h, 1)[0]; }
-      const jj = Math.max(P.j, Math.min(PIKA_STEPS - 1, Math.round(PIKA_STEPS * (1 - den))));
-      return segs(p8, PIKA_STEPS, jj, PIKA_STEPS, T2, mk2, noise, lat0, smp, FL, 0, 1)[0]; }
+        return segs(p8, N2, P.j, N2, T2, mk2, [add('DisableNoise', {}), 0], a1, smp, FL, h, 1)[0]; }
+      const jj = Math.max(P.j, Math.min(N2 - 1, Math.round(N2 * (1 - den))));
+      return segs(p8, N2, jj, N2, T2, mk2, noise, lat0, smp, FL, 0, 1)[0]; }
     // one model: a redo at a strength runs the tail of the longer schedule BasicScheduler would have cut it from, so the windows stay where they are
     const u = ULT(t.model), tr = TRI(t.model), b57 = tr && (combo(oi, 'BasicScheduler', 'scheduler') || []).includes('beta57'), N = den >= 0.995 ? steps : Math.max(steps, Math.floor(steps / den)), smp = [add('KSamplerSelect', {sampler_name:u ? 'er_sde' : tr ? 'lcm' : 'res_multistep'}), 0];
     return segs([add('BasicScheduler', {model, scheduler:u || tr ? (b57 ? 'beta57' : 'beta') : 'simple', steps:N, denoise:1}), 0], N, N - steps, N, TL, mk1, noise, lat0, smp, '', 0, 1)[0]; }
@@ -4185,29 +4186,35 @@ const ultOf = oi => combo(oi, 'UNETLoader', 'unet_name').filter(x => ULT(x)).sor
 // 🔀 Finish on TriPRISM (Reel, Jordan 2026-11-27: "a minimax + triprism option"): t.fin.t = TriPRISM samples the tail on the same 8-step
 // grid with res_multistep (TriPRISM 8 res_multistep held up in the Render A/B), no boost LoRAs (its realism slider is baked in)
 const triOf = oi => combo(oi, 'UNETLoader', 'unet_name').find(x => TRI(x)) || '';
-const finOf2 = (oi, t) => t && t.fin && t.fin.u ? ultOf(oi) : t && t.fin && t.fin.t ? triOf(oi) : pikaOf(oi);
-const finName = t => t && t.fin && t.fin.u ? 'Ultima' : t && t.fin && t.fin.t ? 'TriPRISM' : 'PIKA';
+// 🔀 Duo checkpoints (Reel, Jordan 2026-12-04: "triprism into h3 ref … just specifying the starting and ending model and the percent"):
+// t.fin.m = the family that finishes, any of them (H3 Reference, PRISM PIKA, TriPRISM), after any other first model. Each runs its own
+// native schedule (finSteps: 8 for the turbo-baked ones, 20 for vanilla) and they meet at the same noise level, as the PIKA finish does
+const finOf2 = (oi, t) => t && t.fin && t.fin.m ? ((resolveModel(oi, t.fin.m, false) || {}).unet || '') : t && t.fin && t.fin.u ? ultOf(oi) : t && t.fin && t.fin.t ? triOf(oi) : pikaOf(oi);
+const finName = t => t && t.fin && t.fin.m ? finLab(t.fin.m) : t && t.fin && t.fin.u ? 'Ultima' : t && t.fin && t.fin.t ? 'TriPRISM' : 'PIKA';
+const finOk = t => !!(t && t.fin && (t.fin.m ? normKey(t.fin.m)!==normKey(t.model || '') : finAble(t.model)));
+const finSteps = pk => /prism|pika|singularity|ultima/i.test(bn(pk || '')) ? PIKA_STEPS : 20;
 // which part of a job is running (Jordan 2026-11-19: "step 3/3 … shouldn't it be step 3/10?"): ComfyUI counts steps per sampler, so a
 // 🔀 Finish on PIKA take shows the first model's steps, then PIKA's, then the tiles of the decode. Each is named on the line now
 // ⏱ a LoRA's own start/stop: tw = [start, stop] as fractions of the whole run (on both models' steps when a finisher runs)
 const loraTimed = l => !!(l && Array.isArray(l.tw) && (+l.tw[0] > 0.001 || +l.tw[1] < 0.999));
 const twOf = v => Array.isArray(v) && v.length===2 && +v[1] > +v[0] && (+v[0] > 0.001 || +v[1] < 0.999) ? [Math.max(0, +v[0]), Math.min(1, +v[1])] : null;
-const finLab = pk => ULT(pk) ? 'Ultima' : TRI(pk) ? 'TriPRISM' : 'PIKA';
+const finLab = pk => ULT(pk) ? 'Ultima' : TRI(pk) ? 'TriPRISM' : /prism|pika|singularity/i.test(pk || '') ? 'PIKA' : 'MiniMax';
 const stageFracs = g => { const o = {}; for(const k of Object.keys(g || {})) if(g[k]._meta && g[k]._meta.frac) o[k] = g[k]._meta.frac; return Object.keys(o).length ? o : null; };
 const stagesOf = g => { const o = {}, sa = Object.keys(g || {}).filter(k => g[k].class_type==='SamplerCustomAdvanced');
   if(sa.some(k => g[k]._meta && g[k]._meta.stg!=null)){ sa.forEach(k => { const v = (g[k]._meta || {}).stg; if(v) o[k] = v; }); for(const k of Object.keys(g || {})) if(/^VAEDecode/.test(g[k].class_type)) o[k] = 'decoding'; return o; }
   if(sa.length===2 && sa.some(k => g[(g[k].inputs.noise || [])[0]] && g[g[k].inputs.noise[0]].class_type==='DisableNoise')) { const u = Object.values(g).some(n => n.class_type==='UNETLoader' && ULT(n.inputs.unet_name)), tr = Object.values(g).some(n => n.class_type==='UNETLoader' && TRI(n.inputs.unet_name)); sa.forEach((k, i) => { o[k] = i ? (u ? 'Ultima' : tr ? 'TriPRISM' : 'PIKA') : 'first model'; }); }
   for(const k of Object.keys(g || {})) if(/^VAEDecode/.test(g[k].class_type)) o[k] = 'decoding'; return o; };
 const stepLine = (p, L, short) => { if(!L.max) return 'loading'; const st = (p.stg || {})[L.pn];
-  if(short) return ((/(part|seam) \d+\/\d+/.exec(st || '') || [''])[0].replace(/^./, c => c.toUpperCase()) + ((/(part|seam) \d+\/\d+/.test(st || '')) ? ' · ' : '')) + (st==='PIKA' || st==='Ultima' || st==='TriPRISM' ? st + ' ' : /^(PIKA|Ultima|TriPRISM) · /.test(st || '') ? st.split(' ')[0] + ' ' : st==='decoding' ? '⇣ ' : '') + L.v + '/' + L.max;
+  if(short) return ((/(part|seam) \d+\/\d+/.exec(st || '') || [''])[0].replace(/^./, c => c.toUpperCase()) + ((/(part|seam) \d+\/\d+/.test(st || '')) ? ' · ' : '')) + (st==='PIKA' || st==='Ultima' || st==='TriPRISM' || st==='MiniMax' ? st + ' ' : /^(PIKA|Ultima|TriPRISM|MiniMax) · /.test(st || '') ? st.split(' ')[0] + ' ' : st==='decoding' ? '⇣ ' : '') + L.v + '/' + L.max;
   return st==='decoding' ? 'decoding ' + L.v + ' of ' + L.max : (st ? st + ' · ' : '') + 'step ' + L.v + ' of ' + L.max; };
 const finAble = key => !/prism|pika|singularity|ultima/i.test(key || '');
 const finSplit = (t, steps) => Math.max(1, Math.min(steps - 1, Math.round(steps * (+t.fin.at || 0.5))));
 // the handover on PIKA's own 8-step grid (j of 8 on the first model), and the first model's own steps (s1, near the take's steps) picked
 // so it stops exactly there (k of s1): both models sample their own native schedule and meet at the same noise level
 const PIKA_STEPS = 8, gcd = (a, b) => b ? gcd(b, a % b) : a;
-const finPlan = (t, steps) => { const at = +((t.fin && t.fin.at) || t.finAt) || 0.5, j = Math.max(1, Math.min(PIKA_STEPS - 1, Math.round(PIKA_STEPS * at))), q = PIKA_STEPS / gcd(j, PIKA_STEPS);
-  const s1 = Math.max(q, Math.round((+steps || 20) / q) * q); return {j, s1, k:s1 * j / PIKA_STEPS, p:PIKA_STEPS - j}; };
+// N = the finisher's own steps (8 for PIKA / TriPRISM / Ultima, 20 for a vanilla H3 Reference finish)
+const finPlan = (t, steps, N) => { N = +N || PIKA_STEPS; const at = +((t.fin && t.fin.at) || t.finAt) || 0.5, j = Math.max(1, Math.min(N - 1, Math.round(N * at))), q = N / gcd(j, N);
+  const s1 = Math.max(q, Math.round((+steps || 20) / q) * q); return {j, s1, k:s1 * j / N, p:N - j, N}; };
 const regenRefsOn = (t, oi) => !!(t.up && (facesOn(t) || (t.up.refs && upRefs(t).length)) && oi.MiniMaxH3ReferenceToVideo && (t.up.unet ? upUnetOf(t, oi, true) : regenRefUnet(oi)));
 // her own pictures, then her ✨ attributes' (Jordan 2026-11-08: a Faces pass gave her green eyes, not the spiral-eyes attribute: it only sent her pictures)
 const faceRefs = (t, n) => { let r = [], at = []; try{ const I = castTake(Object.assign({}, t, {imgs:[], fill:0}), true).imgs.map(dressed); r = I.filter(x => x.cast===+n); at = I.filter(x => x.attrOf===+n); }catch(e){}
@@ -4655,12 +4662,12 @@ function snapshot0(){ // the form, frozen into a take
   const up = sm && f.smUp ? {scale:+f.smUpX || 1.5, rep:f.smUpRep || 'medium', str:f.smUpStr != null ? +f.smUpStr : 0.8, refs:upImgs.length > 0} : null;
   const ctl = !sm && f.ctl && f.ctlVid && S.media[f.ctlVid] ? {vid:f.ctlVid, str:+f.ctlStr, end:+f.ctlEnd, face:f.faceOn!==false ? faceOf(S.media[f.ctlVid]) : null} : null;
   const ctl2 = ctl && f.ctl2Vid && f.ctl2Vid!==f.ctlVid && S.media[f.ctl2Vid] ? {vid:f.ctl2Vid, str:+f.ctl2Str, end:+f.ctl2End} : null;
-  return {sm, up, upImgs, ctl, ctl2, model:f.model, turbo:f.turbo, loras:f.loras.filter(l => l.name).map(l => Object.assign({name:l.name, str:+l.str, words:(l.words || '').trim()}, l.first && f.finOn && finAble(f.model) ? {first:true} : l.fin2 && f.finOn && finAble(f.model) ? {fin2:true} : {})), boost:f.boost!==false, w, h, steps:f.steps,
+  return {sm, up, upImgs, ctl, ctl2, model:f.model, turbo:f.turbo, loras:f.loras.filter(l => l.name).map(l => Object.assign({name:l.name, str:+l.str, words:(l.words || '').trim()}, l.first && f.finOn && (finAble(f.model) || (ENGINE && f.finM)) ? {first:true} : l.fin2 && f.finOn && (finAble(f.model) || (ENGINE && f.finM)) ? {fin2:true} : {})), boost:f.boost!==false, w, h, steps:f.steps,
     fl:!sm && (f.fl && !!f.first || !!startPic(f)), first:!sm && f.fl && !contOn() ? f.first : !sm && startPic(f) ? startPic(f) : null, startPic:!sm && !(f.fl && f.first) ? startPic(f) : null, cont:contOn() ? f.first : null, ...contBits(), ...stillBits(), lastOn:!sm && f.fl && f.last && !!f.lastImg, lastImg:!sm && f.fl && f.last ? f.lastImg : null,
     imgs:R.imgs.map(r => Object.assign({id:r.id, desc:r.desc || '', keep:r.keep || ''}, r.pose ? {pose:{t:+r.pose.t || 0}} : {}, shotRefs(f).includes(r) ? {rk:shotRefs(f).indexOf(r) + 1} : {})), refOff:(() => { const o = {}; shotRefs(f).forEach((r, i) => { if(!R.imgs.includes(r)) o[i + 1] = r.desc || ''; }); return o; })(), pins:R.pins.map(r => ({id:r.id, t:+r.pose.t || 0})), mq:R.pins.length ? f.mq || '' : '', vids:R.vids.map(r => ({id:r.id, sound:!!r.sound, follow:!!r.follow, desc:r.desc || '', keep:r.keep || ''})), auds:R.auds.map(r => ({id:r.id, desc:r.desc || '', keep:r.keep || ''})), follow:R.follow.map(r => ({id:r.id})),
     blend:sm && f.smBlend && f.smBlend.vid===f.smVid ? Object.assign({}, f.smBlend, {key:uid('k')}) : null,
     back:sm && f.smBack && f.smBack.vid===f.smVid ? Object.assign({}, f.smBack, {key:uid('k')}) : null, // 🪄 Smooth track / 🔁 loop: back into the clips
-    neg:keepOut(f), negScale:+f.negScale || NAG.scale, fin:f.finOn && finAble(f.model) ? Object.assign({at:+f.finAt || 0.5}, f.finU ? {u:true} : ENGINE && f.finT ? {t:true} : {}) : null,
+    neg:keepOut(f), negScale:+f.negScale || NAG.scale, fin:f.finOn && ENGINE && f.finM && f.finM!==f.model ? {at:+f.finAt || 0.5, m:f.finM} : f.finOn && finAble(f.model) ? Object.assign({at:+f.finAt || 0.5}, f.finU ? {u:true} : ENGINE && f.finT ? {t:true} : {}) : null,
     h3:!sm && f.h3 ? h3Form(f) : null,
     styled:!sm && styledOn(f, pieces), look:sm ? null : lookSnap(), lines:lineSnap(f), descOff:JSON.parse(JSON.stringify(f.descOff || {})), shuffle:sm ? 0 : f.shuffle===2 ? 2 : f.shuffle ? 1 : 0, fill:!sm && f.fillRefs ? 1 : 0, refLate:!sm && +f.refLate > 0 ? +f.refLate : 0, rstr:sm ? null : rstrSnap(f),
     prompt:sm && !f.prompt.trim() ? SM_PROMPT : f.prompt, seconds:+f.seconds,
@@ -5055,7 +5062,7 @@ async function toSmooth(t, blend, loop, quiet, upd){
   Object.assign(f, {sm:true, smVid:id, smStart:0, smUp:true, smRefs:(t.upImgs && t.upImgs.length ? t.upImgs : t.imgs || []).map(r => r.id).filter(x => S.media[x]), smUpRefs:true,
     prompt:text===SM_PROMPT ? '' : text, seconds:Math.round(secs * 20) / 20, model:t.model, turbo:t.turbo, loras:lorasOf(t).map(l => Object.assign({}, l)), steps:t.steps || '', mp:Math.round(t.w * t.h / 1e4) / 100, pieceText:{}, descOff:JSON.parse(JSON.stringify(t.descOff || {}))});
   // (Jordan 2026-11-20: "Should smooth run pika as well though? … so we keep a consistent style"): 🪄 Smooth keeps the clip's 🔀 finish on PIKA
-  if(finAble(t.model)) Object.assign(f, {finOn:!!t.fin, finAt:t.fin && t.fin.at ? +t.fin.at : (+f.finAt || 0.5), finU:!!(t.fin && t.fin.u), finT:!!(t.fin && t.fin.t)});
+  if(finAble(t.model) || (t.fin && t.fin.m)) Object.assign(f, {finOn:!!t.fin, finAt:t.fin && t.fin.at ? +t.fin.at : (+f.finAt || 0.5), finU:!!(t.fin && t.fin.u), finT:!!(t.fin && t.fin.t), finM:t.fin && t.fin.m || ''});
   f.smSrc = t.id; f.smWH = null; f.smBlend = blend && !blend.loop ? Object.assign({}, blend, {vid:id}) : null; f.smLoopH = 0; f.smFind = null; f.smFindText = null;
   f.smBack = blend && blend.back ? {vid:id, film:blend.film, track:blend.track, bounds:blend.bounds.map(b => ({clip:b.clip, take:b.take, off:b.off, len:b.out - b.in})), loop:!!blend.loop} : null;
   // the clips' own words, each timed to where its clip sits in the blend (Jordan 2026-11-07: "it doesn't seem to be following the prompt")
@@ -5216,7 +5223,7 @@ function useAgain(t, quiet){
     dropCharRefs(f, charPicIds(S)); // 👥 (a take made while her pictures had leaked in)
     f.vids = t.vids.map(r => ({id:r.id, on:true, sound:r.sound, follow:r.follow, desc:r.desc || '', keep:r.keep || ''})); f.auds = t.auds.map(r => ({id:r.id, on:true, desc:r.desc || '', keep:r.keep || ''})).concat(t.follow.map(r => ({id:r.id, on:true, follow:true}))); }
   else f.imgs = (f.imgs || []).filter(r => r.pose || r.pin); // 🖼 another shot's ref images don't come along
-  f.finOn = !!t.fin; if(t.fin){ f.finAt = t.fin.at; f.finU = !!t.fin.u; f.finT = !!t.fin.t; }
+  f.finOn = !!t.fin; f.finM = t.fin && t.fin.m || ''; if(t.fin){ f.finAt = t.fin.at; f.finU = !!t.fin.u; f.finT = !!t.fin.t; }
   if(t.neg !== undefined){ f.negOn = !!t.neg; if(t.neg) f.neg = t.neg===KEEP_OUT ? '' : t.neg; if(t.negScale) f.negScale = +t.negScale===NAG.scale ? '' : t.negScale; }
   if(!t.sm){ f.h3 = !!t.h3; if(t.h3) Object.assign(f, {quality:t.h3.quality===true, qstyle:t.h3.qstyle || '', qtext:t.h3.qtext || '', h3Style:t.h3.style || '', h3Sound:t.h3.sound || '', h3Music:t.h3.music || ''}); }
   $('#prompt').value = f.prompt; $('#lenNum').value = f.seconds; $('#len').value = Math.min(60, f.seconds); // these boxes are only filled at start, so set them here too
@@ -5764,7 +5771,7 @@ function bareFix(f){ const bare = S.bare!==false, wild = mineK()===WK;
   set('quality', true); set('qstyle', ''); set('boost', true); set('nsfw', false); set('fillRefs', false); set('shuffle', 0);
   if(f.rstr && Object.keys(f.rstr).length){ f.rstr = {}; ch = true; } if(f.pstr){ f.pstr = 0; ch = true; }
   if(Math.abs((+f.mp || 0) - SIZES[0][0]) > 0.01) set('mp', SIZES[0][0]);
-  const R = FAM_REF(), P = FAM_PIKA(); const U = ENGINE ? '' : FAM_ULT(ENGINE), UF = ENGINE ? '' : FAM_ULT(true), T3 = ENGINE ? FAM_TRI() : ''; /* (Reel 2026-11-27: MiniMax only and TriPRISM are Reel picks; Ultima taken out of Reel at Jordan's ask) */ if(R && P){ if(f.model!==R && f.model!==P && !(U && f.model===U) && !(T3 && f.model===T3)){ f.model = R; ch = true; } if(f.model===R && ENGINE && f.vanOnly){ set('finOn', false); set('turbo', false); } else if(f.model===R){ set('finOn', true); if(!(+f.finAt >= 0.25 && +f.finAt <= 0.875)) set('finAt', 0.5); set('turbo', false); if(f.finU && !UF) set('finU', false); if(f.finT && !T3) set('finT', false); } else set('finOn', false); }
+  const R = FAM_REF(), P = FAM_PIKA(); const U = ENGINE ? '' : FAM_ULT(ENGINE), UF = ENGINE ? '' : FAM_ULT(true), T3 = ENGINE ? FAM_TRI() : ''; /* (Reel 2026-11-27: MiniMax only and TriPRISM are Reel picks; Ultima taken out of Reel at Jordan's ask) */ if(R && P){ if(f.model!==R && f.model!==P && !(U && f.model===U) && !(T3 && f.model===T3)){ f.model = R; ch = true; } if(f.model===R && ENGINE && f.vanOnly){ set('finOn', false); set('turbo', false); } else if(f.model===R){ set('finOn', true); if(!(+f.finAt >= 0.125 && +f.finAt <= 0.875)) set('finAt', 0.5); set('turbo', false); if(f.finU && !UF) set('finU', false); if(f.finT && !T3) set('finT', false); } else set('finOn', !!(ENGINE && f.finM && f.finM!==f.model && families().some(x => x.key===f.finM))); }
   { const mx = $('#finMix'); if(mx){ const show = !!(R && f.model===R && f.finOn); mx.hidden = !show; if(show){ const at = +f.finAt || 0.5, j = Math.round(8 * at), nm = f.finU && UF ? 'Ultima' : 'PIKA';
       $('#finMixR').textContent = nm + ': finish'; if(document.activeElement!==$('#finMixIn')) $('#finMixIn').value = at; /* (Jordan 2026-11-23) the filled part of the bar = vanilla's share */ $('#finMixV').textContent = 'vanilla ' + j + ' · ' + nm + ' ' + (8 - j) + ' of 8';
       $('#finMixNote').textContent = 'The filled part is vanilla\'s share. Slide left to hand over sooner: ' + nm + ' then shapes more of the motion as well as the finish.'; } } }
@@ -6659,8 +6666,8 @@ function offOver(t, o){ if(!o) return; t.descOff = Object.assign({}, t.descOff |
 // the take whose render settings a new clip copies: a ✨ / 🎯 pass (H3Nudge) runs on its own model, so go back to the take it was made from
 function setsOf(t){ for(let i = 0; i < 10 && t && ((t.redo && t.redo.nudge) || t.gradeOf); i++){ const s = deckTake(t.gradeOf || t.redo.src); if(!s) break; t = s; } return t; } // (🎨 a colour-matched copy: its source's settings)
 // 🎚 a copy of a take that had a PIKA / Ultima finish gets the vanilla ↔ finish split given now ({at, u}), not the one it was made with
-function finNow(t, f){ if(!t || !t.fin || !f) return; const at = Math.max(0.25, Math.min(0.875, Math.round(8 * (+f.at || +t.fin.at || 0.5)) / 8));
-  t.fin = Object.assign({}, t.fin, {at}); if(f.u===true && FAM_ULT(true)) t.fin.u = true; else if(f.u===false) delete t.fin.u; if(f.t===true && FAM_TRI()) t.fin.t = true; else if(f.t===false) delete t.fin.t; if(t.fin.u) delete t.fin.t; }
+function finNow(t, f){ if(!t || !t.fin || !f) return; const at = Math.max(0.125, Math.min(0.875, Math.round(8 * (+f.at || +t.fin.at || 0.5)) / 8));
+  t.fin = Object.assign({}, t.fin, {at}); if(f.m){ t.fin.m = f.m; delete t.fin.t; delete t.fin.u; return; } else if('m' in f) delete t.fin.m; if(f.u===true && FAM_ULT(true)) t.fin.u = true; else if(f.u===false) delete t.fin.u; if(f.t===true && FAM_TRI()) t.fin.t = true; else if(f.t===false) delete t.fin.t; if(t.fin.u) delete t.fin.t; }
 window.H3Redo = async o => { const src = deckTake(o.take), fl = takeFile(src);
   if(!src){ toast("That take isn't in H3 Deck on this phone"); return 0; }
   if(!fl){ toast('That take has no finished video yet'); return 0; }
@@ -6681,7 +6688,7 @@ window.H3Redo = async o => { const src = deckTake(o.take), fl = takeFile(src);
     if(src.up && src.up.crop && src.final && +src.up.scale > 1){ const d = upDims(src); t.w = d.w; t.h = d.h; }
     if(FILMT===src.id){ const fs = snapshot(); // the form below the timeline holds this take's settings, maybe changed (a new reference): use them
       Object.assign(t, {model:fs.model, turbo:fs.turbo, loras:fs.loras, steps:fs.steps, fin:fs.fin, imgs:fs.imgs, vids:fs.vids, auds:fs.auds, h3:fs.h3, ctl:src.cont ? null : fs.ctl, ctl2:src.cont ? null : fs.ctl2}); }
-    if(o.model){ t.model = o.model; t.turbo = !!o.turbo; if(!finAble(o.model) || o.van) t.fin = null; if(o.van || ULT(o.model)) t.steps = ''; else if(!t.fin && o.fin && ENGINE) t.fin = Object.assign({at:+o.fin.at || 0.5}, o.fin.u ? {u:true} : o.fin.t ? {t:true} : {}); } // Jordan 2026-11-06: pick the model for the redo in its sheet (PIKA alone has no finish stage)
+    if(o.model){ t.model = o.model; t.turbo = !!o.turbo; if((!finAble(o.model) && !(o.fin && o.fin.m)) || o.van) t.fin = null; if(o.van || ULT(o.model) || (o.fin && o.fin.m)) t.steps = ''; if(t.fin && o.fin && o.fin.m===undefined && t.fin.m) t.fin = null; if(!o.van && (!t.fin || (o.fin && o.fin.m)) && o.fin && ENGINE && (finAble(o.model) || o.fin.m)) t.fin = Object.assign({at:+o.fin.at || 0.5}, o.fin.m ? {m:o.fin.m} : o.fin.u ? {u:true} : o.fin.t ? {t:true} : {}); } // Jordan 2026-11-06: pick the model for the redo in its sheet (PIKA alone has no finish stage)
     finNow(t, o.fin);
     if(Array.isArray(o.loras)) t.loras = o.loras.map(l => ({name:l.name, str:+l.str || 1, words:l.words || ''})); // and its LoRAs (2026-11-08)
     if(o.lines){ t.lines = o.lines; loraChips(t); } // 🧩 Reel's LoRA chips
@@ -7326,7 +7333,7 @@ if(ENGINE){
   function engSets(id){ const t = deckTake(id); try{ fresh(); if(t) useBase(t); drawBare(); const f = snapshot0(); return {model:f.model, turbo:f.turbo, steps:f.steps, fin:f.fin, boost:f.boost}; }catch(e){ console.warn(e); return null; } }
   // 🎛 (Jordan 2026-11-28: "Relinking a clip, how do we select the model it's using?") a model picked in Reel's 🔗 Re-link / 🪄 blend sheet, for that
   // one send only: Reel's ⚙ model for new clips is put back right after, so it stays what Settings says
-  function engSetsM(id, m){ if(!m) return engSets(id); const K = ['model', 'finOn', 'finU', 'finT', 'vanOnly', 'steps', 'turbo'], f0 = {}, m0 = S.reelModel; K.forEach(k => f0[k] = S.f[k]);
+  function engSetsM(id, m){ if(!m) return engSets(id); const K = ['model', 'finOn', 'finU', 'finT', 'finM', 'vanOnly', 'steps', 'turbo'], f0 = {}, m0 = S.reelModel; K.forEach(k => f0[k] = S.f[k]);
     S.reelModel = m; try{ return engSets(id); }finally{ S.reelModel = m0; K.forEach(k => S.f[k] = f0[k]); } }
   // load a take's settings for a NEW render: a ✨ copy goes back to its source, and a 🪄 smoothed take's smoothing is left out (Jordan
   // 2026-11-21: an ⇿ Insert next to a smoothed clip ran 20 vanilla steps: the smoothing switched off H3 Deck's PIKA finish)
@@ -7336,12 +7343,15 @@ if(ENGINE){
   function firstOf(o){ const lastId = o && o.last && S.media[o.last] ? o.last : null;
     if(o && o.first && S.media[o.first]) Object.assign(S.f, {fl:true, first:o.first, last:!!lastId, lastOn:false, lastImg:lastId, startPic:''}); else if(o && o.first==='') Object.assign(S.f, {fl:false, first:null, last:false, lastImg:null, startPic:''}); }
   function useBase(t){ const at0 = S.f.finAt, u0 = S.f.finU, t0 = S.f.finT; useAgain(setsOf(t), true); if(S.f.sm){ S.f.sm = false; S.f.smUp = false; S.f.smLoop = false; }
-    reelPick(); if(S.f.finOn){ if(+at0) S.f.finAt = +at0; S.f.finU = false; S.f.finT = pickModel() ? pickModel().t : !!t0; } }
+    reelPick(); if(S.f.finOn){ if(+at0) S.f.finAt = +at0; S.f.finU = false; S.f.finT = pickModel() ? pickModel().t : !!t0; } if(!pickModel()) S.f.finM = ''; }
   // 🎛 (Jordan 2026-11-27: "pika only is broken when the 0.9 mp isn't turned on … it shows 0/10 steps") ➕ Next, ↻ Redo, ⇿ Insert and the rest
   // loaded the clip's OWN model (useAgain), so a clip made on MiniMax → PIKA kept coming back on it. Reel's ⚙ model pick now wins for every new send
   // (Jordan 2026-11-27: "a minimax only option for rendering … then hires with minimax" + "an Ultima only mode") key#v = H3 Reference alone, no finish
-  function pickModel(){ const m = S.reelModel; if(!m) return null; const key = String(m).replace(/#[uvt]$/, ''); if(!families().some(x => x.key===key) || ULT(key) || /#u$/.test(m)) return null; /* Ultima left Reel (Jordan 2026-11-27) */ return {model:key, u:false, t:/#t$/.test(m) && !!FAM_TRI(), v:/#v$/.test(m)}; }
-  function reelPick(){ const p = pickModel(); if(S.f.sm) return; S.f.vanOnly = !!(p && p.v); if(!p) return; S.f.model = p.model; if(p.v || ULT(p.model) || TRI(p.model)) S.f.steps = ''; /* (its own steps: 20 vanilla, 6 TriPRISM) */ if(finAble(p.model) && !p.v){ S.f.finOn = true; S.f.finU = false; S.f.finT = !!p.t; } else { S.f.finOn = false; if(p.v) S.f.turbo = false; } }
+  // (Jordan 2026-12-04) key#d=end = 🔀 Duo checkpoints: the key's model first, then end finishes (any pair of H3 Reference / PRISM PIKA / TriPRISM)
+  const duoOf = m => { const x = String(m || '').match(/^(.*?)#d=(.+)$/); return x ? {a:x[1], b:x[2]} : null; };
+  function pickModel(){ const m = S.reelModel; if(!m) return null; const d = duoOf(m), key = d ? d.a : String(m).replace(/#[uvt]$/, ''); if(!families().some(x => x.key===key) || ULT(key) || /#u$/.test(m)) return null; /* Ultima left Reel (Jordan 2026-11-27) */
+    const e = d && d.b!==key && families().some(x => x.key===d.b) && !ULT(d.b) ? d.b : ''; return {model:key, u:false, t:!d && /#t$/.test(m) && !!FAM_TRI(), v:!d && /#v$/.test(m), m:e}; }
+  function reelPick(){ const p = pickModel(); if(S.f.sm) return; S.f.vanOnly = !!(p && p.v); S.f.finM = ''; if(!p) return; S.f.model = p.model; if(p.v || ULT(p.model) || TRI(p.model) || p.m) S.f.steps = ''; /* (its own steps: 20 vanilla, 6 TriPRISM) */ if(p.m){ S.f.finOn = true; S.f.finU = false; S.f.finT = false; S.f.finM = p.m; S.f.turbo = false; } else if(finAble(p.model) && !p.v){ S.f.finOn = true; S.f.finU = false; S.f.finT = !!p.t; } else { S.f.finOn = false; if(p.v) S.f.turbo = false; } }
   async function go(n){ S.f.takes = nOf(n); reelPick(); try{ drawBare(); }catch(e){} /* H3 Deck's bare-bones settings, as its own screen sets them before a render: references and the H3 way on, the H3 Reference model finished on PIKA at 50% (Jordan 2026-11-20: Reel ran 20 steps on the first model) */ S.f.t09 = false; const keep9 = {model:S.f.model, finOn:S.f.finOn, mp:S.f.mp}; { const tp = testPc(); if(testOn()){ S.f.where = tp || 'both'; if(!S.f.sm){ const P = FAM_PIKA(); if(P){ S.f.model = P; S.f.finOn = false; } S.f.mp = 0.9; S.f.t09 = true; } } } /* 🧪 0.9 MP · PIKA only · one PC */ $('#prompt').value = S.f.prompt; save(); const why = whyNot(); if(why) return {err:why};
     const b = before(); try{ await render(); }finally{ if(S.f.t09){ Object.assign(S.f, keep9, {t09:false}); save(); } } /* 🧪 the test's PIKA/size is for this send only: Reel's own model pick stays */ const ids = newIds(b); return ids.length ? {ids} : {err:'Nothing was sent'}; }
   // the characters named in the words: their names become <Subject n>; one picked but not named is put at the start
@@ -7454,9 +7464,14 @@ if(ENGINE){
     pcOn:(url, on) => { const p = S.pcs.find(x => x.url===url); if(!p) return false; p.on = !!on; save(); return true; }, // (Reel ⚙: Jordan 2026-11-24, "none of the renders go to Main tonight")
     // (Jordan 2026-11-22: "Could we add that one to reel?") the vanilla model is offered twice, finishing on PIKA or on Ultima ('#u')
     // (Jordan 2026-11-27: "add it as an option for reel … Remove Ultima") TriPRISM TurboFusion alone; Ultima no longer offered
-    models:() => { const R0 = FAM_REF(); return modelList().filter(x => !ULT(x.key)).flatMap(x => x.key===R0 ? [{key:x.key, label:'H3 Reference → PIKA finish'}].concat(FAM_TRI() ? [{key:x.key + '#t', label:'H3 Reference → TriPRISM finish'}] : [], [{key:x.key + '#v', label:'MiniMax only (H3 Reference)'}]) : [{key:x.key, label:TRI(x.key) ? 'TriPRISM (6 steps)' : /singularity/i.test(x.key) ? 'PRISM PIKA' : x.label}]); },
+    // a = the first model's family, b = the finisher's ('' = one model); an / bn their short names (Reel's ⚙ start / end model picks)
+    models:() => { const R0 = FAM_REF(), P0 = FAM_PIKA(), T0 = FAM_TRI(), sn = k => k===R0 ? 'MiniMax' : TRI(k) ? 'TriPRISM' : /singularity/i.test(k) ? 'PIKA' : famLabel(k), ln = k => k===R0 ? 'H3 Reference' : TRI(k) ? 'TriPRISM' : /singularity/i.test(k) ? 'PRISM PIKA' : famLabel(k);
+      const one = modelList().filter(x => !ULT(x.key)).flatMap(x => x.key===R0 ? [{key:x.key, label:'H3 Reference → PIKA finish', a:x.key, b:P0}].concat(T0 ? [{key:x.key + '#t', label:'H3 Reference → TriPRISM finish', a:x.key, b:T0}] : [], [{key:x.key + '#v', label:'MiniMax only (H3 Reference)', a:x.key, b:''}]) : [{key:x.key, label:TRI(x.key) ? 'TriPRISM (6 steps)' : /singularity/i.test(x.key) ? 'PRISM PIKA' : x.label, a:x.key, b:''}]);
+      const D = [R0, P0, T0].filter(k => k && one.some(x => x.a===k)), duo = [];
+      for(const a of D) for(const b of D) if(a!==b && !one.some(x => x.a===a && x.b===b)) duo.push({key:a + '#d=' + b, label:ln(a) + ' → ' + ln(b) + ' finish', a, b});
+      return one.concat(duo).map(x => Object.assign(x, {an:sn(x.a), bn:x.b ? sn(x.b) : '', al:ln(x.a), bl:x.b ? ln(x.b) : ''})); },
     look:() => ({model:pickModel() ? S.reelModel : S.f.model && S.f.model===FAM_REF() && S.f.finT && FAM_TRI() ? S.f.model + '#t' : S.f.model, aspect:S.reelAspect || (S.f.aspect==='pic' ? '16:9' : S.f.aspect), turbo:S.f.turbo, finAt:+S.reelAt || +S.f.finAt || 0.5, test:testOn(), testPc:testPc() ? pcName(testPc()) : '', testUrl:testPc() || 'both'}),
-    setLook:o => { if(o.finAt){ S.reelAt = Math.max(0.25, Math.min(0.875, Math.round(+o.finAt * 8) / 8)); S.f.finAt = S.reelAt; } if(o.model){ const tt = /#t$/.test(o.model), v = /#v$/.test(o.model); S.reelModel = o.model; S.f.model = o.model.replace(/#[uvt]$/, ''); S.f.vanOnly = v; if(S.f.model===FAM_REF() && !v){ S.reelFin = tt ? 'tri' : 'pika'; S.f.finU = false; S.f.finT = tt; } } if(o.aspect){ S.reelAspect = o.aspect; S.f.aspect = o.aspect; } if(o.turbo!=null) S.f.turbo = !!o.turbo; if(o.test!=null || o.testPc){ const T0 = S.reelTest || {}; S.reelTest = {on:o.test!=null ? !!o.test : !!T0.on, pc:o.testPc || (T0.v ? T0.pc : '') || 'both', v:2}; if(!S.reelTest.on || S.reelTest.pc==='both') S.f.where = 'both'; } save(); },
+    setLook:o => { if(o.finAt){ S.reelAt = Math.max(0.125, Math.min(0.875, Math.round(+o.finAt * 8) / 8)); S.f.finAt = S.reelAt; } if(o.model){ const tt = /#t$/.test(o.model), v = /#v$/.test(o.model), d = duoOf(o.model); S.reelModel = o.model; S.f.model = d ? d.a : o.model.replace(/#[uvt]$/, ''); S.f.vanOnly = v; S.f.finM = d ? d.b : ''; if(S.f.model===FAM_REF() && !v){ S.reelFin = tt ? 'tri' : 'pika'; S.f.finU = false; S.f.finT = tt; } } if(o.aspect){ S.reelAspect = o.aspect; S.f.aspect = o.aspect; } if(o.turbo!=null) S.f.turbo = !!o.turbo; if(o.test!=null || o.testPc){ const T0 = S.reelTest || {}; S.reelTest = {on:o.test!=null ? !!o.test : !!T0.on, pc:o.testPc || (T0.v ? T0.pc : '') || 'both', v:2}; if(!S.reelTest.on || S.reelTest.pc==='both') S.f.where = 'both'; } save(); },
     lib:() => (S.lib || []).filter(L => SUBK.includes(L.kind) && (L.name || '').trim()).map(L => ({id:L.id, kind:L.kind, name:L.name.trim(), desc:L.desc || '', pics:libPics(L).slice(), reel:!!L.reel, fit:!!L.fit, art:artDef(L), pic:libPics(L)[0] || '', thumb:(S.media[libPics(L)[0]] || {}).thumb || ''})),
     // 👥 a character made in Reel: name, a few words about her look, her pictures (kept on the phone and sent with her like H3 Deck's)
     // ✨ 👗 🧩 the rest of the Library, as H3 Deck has it: attributes, clothing, LoRA chips
@@ -7631,10 +7646,10 @@ if(ENGINE){
     // changed stretch; with a strength below 1 the steps run are the last share of the schedule (BasicScheduler denoise), so t0 = the strength
     redo:async o => { const b = before(); let ctl = null; if(o.act){ const t = deckTake(o.take); if(t && takeFile(t)){ const g = rsGuide(t, 0), sv = o.str != null ? +o.str : 1, A = actFor(o.act, sv < 0.995 ? Math.max(0.2, sv) : 1);
         ctl = {ctl:{vid:g.sk, str:A.str, end:A.end, face:null}, ctl2:A.dp && S.media[g.dp] ? {vid:g.dp, str:A.str2, end:A.end2} : null}; } }
-      fresh(); const m0 = S.reelModel; if(o.model) S.reelModel = o.model; let pk; try{ pk = pickModel(); }finally{ S.reelModel = m0; } /* (Reel's ✂ Edit › 🎨 Change it Model pick, 2026-11-28: this send only) */ const n = await window.H3Redo({fin:pk && pk.v ? null : {at:+S.f.finAt || 0.5, u:false, t:pk ? pk.t : !!S.f.finT}, ...(pk ? {model:pk.model, turbo:false, van:!!pk.v} : {}), take:o.take, a:+o.a, b:+o.b, prompt:whoWords(o.words, o.who), descOff:DOFF, lines:engLines(), n:nOf(o.n), str:o.str != null ? +o.str : 1, ...(ctl ? {ctl} : {})});
+      fresh(); const m0 = S.reelModel; if(o.model) S.reelModel = o.model; let pk; try{ pk = pickModel(); }finally{ S.reelModel = m0; } /* (Reel's ✂ Edit › 🎨 Change it Model pick, 2026-11-28: this send only) */ const n = await window.H3Redo({fin:pk && pk.v ? null : {at:+S.f.finAt || 0.5, u:false, t:pk ? pk.t : !!S.f.finT, m:pk && pk.m || ''}, ...(pk ? {model:pk.model, turbo:false, van:!!pk.v} : {}), take:o.take, a:+o.a, b:+o.b, prompt:whoWords(o.words, o.who), descOff:DOFF, lines:engLines(), n:nOf(o.n), str:o.str != null ? +o.str : 1, ...(ctl ? {ctl} : {})});
       const ids = newIds(b); return n && ids.length ? {ids} : {err:'Not sent'}; },
     // 🔑 Phase 2: a stretch of the joined reel made again between its refined keyframes (see H3KeyPass)
-    keys:async o => { const b = before(); fresh(); const n = await window.H3KeyPass(Object.assign({}, o, {fin:{at:+S.f.finAt || 0.5, u:false, t:!!S.f.finT}, prompt:whoWords(o.words, o.who), descOff:DOFF, lines:engLines()}));
+    keys:async o => { const b = before(); fresh(); const n = await window.H3KeyPass(Object.assign({}, o, {fin:{at:+S.f.finAt || 0.5, u:false, t:!!S.f.finT, m:(pickModel() || {}).m || ''}, prompt:whoWords(o.words, o.who), descOff:DOFF, lines:engLines()}));
       const ids = newIds(b); return n && ids.length ? {ids} : {err:'Not sent'}; },
     // 📤 a clip from the phone
     upload:async o => { const id = await window.H3Upload({file:o.file}); return id ? {ids:[id]} : {err:'Not uploaded'}; },
