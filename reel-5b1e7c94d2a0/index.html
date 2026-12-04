@@ -2215,7 +2215,7 @@ function gfxRow(){ const den = ufxDen();
     <div class="note" id="gfxN" style="margin-top:6px"></div></div>`; }
 function gfxWire(who){ const box = $('#gfxB'), n = $('#gfxN'); if(!box) return;
   const note = () => { const lib = E ? E.lib() : [], ok = [...new Set((who || []).concat(castOf()))].some(id => { const L = lib.find(x => x.id===id); return L && (L.kind || 'char')==='char' && (L.pics || []).length; });
-    n.textContent = 'Once each option is done, its faces are found, matched to the characters\' 📚 Library pictures, redrawn zoomed in and blended back. The fixed one shows up right after it (🎭) and is used in its place. Lighter than a ⬆ upscale, but it adds about a minute or two per option. Model: ' + (FX_HM.find(x => x[0]===fxHm()) || FX_HM[0])[1] + ' (change it in ✂ Edit › 🎭 Fix faces).'
+    n.textContent = 'Once each option is done, its faces are found, matched to the characters\' 📚 Library pictures, redrawn zoomed in and blended back. The fixed one shows up right after it (🎭) and, once done, replaces it (the original video is deleted, so you end up with as many options as you asked for; if a face pass fails, that option stays as it was). Lighter than a ⬆ upscale, but it adds about a minute or two per option. Model: ' + (FX_HM.find(x => x[0]===fxHm()) || FX_HM[0])[1] + ' (change it in ✂ Edit › 🎭 Fix faces).'
       + (ok ? '' : ' ⚠ Nobody here has 📚 Library pictures, so there is no face to draw from.'); };
   $('#gfxOn').onchange = e => { S.genFx = e.target.checked; save(); box.hidden = !S.genFx; note(); };
   $$('#gfxS button').forEach(b => b.onclick = () => { S.fxDen = +b.dataset.v; save(); $$('#gfxS button').forEach(x => x.classList.toggle('on', x===b)); }); note(); }
@@ -2223,7 +2223,15 @@ function gfxAdd(c, ids, r, force){ if((!S.genFx && !force) || !ids || !ids.lengt
   if(!f.ppl){ toast('🎭 ' + f.why + ', so the options get no face pass', 6000); return; }
   if(!r.gfx || !gfxBusy(r)) r.gfx = {kind:'gen', fx:ufxDen(), hm:fxHm(), sl:cl(S.fxSl || []), items:[]};
   ids.forEach(id => r.gfx.items.push({cid:c.id, up:id, st:'up', par:true, pick:true, fx0:ufxDen(), ppl:f.ppl, fb:f.fb || null})); save(); }
-// the fixed option goes right after the one it was made from
+// (Jordan 2026-12-04: "If the face overpaint is done I want it to overwrite the original video so we don't have twice as many videos as we
+// queued up by the end") once the fixed option is done it takes the original's place: same spot in the options, used if the original was,
+// and the original is forgotten (its video deleted from the PC). A failed face pass is dropped and the original stays. While anything still
+// rendering was made from the original (➕ Next carrying on from it, a ⬆ of it…), the swap waits so its video is still there
+const GFX_REF = ['src', 'same', 'after', 'before', 'restyle', 'upCtx', 'relink'];
+function gfxHeld(r, x){ return (S.reels || []).some(R0 => (R0.clips || []).some(c => (c.takes || []).some(id => id!==x.fx && !doneOf(id) && !/failed|gone/.test(info(id).state) && GFX_REF.some(k => ((c.meta || {})[id] || {})[k]===x.up)))); }
+function gfxSwap(r, c, x){ const k = c.takes.indexOf(x.up); if(k < 0) return; c.takes = c.takes.filter(t => t!==x.fx); c.takes.splice(k, 0, x.fx);
+  if(c.tw && c.tw[x.up] != null && c.tw[x.fx] == null) c.tw[x.fx] = c.tw[x.up]; if(c.pick===x.up) c.pick = x.fx; dropOpt(r, x.up); VSIG = ''; }
+// the fixed option goes right after the one it was made from (while it renders)
 function gfxNext(c, from, id){ const t = c.takes.filter(x => x!==id), k = t.indexOf(from); if(k < 0) return; t.splice(k + 1, 0, id); c.takes = t; }
 function ufxText(){ const z = R() && R().ufx; if(!z) return ''; const it = z.items, d = it.filter(x => x.st==='done').length;
   return d===it.length ? '' : '🎭 Upscale + face pass: ' + d + ' of ' + it.length + ' done' + (z.kind==='all' ? ' (clip by clip)' : '') + '.'; }
@@ -2261,8 +2269,10 @@ async function ufxTick(r0, K){ if(UFXB || !E || !E.final || !E.faces || !READY) 
         const q = await eOne(() => { ufxEnv(r); return E.faces(Object.assign({take:x.up, faces, den:x.fx0 || z.fx}, z.hm ? {hm:z.hm, sl:cl(z.sl || [])} : {})); }).catch(e => ({err:e.message})), id = q && q.ids && q.ids[0];
         if(!id){ x.tries = (x.tries || 0) + 1; if(x.tries >= 3) keep(x, c, "the face pass wasn't sent (" + ((q && q.err) || 'not sent') + ')'); else save(); wait(); continue; }
         x.fx = id; x.st = 'fx'; x.tries = 0; addTakes(c, [id], Object.assign({}, (c.meta || {})[x.up] || {}, gen ? {same:x.up, faces:id, gfx:true} : {faces:id}), wordsOf(c, x.up)); if(gen) gfxNext(c, x.up, id); if(x.pick && c.pick===x.up) c.pick = id; save(); VSIG = ''; refresh(); wait(); continue; }
-      if(x.st==='fx'){ if(bad(x.fx)){ x.st = 'done'; x.res = x.up; if(c.pick===x.fx && doneOf(x.up)) c.pick = x.up; save(); toast('🎭 A face pass failed, so clip ' + num(c) + (gen ? ' keeps that option as it was' : ' keeps the upscale'), 6000); continue; }
-        if(!doneOf(x.fx)){ wait(); continue; } x.st = 'done'; x.res = x.fx; save(); refresh(); continue; } }
+      if(x.st==='fx'){ if(bad(x.fx)){ x.st = 'done'; x.res = x.up; if(c.pick===x.fx && doneOf(x.up)) c.pick = x.up; if(gen) dropOpt(r, x.fx); save(); if(gen){ VSIG = ''; refresh(); } toast('🎭 A face pass failed, so clip ' + num(c) + (gen ? ' keeps that option as it was' : ' keeps the upscale'), 6000); continue; }
+        if(!doneOf(x.fx)){ wait(); continue; }
+        if(gen && gfxHeld(r, x)){ wait(); continue; } // (something still rendering from the original needs its video: replace it once that's done)
+        x.st = 'done'; x.res = x.fx; if(gen) gfxSwap(r, c, x); save(); refresh(); continue; } }
     if(!busy() && !z.told){ z.told = true; save(); if(gen) toast('🎭 Face pass done: the new options have their faces fixed', 5000); else if(z.kind!=='one'){ toast('🎬 Final pass with 🎭 faces done', 5000); if(z.seam) seamStart(true); } else toast('🎭 Face-fixed upscales are ready as options', 5000); } }
   finally{ UFXB = false; } }
 setInterval(() => { if(!document.hidden && !RHOLD) eachReel(async r => { await ufxTick(r); await ufxTick(r, 'gfx'); }); }, 5000);
