@@ -1267,7 +1267,14 @@ const contOn = () => { const f = S.f, m = f.fl && !f.sm && S.media[f.first]; ret
 const SM_MAX = 15, SM_PROMPT = 'The same shot carries on with smooth, steady, natural motion. Nothing new appears and there are no cuts.';
 function smoothSpan(){ const f = S.f, m = S.media[f.smVid] || {}, dur = m.dur || 0, start = Math.min(+f.smStart || 0, Math.max(0, dur - 0.25));
   return {start:Math.round(start * FPS) / FPS, avail:dur ? dur - start : SM_MAX}; }
-function smoothTotal(){ const {avail} = smoothSpan(), secs = Math.min(+S.f.seconds || 5, SM_MAX, avail); const up = gridUp(secs * FPS); return up <= avail * FPS + 0.5 ? up : gridDn(Math.max(5, avail * FPS)); }
+function smoothTotal(){ const {avail} = smoothSpan(), secs = Math.min(+S.f.seconds || 5, SM_MAX, avail); const up = gridUp(secs * FPS); return up <= avail * FPS + 0.5 || smPadOn() ? up : gridDn(Math.max(5, avail * FPS)); }
+// 🪄 keep the clip's real end (Reel 2026-12-04, Pilgrim part 1 v2's ▶ Run it all: "it didn't really connect the seams"): MiniMax renders
+// 17k+5 frames, so a carry-on clip (118 frames) was smoothed as 107 and lost its last 0.46 s; the clip after it, carried on from the real
+// last frame, then started ~11 frames of motion later and the join jumped (clips 4→5 and 5→6; the untrimmed 124-frame clips joined clean).
+// With S.f.smPad (Reel's engine smoothing) the window is rounded UP instead: the frames past the clip's end are pinned to its last frame,
+// and those extra frames are cut off the render (piece .tail), so the smoothed clip is exactly as long as the clip and ends on its last frame.
+const smPadOn = () => !!(S.f.smPad && !S.f.smLoop && !blendOn());
+const smoothPad = () => { if(!smPadOn()) return 0; const n = Math.max(5, Math.round(smoothSpan().avail * FPS)); return Math.max(0, smoothTotal() - n); };
 // 8 GB (Jordan 2026-11-07, a 14 s blend ran out of memory on Render: 345 frames + 70 pinned frames ≈ 68k tokens): a long smoothing is
 // split into windows that each fit (a 5 s window pinning every 4th frame at 864×480, ~28k tokens, is what has worked on Render). The windows run one after another on
 // one PC and need nothing from each other (the pinned frames hold them to the video); each overlaps the one before by a few frames,
@@ -1280,7 +1287,9 @@ function smRefCount(){ let n = 0; try{ n = castTake({prompt:S.f.prompt || '', im
 // 🔁 (Jordan 2026-11-17, "it stutters at the end and doesn't loop"): MiniMax's first frame comes out the same as its second (measured on
 // her loops: a step of 0.5 where the rest of the clip moves 9), so a loop played on repeat held still for a frame at every turn. A loop
 // that plays as its own video drops that first frame; the frame before it (the render's last) runs straight into the next one.
-function smoothPlan(o){ const P = smoothPlan0(o); if(o || !S.f.smLoop || S.f.smBack || !P.length || P[0].gen < 9) return P;
+function smoothPlan(o){ const P = smoothPlan0(o), pad = o ? 0 : smoothPad();
+  if(pad && P.length){ const l = P[P.length - 1]; if(l.deliv - pad >= 5) P[P.length - 1] = Object.assign({}, l, {deliv:l.deliv - pad, tail:pad}); } // 🪄 the padded frames come off the end
+  if(o || !S.f.smLoop || S.f.smBack || !P.length || P[0].gen < 9) return P;
   return [Object.assign({}, P[0], {skip:1, deliv:P[0].deliv - 1}), ...P.slice(1)]; }
 function smoothPlan0(o){ const g = o ? o.g : smoothTotal(), one = [{start:0, gen:g, deliv:g, ctx:0}];
   const {w, h} = o || dims(), tpf = (w / 32) * (h / 32), every = o ? o.every : +S.f.smEvery || 4, nr = o ? o.nr : smRefCount(); if(smTok(g, every, tpf, nr) <= SM_TOK) return one;
@@ -1461,9 +1470,12 @@ const blendJoins = () => blendOn() ? S.f.smBlend.bounds.slice(1).map(b => Math.r
 function blendGap(keys, L){ const J = blendJoins(); if(!J.length) return keys; const r = Math.max(2, (+S.f.smGap || 24) / 2);
   return keys.filter(([o]) => o===0 || o===L - 1 || !J.some(j => o >= j - r && o < j + r)); }
 function smKeysFor(L){ const P = currentSpacing(), lp = S.f.smLoop && !P ? loopKeys(L, +S.f.smEvery || 4, +S.f.smSeam || 12) : null, k = P ? P.keys : lp ? lp.keys : null;
+  const pad = smoothPad(); if(pad && !k){ const n = L - pad; return smoothKeys(L, +S.f.smEvery || 4).map(o => [o, Math.min(o, n - 1)]).concat(smoothKeys(L, +S.f.smEvery || 4).includes(n - 1) ? [] : [[n - 1, n - 1]]).sort((x, y) => x[0] - y[0]); }
   if(!blendJoins().length) return k; return blendGap(k || smoothKeys(L, +S.f.smEvery || 4).map(x => [x, x]), L); }
 function currentSpacing(){ const f = S.f; if(!f.sm || !f.smSpc || !f.smVid) return null; const R = SPC[spcKey()]; if(!R || !R.d) return null;
-  return planSpacing(R.d, smoothTotal()); }
+  const G = smoothTotal(), pad = smoothPad(); if(!pad) return planSpacing(R.d, G);
+  // 🪄 padded: the spacing is planned over the clip's real frames only (so it still ends on the real last frame), the padding holds that frame
+  const n = G - pad, P = planSpacing(R.d, n); P.keys = P.keys.concat(smoothKeys(G, +f.smEvery || 4).filter(o => o > n - 1).map(o => [o, n - 1])); return P; }
 // the spacing plan for the form; in 🔁 loop mode the measured steps are put in the swapped order first (the wrap step,
 // never measured, takes its neighbours' average), planned there, then mapped back to source frames, with no pins near the seam
 function planSpacing(d, L){ const f = S.f, every = +f.smEvery || 4, ease = +f.smEase, punch = +f.smPunch || 0;
@@ -3893,6 +3905,7 @@ function pieceGraph(t, i, oi, names, X){ // X (🧵 seams in one job): {add, g, 
         acc = acc ? batchOf(add, oi, acc, part) : part; }
       ims = batchOf(add, oi, acc, [add('ImageFromBatch', {image:ims, batch_index:RAMP, length:4096}), 0]); } }
   if(t.sm && pc.skip){ ims = [add('ImageFromBatch', {image:ims, batch_index:pc.skip, length:L - pc.skip}), 0]; aud = [add('TrimAudioDuration', {audio:aud, start_index:pc.skip / FPS, duration:(L - pc.skip) / FPS}), 0]; } // 🪄 the frames the window before already has
+  if(t.sm && pc.tail){ const keep = L - (pc.skip || 0) - pc.tail; ims = [add('ImageFromBatch', {image:ims, batch_index:0, length:keep}), 0]; aud = [add('TrimAudioDuration', {audio:aud, start_index:0, duration:Math.round(keep / FPS * 1000) / 1000}), 0]; } // 🪄 the padding past the clip's real end
   if(t.lead){ const R = t.lead, k0 = R.gap ? +R.k0 || 0 : 0; ims = [add('ImageFromBatch', {image:ims, batch_index:k0, length:R.B}), 0]; aud = [add('TrimAudioDuration', {audio:aud, start_index:k0 / FPS, duration:R.B / FPS}), 0]; } // only the new seconds
   // 🔗 re-link: its first 1.5 s eased toward the clip before's last frame, its last 1.5 s toward the clip after's first frame (KJNodes ColorMatch,
   // mkl, full strength where they meet, none in the middle), so the light doesn't jump at either join
@@ -7312,7 +7325,7 @@ if(ENGINE){
   // or the next Reel render kept them (fresh() carries the look keys over), e.g. PIKA only at 8 steps after ▶ Run it all smoothed ✨ clips
   const lookNow = () => { const k = {}; LOOKS.concat(['loras', 'finOn', 'finAt']).forEach(x => { k[x] = S.f[x]===undefined ? undefined : JSON.parse(JSON.stringify(S.f[x])); }); return k; };
   const lookBack = k => { if(k) for(const x in k){ if(k[x]===undefined) delete S.f[x]; else S.f[x] = k[x]; } };
-  const fresh = () => { const k = {}; LOOKS.forEach(x => { if(S.f[x]!==undefined) k[x] = S.f[x]; }); if(k.aspect==='pic' || k.aspect==='custom') k.aspect = S.reelAspect || '16:9'; S.f = Object.assign(F_DEF(), k, deckForm() || {}, {takes:1, shuffle:0}, S.reelFin ? {finU:false, finT:S.reelFin==='tri'} : {}, S.reelAt ? {finAt:S.reelAt} : {}); }; // Reel's own finish pick wins over H3 Deck's (Jordan 2026-11-22)
+  const fresh = () => { const k = {}; LOOKS.forEach(x => { if(S.f[x]!==undefined) k[x] = S.f[x]; }); if(k.aspect==='pic' || k.aspect==='custom') k.aspect = S.reelAspect || '16:9'; S.f = Object.assign(F_DEF(), k, deckForm() || {}, {takes:1, shuffle:0, smPad:false}, S.reelFin ? {finU:false, finT:S.reelFin==='tri'} : {}, S.reelAt ? {finAt:S.reelAt} : {}); }; // Reel's own finish pick wins over H3 Deck's (Jordan 2026-11-22)
   const nOf = n => Math.max(1, Math.min(4, Math.round(+n || 1)));
   // (Jordan 2026-11-29: a Balanced 2D restyle had a V of lines from her eyes to her nose) the skeleton's eye-to-nose lines got painted on as
   // ink when the skeleton held to 65% of the steps; for 🧬 Restyle it now lets go by 37-48% (Loose→Exact) so the last steps redraw faces
@@ -7546,7 +7559,7 @@ if(ENGINE){
       // 🤝 (Jordan 2026-12-01, ▶ Run it all step 2: "All clips are upscaled to keep continuity, even if they're already upscaled") o.base: an
       // upscaled pick is smoothed back at its clip's normal size, so every clip goes into the ✨ pass at the same size
       if(upd && !o.base){ const m = S.media[id] || {}; if(m.w && m.h) Object.assign(S.f, {mp:Math.round(m.w * m.h / 1e4) / 100, smWH:{w:m.w, h:m.h}}); }
-      Object.assign(S.f, {smUp:false, smSpc:true, smLoop:false, smBlend:null, smBack:null, smFin:false, smPunch:+o.punch || 0});
+      Object.assign(S.f, {smUp:false, smSpc:true, smLoop:false, smBlend:null, smBack:null, smFin:false, smPunch:+o.punch || 0, smPad:true}); // smPad: keep the clip's real end
       let R = await measureSpacing(); for(let i = 0; i < 120 && R && R.busy; i++){ await new Promise(r => setTimeout(r, 500)); R = SPC[spcKey()]; }
       // (Reel 2026-12-01 bug pass) only this send's own new takes are marked as smoothed from it, never one another send made meanwhile
       let q = null; try{ q = await go(o.n); return q; } finally { lookBack(look0); ((q && q.ids) || []).forEach(id => { const x = deckTake(id); if(x) x.smOf = t.id; }); } },
