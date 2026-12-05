@@ -81,7 +81,16 @@ const OTHER = ['ColorMatch','ConditioningSetTimestepRange','ConditioningCombine'
   // 25% on vanilla's 16-step grid = 4 of 16; TriPRISM's 6 steps → s1 = a multiple of 4 near 6 (8), handing over at 2 of 8: the same noise level
   ok(B.steps===16 && B.ch==='1@4' && A.ch==='0@' + A.steps * 4 / 16 && A.steps===8, 'TriPRISM runs the head of its own schedule, vanilla its own last 12 of 16, same point ' + JSON.stringify([A, B]));
   ok(A.smp==='res_multistep' && B.smp==='res_multistep' && A.sched==='simple' && B.sched==='simple', 'res_multistep on simple for both, as the PIKA finish');
-  ok(!A.los.some(n => /Realism|Detail/i.test(n)) && B.los.some(n => /DetailSlider/.test(n)), 'TriPRISM gets no ✨ boost LoRAs (built in), vanilla gets its own ' + JSON.stringify([A.los, B.los]));
+  ok(!A.los.some(n => /Realism|Detail/i.test(n)) && !B.los.some(n => /Realism|Detail/i.test(n)) && !(await page.evaluate(() => REEL.E().look().boost)), '✨ Realism LoRAs off by default: no boost LoRAs on either model ' + JSON.stringify([A.los, B.los]));
+  // ✨ Realism LoRAs (Jordan 2026-12-05): the ⚙ checkbox puts the old five-LoRA mix on any model, TriPRISM too, both stages; only the ones the PC has
+  await page.evaluate(() => setSheet()); await page.waitForTimeout(200); await set('#stReal', true); await page.evaluate(() => closeSheet());
+  { const y = await graphOf(), A2 = y.sas[0], B2 = y.sas[1], los = l => JSON.stringify(l.filter(n => /Realism|Detail/i.test(n)).sort()), want = JSON.stringify(['DetailSlider-V1.safetensors', 'MMH3-Realism-V2-HyperFlow-ref2va.safetensors']);
+    const str = Object.values(y.G).filter(n => n.class_type==='LoraLoaderModelOnly').map(n => n.inputs.lora_name + '@' + n.inputs.strength_model);
+    ok(los(A2.los)===want && los(B2.los)===want && str.includes('MMH3-Realism-V2-HyperFlow-ref2va.safetensors@0.5') && str.includes('DetailSlider-V1.safetensors@0.75'), '✨ Realism LoRAs on: TriPRISM and MiniMax both get the ones the PC has, at the old strengths ' + JSON.stringify([A2.los, B2.los, str]));
+    const tk = await eng.evaluate(() => H3.S.takes.filter(x => x.boost==='real').length); ok(tk===1, 'the take remembers it ' + tk); }
+  await page.evaluate(() => setSheet()); await page.waitForTimeout(200); ok(await page.evaluate(() => document.querySelector('#stReal').checked), 'the checkbox shows on after reopening ⚙');
+  await set('#stReal', false); await page.evaluate(() => closeSheet());
+  { const y = await graphOf(); ok(!y.sas.some(s => s.los.some(n => /Realism|Detail/i.test(n))), 'off again: no realism LoRAs ' + JSON.stringify(y.sas.map(s => s.los))); }
   ok(A.stg==='TriPRISM' && B.stg==='MiniMax', 'stages named for the progress line ' + JSON.stringify([A.stg, B.stg]));
 
   // PIKA → TriPRISM: both on 8-step grids

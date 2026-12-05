@@ -67,7 +67,7 @@ const OTHER = ['MiniMaxH3ReferenceToVideo','MiniMaxH3ImageToVideo','MiniMaxH3Mot
   ok(X.styled && X.loras.length===0 && X.imgs===2, 'scene 3D: no boost LoRAs, no extra pictures');
   // 🎥 Realistic scene: boost stays
   await page.evaluate(() => document.querySelector('#artBox [data-lk="w:real"]').click()); X = await prom();
-  ok(/live-action footage filmed on a digital cinema camera/.test(X.p) && !X.styled && X.loras.length===4, 'scene 🎥 Realistic: live-action line, boost kept');
+  ok(/photorealistic live-action footage in a real location/.test(X.p) && !X.styled && X.loras.length===4, 'scene 🎥 Realistic: live-action line, boost kept');
   // like Anna, who is 3D: the 3D sentence + the one-look line
   await page.evaluate(() => { H3.S.cast[0].art = '3d'; H3.drawAll(); document.querySelector('#artBox [data-lk="c:1"]').click(); }); X = await prom();
   ok(/modern 3D animated feature film[^\n]*The whole target video is in one single visual style, the look of <Subject 1>/.test(X.p), 'like Anna (3D): the 3D sentence, then the one-look line');
