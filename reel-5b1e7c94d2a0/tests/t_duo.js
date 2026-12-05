@@ -8,7 +8,7 @@ const R = 'http://render.test', CLIP = process.env.CLIP;
 if(!CLIP || !fs.existsSync(CLIP)){ console.log('set CLIP to a short video'); process.exit(2); }
 let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if(!c) fails++; };
 const SCHEMA = {
-  UNETLoader:{input:{required:{unet_name:[['minimax_h3_ref2va_pruned_int8_convrot.safetensors', 'singularityV2X10eros_prismPIKA.safetensors', 'Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion_realism_int8_convrot.safetensors', 'Ultima NSFW Lv120 Hybrid pruned Turbo int8-convrot_.safetensors', 'singularityV2X10eros_prism.safetensors', 'dasiwaMinimaxH3_dasiwaHybridV4Turbo.safetensors', 'minimax\\someNewMerge_v3.safetensors', 'minimax_h3_fl2va_pruned_int8_convrot.safetensors', 'qwen_image_edit_2511_fp8mixed.safetensors']], weight_dtype:[['default']]}}},
+  UNETLoader:{input:{required:{unet_name:[['minimax_h3_ref2va_pruned_int8_convrot.safetensors', 'singularityV2X10eros_prismPIKA.safetensors', 'Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion_realism_int8_convrot.safetensors', 'Ultima NSFW Lv120 Hybrid pruned Turbo int8-convrot_.safetensors', 'singularityV2X10eros_prism.safetensors', 'dasiwaMinimaxH3_dasiwaHybridV4Turbo.safetensors', 'minimax\\someNewMerge_v3.safetensors', 'minimax_h3_fl2va_pruned_int8_convrot.safetensors', 'qwen_image_edit_2511_fp8mixed.safetensors', 'minimax_h3_image_pruned_w4a8.safetensors']], weight_dtype:[['default']]}}},
   LoraLoaderModelOnly:{input:{required:{lora_name:[['MMH3-Realism-V2-HyperFlow-ref2va.safetensors', 'DetailSlider-V1.safetensors', 'glow.safetensors', 'afkj.safetensors']], strength_model:['FLOAT', {default:1}]}}},
   BasicScheduler:{input:{required:{scheduler:[['simple', 'beta', 'beta57']]}}},
   MiniMaxH3MotionContext:{input:{required:{}, optional:{context_frames:['IMAGE'], context_latent:['LATENT'], audio_vae:['VAE'], context_audio:['AUDIO']}}},
@@ -155,5 +155,16 @@ const OTHER = ['ColorMatch','ConditioningSetTimestepRange','ConditioningCombine'
     ok(y.sas.length===2 && /triprism/i.test(A.unet) && /ref2va/.test(B.unet) && B.ch==='1@10' && A.steps===8 && JSON.stringify(A.so)==='[0,11]' && JSON.stringify(B.so)==='[5,11]', 'both stages in one job, steps counted across both ' + JSON.stringify([A, B]));
     const T = 11;
     ok(lines[0]==='TriPRISM 2/' + T && lines[1]==='MiniMax ' + 7 + '/' + T && lines[2]==='MiniMax · step ' + T + ' of ' + T, 'progress line: one count over both models ' + JSON.stringify(lines)); }
+  // 🖼 (2026-12-05, Jordan's "This last render keeps failing"): MiniMax H3 Image is a still-picture model; as 🔀 Finish with it crashed every
+  // clip (SamplerCustomAdvanced "tuple index out of range"). It is never offered, a ⚙ pick saved on it falls back, and an old take's ↻ Try again drops it
+  { const M3 = await page.evaluate(() => REEL.E().models().map(x => x.key + ' ' + x.label));
+    ok(!M3.some(l => /h3_image|H3 Image/i.test(l)), 'MiniMax H3 Image is not offered alone or as a finish ' + JSON.stringify(M3.filter(l => /image/i.test(l))));
+    const pk = M.find(x => x.label==='PRISM PIKA').key;
+    await eng.evaluate(k => { H3.S.reelModel = k + '#d=minimax_h3_image_pruned_w4a8'; }, pk);
+    const y = await graphOf();
+    ok(y.sas.length===1 && /prismPIKA/.test(y.sas[0].unet) && !Object.values(y.G).some(n => n.class_type==='UNETLoader' && /image/i.test(n.inputs.unet_name)) && (!y.t.fin || !y.t.fin.m), 'a ⚙ pick saved on PIKA → H3 Image renders on PIKA alone ' + JSON.stringify([y.t, y.sas]));
+    ok(await page.evaluate(k => REEL.E().look().model===k, pk), '…and ⚙ shows PRISM PIKA');
+    const okOld = await eng.evaluate(() => H3.finOk ? H3.finOk({model:'singularityv2x10eros_prismpika', fin:{at:0.5, m:'minimax_h3_image_pruned_w4a8'}}) : 'n/a');
+    ok(okOld===false || okOld==='n/a', 'an old take finishing on H3 Image runs without that finish ' + okOld); }
   await br.close(); srv.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);
 })();
