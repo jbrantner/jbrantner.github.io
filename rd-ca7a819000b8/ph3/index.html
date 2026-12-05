@@ -45,6 +45,11 @@ h2{margin:0;font:600 15px var(--display)}
 details{font-size:13px;color:var(--soft)}details pre{white-space:pre-wrap;font:12px/1.4 ui-monospace,monospace;color:var(--text);background:var(--bg);border-radius:8px;padding:8px;margin:6px 0 0;max-height:40vh;overflow:auto}
 .lib{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
 .lib button{padding:0;aspect-ratio:1;overflow:hidden;border-radius:10px;min-height:0}.lib img{width:100%;height:100%;object-fit:cover;display:block}
+.lora{position:relative;border:1px solid var(--line);border-radius:10px;padding:8px 8px 8px;display:flex;flex-direction:column;gap:6px}
+.lora select{min-height:36px;margin-right:30px;background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:4px 6px;font-size:14px}
+.lora label{font-size:12px;color:var(--soft);display:flex;align-items:center;gap:8px}.lora label b{min-width:34px;color:var(--text)}.lora input[type=range]{flex:1;accent-color:var(--accent)}
+.lora input[type=text]{min-height:34px;background:var(--bg);color:var(--text);border:1px solid var(--line);border-radius:8px;padding:4px 8px;font-size:14px}
+.lora .x{position:absolute;right:6px;top:8px;min-height:0;width:28px;height:28px;padding:0;border-radius:50%;font-size:12px}
 .need{border:1px solid var(--sel);border-radius:10px;padding:10px;display:flex;flex-direction:column;gap:8px}
 </style></head>
 <body>
@@ -100,7 +105,7 @@ const RATIOS = [['1:1', 1], ['4:3', 4/3], ['3:4', 3/4], ['3:2', 3/2], ['2:3', 2/
 function canvasOf(ratio, mp){ const r = (RATIOS.find(x => x[0]===ratio) || RATIOS[0])[1], a = mp * 1048576; return [Math.round(Math.sqrt(a * r) / 32) * 32, Math.round(Math.sqrt(a / r) / 32) * 32]; }
 const nearRatio = (w, h) => RATIOS.reduce((b, x) => Math.abs(Math.log(x[1] / (w / h))) < Math.abs(Math.log(b[1] / (w / h))) ? x : b)[0];
 // ---- what's on screen (kept on this phone)
-const S = Object.assign({model:'ph3', mode:'edit', prompt:'', auto:true, ratio:'3:4', mp:4, pics:[], seed:0, keepSeed:false, pc:'', count:1, jobs:[], cur:null, lib:[]}, get(KEY, {}));
+const S = Object.assign({loras:[], model:'ph3', mode:'edit', prompt:'', auto:true, ratio:'3:4', mp:4, pics:[], seed:0, keepSeed:false, pc:'', count:1, jobs:[], cur:null, lib:[]}, get(KEY, {}));
 if(S.job){ S.jobs = (S.jobs || []).concat([Object.assign({n:1, i:0}, S.job)]); delete S.job; } // (a job from before batches)
 let MSG = '', BAD = false, BUSY = false, KIT = {}, NEED = null, GETTING = false;
 const keep = () => put(KEY, S);
@@ -109,7 +114,7 @@ const optsOf = spec => !spec ? [] : Array.isArray(spec[0]) ? spec[0] : spec[0]==
 const comboIn = (def, f) => { const i = def && def.input || {}; return optsOf((i.required || {})[f] || (i.optional || {})[f]); };
 async function nodeDefs(url, list){ const r = await fetch(url + '/object_info', {cache:'no-store'}); if(!r.ok) throw new Error(r.status); const j = await r.json(); return Object.fromEntries(list.map(c => [c, j[c] || null])); }
 async function kitOf(url){ const d = await nodeDefs(url, ['PH3ImageConditioning', 'TextGenerateV2', 'MiniMaxH3SigmaShift', 'ManualSigmas', 'UNETLoader', 'LoraLoaderModelOnly', 'CLIPLoader', 'VAELoader', 'ImageScaleToTotalPixels',
-    'MiniMaxH3ImageConditioning', 'JsonExtractString', 'ConditioningZeroOut', 'KSampler']);
+    'MiniMaxH3ImageConditioning', 'JsonExtractString', 'ConditioningZeroOut', 'KSampler', 'StringConcatenate']);
   const unets = comboIn(d.UNETLoader, 'unet_name'), loras = comboIn(d.LoraLoaderModelOnly, 'lora_name'), clips = comboIn(d.CLIPLoader, 'clip_name'), vaes = comboIn(d.VAELoader, 'vae_name');
   const pick = (l, re, pref) => { const m = l.filter(n => re.test(n.replace(/\\/g, '/'))); for(const p of pref || []){ const f = m.find(n => p.test(n)); if(f) return f; } return m[0] || ''; };
   const own = pick(unets, /p-h3-image_[^/]*\.safetensors$/i, [/int8/i, /w4a8/i]);
@@ -117,15 +122,28 @@ async function kitOf(url){ const d = await nodeDefs(url, ['PH3ImageConditioning'
   const h3i = {ok:!!(d.MiniMaxH3ImageConditioning && d.TextGenerateV2 && d.JsonExtractString && d.ConditioningZeroOut && d.KSampler), scale:!!d.ImageScaleToTotalPixels,
     unet:pick(unets, /minimax_h3_image_pruned[^/]*\.safetensors$/i, [/w4a8/i, /int8/i]), te:pick(clips, /qwen3vl_32b_minimax_h3/i, [/nvfp4/i, /int8/i]),
     up:pick(clips, /qwen3\.?5.*9b/i, [/w4a8/i, /int8/i]), vae:pick(vaes, /minimax_h3_image_vae/i)};
-  return {url, h3i, ok:!!(d.PH3ImageConditioning && d.TextGenerateV2 && d.MiniMaxH3SigmaShift && d.ManualSigmas), up2:!!d.TextGenerateV2, scale:!!d.ImageScaleToTotalPixels,
+  return {url, h3i, loras, cat:!!d.StringConcatenate, ok:!!(d.PH3ImageConditioning && d.TextGenerateV2 && d.MiniMaxH3SigmaShift && d.ManualSigmas), up2:!!d.TextGenerateV2, scale:!!d.ImageScaleToTotalPixels,
     unet:own || pick(unets, /fl2va.*(pruned.*int8|int8.*pruned)|minimaxH3INT8INT4_fl2va/i, [/convrot/i]), own:!!own,
     lora:pick(loras, /p-h3-image_lora/i), te:pick(clips, /p-h3-image_text_encoder/i, [/int8/i, /w4a8/i]), up:pick(clips, /p-h3-image_prompt_upsampler/i, [/w4a8/i, /int8/i]), vae:pick(vaes, /p-h3-image_vae/i, [/int8/i])}; }
 // km: a PC's kit for the model picked (P-H3's fields, or H3 Image's own)
 const km = k => !k || k.off || !isI() ? k : Object.assign({url:k.url}, k.h3i || {ok:false});
 const missingOf = k => (isI() ? ['unet', 'te', 'up', 'vae'] : ['unet', 'lora', 'te', 'up', 'vae']).filter(x => x==='lora' ? !k.own && !k.lora : !k[x]).filter(x => x!=='up' || S.auto);
+// ---- 🧩 your own LoRAs on top of P-H3 (Jordan 2026-12-05: "There isn't a way to use LoRAs on p-h3 yet"): P-H3 is the H3 FL2VA video model + Pruna's
+// LoRA, so MiniMax H3 video LoRAs (AFKJ style etc.) chain after Pruna's one. ✨ P-H3 only: 🆕 H3 Image is a different model, H3 video LoRAs don't fit it.
+const lbn = n => String(n || '').replace(/\\/g, '/').split('/').pop(), lshort = n => lbn(n).replace(/\.safetensors$/i, '');
+const LORA_WORDS = {'afkj final':'disney pixar style'};
+const loraWords = n => LORA_WORDS[lshort(n).trim().toLowerCase()] || '';
+const isH3Lora = n => /minimax|mmh3|(^|[_\W])h3([_\W]|$)|^afk/i.test(lbn(n)) || !!loraWords(n);
+const notMine = n => /p-h3-image_lora|turbo|open_regenerate/i.test(lbn(n)) || n==='put_loras_here';
+// every LoRA the PCs have (by file name), MiniMax H3 ones first
+function allLoras(){ const m = new Map(); Object.values(KIT).forEach(k => (k && k.loras || []).forEach(n => { if(!notMine(n) && !m.has(lbn(n))) m.set(lbn(n), n); }));
+  const l = [...m.keys()].sort((a, b) => a.localeCompare(b, undefined, {sensitivity:'base'})); return {h3:l.filter(isH3Lora), other:l.filter(n => !isH3Lora(n))}; }
+const myLoras = () => isI() ? [] : (S.loras || []).filter(x => x.name && +x.str);
+const loraOn = (k, n) => (k.loras || []).find(x => lbn(x)===lbn(n));
+const loraWordsOf = l => l.map(x => (x.words || '').trim()).filter(Boolean).join(', ');
 async function scan(){ const out = {}; await Promise.all(deckServers().map(async s => { try{ out[s.url] = await kitOf(s.url); }catch(e){ out[s.url] = {url:s.url, off:true}; } })); KIT = out; return out; }
 // the PCs a batch can use: every one that's on with P-H3 and all its files (Render first), or just the one picked
-function readyPcs(){ const l = deckServers().map(s => km(KIT[s.url])).filter(k => k && !k.off && k.ok && !missingOf(k).length); return S.pc ? l.filter(k => k.url===S.pc) : l; }
+function readyPcs(){ const l = deckServers().map(s => km(KIT[s.url])).filter(k => k && !k.off && k.ok && !missingOf(k).length && myLoras().every(x => loraOn(k, x.name))); return S.pc ? l.filter(k => k.url===S.pc) : l; }
 function bestPc(){ const l = deckServers().map(s => km(KIT[s.url])).filter(k => k && !k.off);
   if(S.pc && KIT[S.pc] && !KIT[S.pc].off) return km(KIT[S.pc]);
   return l.find(k => k.ok && !missingOf(k).length) || l.find(k => k.ok) || l[0] || null; }
@@ -148,18 +166,23 @@ const numbered = () => S.pics.forEach((p, i) => p.n = i + 1);
 function graph(k, o){ const g = {}; let n = 0; const add = (cls, inputs) => { const id = String(++n); g[id] = {class_type:cls, inputs}; return id; };
   let model = [add('UNETLoader', {unet_name:k.unet, weight_dtype:'default'}), 0];
   if(!k.own) model = [add('LoraLoaderModelOnly', {model, lora_name:k.lora, strength_model:1}), 0];
+  // 🧩 your LoRAs after Pruna's, in the order listed (this PC's own file name for each)
+  (o.loras || []).forEach(x => { model = [add('LoraLoaderModelOnly', {model, lora_name:loraOn(k, x.name) || x.name, strength_model:+x.str}), 0]; });
+  const words = loraWordsOf(o.loras || []);
   model = [add('MiniMaxH3SigmaShift', {model, shift_video:1, shift_audio:1}), 0];
   const clip = [add('CLIPLoader', {clip_name:k.te, type:'minimax', device:'default'}), 0], vae = [add('VAELoader', {vae_name:k.vae}), 0];
   const imgs = o.pics.map((f, i) => { let im = [add('LoadImage', {image:f}), 0];
     // (Picture 1 is drawn at the size picked, and the canvas is set to that same size, so references are read no bigger than it)
     if(i===0 && k.scale) im = [add('ImageScaleToTotalPixels', {image:im, upscale_method:'lanczos', megapixels:o.mp, resolution_steps:32}), 0];
     return im; });
-  let prompt = o.text, up = null;
-  if(o.auto){ const ti = {clip:[add('CLIPLoader', {clip_name:k.up, type:'minimax', device:'default'}), 0], prompt:'Aspect ratio: ' + o.ratio + '\nRequest: ' + o.text,
+  // LoRA trigger words lead the prompt: after the prompt writer when ComfyUI has StringConcatenate (so the writer can't drop them), else in the request
+  let prompt = words && !(o.auto && k.cat) ? words + ', ' + o.text : o.text, up = null;
+  if(o.auto){ const ti = {clip:[add('CLIPLoader', {clip_name:k.up, type:'minimax', device:'default'}), 0], prompt:'Aspect ratio: ' + o.ratio + '\nRequest: ' + prompt,
       max_length:1536, sampling_mode:'off', thinking:!imgs.length, use_default_template:true, mtp:'auto'};
     // (thinking off for edits: Render 2026-11-10, with it on the writer picks its H3 video-brief format for whole-picture edits and the picture comes back rotated, 4 of 4)
     imgs.forEach((im, i) => ti['images.image' + (i + 1)] = im);
-    up = add('TextGenerateV2', ti); prompt = [up, 0]; }
+    up = add('TextGenerateV2', ti); prompt = [up, 0];
+    if(words && k.cat){ up = add('StringConcatenate', {string_a:words + '.', string_b:prompt, delimiter:' '}); prompt = [up, 0]; } }
   const ci = {clip, vae, prompt, width:o.w || 0, height:o.h || 0}; imgs.forEach((im, i) => ci['images.image_' + (i + 1)] = im);
   const cond = add('PH3ImageConditioning', ci);
   const s = add('SamplerCustomAdvanced', {noise:[add('RandomNoise', {noise_seed:o.seed}), 0], guider:[add('BasicGuider', {model, conditioning:[cond, 0]}), 0],
@@ -216,6 +239,8 @@ async function make(){ if(BUSY) return; const text = S.prompt.trim(); BAD = fals
   if(!text){ say('Say what you want first.', true); return; } if(S.mode==='edit' && !S.pics.length){ say('Add Picture 1, the one to change.', true); return; }
   BUSY = true; const MN = isI() ? 'H3 Image' : 'P-H3'; say('Looking for PCs with ' + MN + '…');
   try{ await scan(); const pcs = readyPcs();
+    if(!pcs.length && myLoras().length){ const k0 = bestPc(), lack = k0 && !k0.off && k0.ok && !missingOf(k0).length ? myLoras().filter(x => !loraOn(k0, x.name)) : [];
+      if(lack.length) throw new Error((S.pc ? pcName(S.pc) + " hasn't got " : 'No PC has ') + lack.map(x => lshort(x.name)).join(', ') + '. Pick another PC or take that LoRA off.'); }
     if(!pcs.length){ const k = bestPc(); if(!k || k.off) throw new Error('No PC answered. Is ComfyUI running on Render, and Tailscale on on this phone?');
       if(!k.ok) throw new Error(pcName(k.url) + "'s ComfyUI is too old for " + MN + ' (it needs ' + (isI() ? '0.45.0' : '0.44.0') + ' or newer). Update ComfyUI there.');
       const miss = missingOf(k); NEED = {pc:k.url, keys:miss, model:S.model}; throw new Error(pcName(k.url) + ' is missing ' + miss.map(x => filesOf(S.model)[x].label).join(', ') + '. Get them below (once).'); }
@@ -224,10 +249,10 @@ async function make(){ if(BUSY) return; const text = S.prompt.trim(); BAD = fals
     const seed0 = S.keepSeed && S.seed ? S.seed : Math.floor(Math.random() * 2 ** 48);
     let w = 0, h = 0, ratio = S.ratio; if(S.mode==='make') [w, h] = canvasOf(S.ratio, S.mp); else { const p = S.pics[0], f = Math.sqrt(S.mp * 1048576 / (p.w * p.h)); ratio = nearRatio(p.w, p.h); w = Math.max(32, Math.round(p.w * f / 32) * 32); h = Math.max(32, Math.round(p.h * f / 32) * 32); }
     const recPics = S.mode==='edit' ? S.pics.map(p => ({id:p.id, n:p.n, w:p.w, h:p.h, thumb:p.thumb, up:p.up, src:p.src})) : [], t0 = Date.now(), batch = 'b' + t0.toString(36);
-    for(let i = 0; i < n; i++){ const k = use[i % use.length], seed = (seed0 + i) % 2 ** 48, {g, sv, pv} = (isI() ? graphI : graph)(k, {text, auto:S.auto, ratio, mp:S.mp, w, h, pics:pics[k.url] || [], seed});
+    for(let i = 0; i < n; i++){ const k = use[i % use.length], seed = (seed0 + i) % 2 ** 48, {g, sv, pv} = (isI() ? graphI : graph)(k, {text, auto:S.auto, ratio, mp:S.mp, w, h, pics:pics[k.url] || [], seed, loras:myLoras()});
       window.LASTG = g; say('Starting ' + (i + 1) + ' of ' + n + ' on ' + pcName(k.url) + '…'); listen(k.url);
       S.jobs.push({pc:k.url, pid:await send(k.url, g), sv, pv, t0, i, n, batch, cls:Object.fromEntries(Object.entries(g).map(([j, x]) => [j, x.class_type])),
-        rec:{model:S.model, mode:S.mode, prompt:text, auto:S.auto, ratio, mp:S.mp, seed, pics:recPics}}); keep(); }
+        rec:{model:S.model, mode:S.mode, prompt:text, auto:S.auto, ratio, mp:S.mp, seed, pics:recPics, loras:myLoras().map(x => Object.assign({}, x))}}); keep(); }
     S.seed = seed0; MSG = ''; keep(); draw(); await finishAll(); }
   catch(e){ say(e.message || String(e), true); }
   BUSY = false; draw(); }
@@ -277,9 +302,21 @@ function resultHtml(r){ const src = viewOf(r), sib = r.batch ? S.lib.filter(x =>
   return `<div class="card"><h2>Result${sib.length > 1 ? ' ' + (sib.length - sib.indexOf(r)) + ' of ' + sib.length : ''}</h2>
     <div class="res" id="res"><img src="${esc(src)}" alt="The result" id="resimg"></div>
     ${sib.length > 1 ? `<div class="lib" style="grid-template-columns:repeat(4,1fr)">${sib.slice().reverse().map(x => `<button data-open="${x.id}" aria-label="Open"${x===r ? ' style="border-color:var(--accent)"' : ''}><img loading="lazy" src="${esc(viewOf(x))}" alt=""></button>`).join('')}</div>` : ''}
-    <p class="note">${r.model==='h3i' ? '🆕 H3 Image · ' : ''}${esc(r.mode==='edit' ? 'Edit' : 'New picture')} · ${r.secs || '?'} s on ${esc(pcName(r.pc))} · seed ${r.seed}${r.auto ? ' · auto prompt' : ''}</p>
+    <p class="note">${r.model==='h3i' ? '🆕 H3 Image · ' : ''}${esc(r.mode==='edit' ? 'Edit' : 'New picture')} · ${r.secs || '?'} s on ${esc(pcName(r.pc))} · seed ${r.seed}${r.auto ? ' · auto prompt' : ''}${(r.loras || []).length ? ' · 🧩 ' + esc(r.loras.map(x => lshort(x.name) + ' ' + x.str).join(', ')) : ''}</p>
     ${r.up ? `<details><summary>The prompt it wrote</summary><pre>${esc(r.up)}</pre></details>` : ''}
     <div class="row"><button id="useit">✏ Edit this</button><button id="again">↻ Again</button><a class="btn" style="justify-content:center" href="${esc(src)}" target="_blank" rel="noopener">⬇ Open</a></div></div>`; }
+// 🧩 LoRAs block (✨ P-H3 only)
+function loraHtml(){ if(isI()) return `<p class="note">🧩 LoRAs work with ✨ P-H3 only. 🆕 H3 Image is a separate picture model, so MiniMax H3 video LoRAs don't fit it.</p>`;
+  const L = S.loras || [], A = allLoras(), opt = (n, cur) => `<option value="${esc(n)}"${lbn(cur)===n ? ' selected' : ''}>${esc(lshort(n))}</option>`;
+  const sel = (x, i) => { const known = !x.name || A.h3.includes(lbn(x.name)) || A.other.includes(lbn(x.name));
+    return `<select data-lsel="${i}" aria-label="LoRA ${i + 1}"><option value="">Pick a LoRA…</option>${known ? '' : opt(lbn(x.name), x.name)}`
+      + (A.h3.length ? `<optgroup label="MiniMax H3">${A.h3.map(n => opt(n, x.name)).join('')}</optgroup>` : '')
+      + (A.other.length ? `<optgroup label="Other (made for other models, may not work)">${A.other.map(n => opt(n, x.name)).join('')}</optgroup>` : '') + `</select>`; };
+  return `<div class="lbl">🧩 LoRAs on top of P-H3${L.length ? '' : ' (none)'}</div>
+    ${L.map((x, i) => `<div class="lora">${sel(x, i)}<button class="x" data-ldel="${i}" aria-label="Take LoRA ${i + 1} off">✕</button>
+      <label>Strength <b>${(+x.str).toFixed(2)}</b><input type="range" min="0" max="2" step="0.05" value="${+x.str}" data-lstr="${i}"></label>
+      <input type="text" data-lwords="${i}" placeholder="Trigger words (optional), put first in the prompt" value="${esc(x.words || '')}"></div>`).join('')}
+    <button id="addlora">🧩 ＋ Add a LoRA</button>`; }
 function draw(){ const el = $('#app'); numbered(); const r = curRec(), J = S.jobs.length;
   const M = MODELS[S.model] || MODELS.ph3; if(!M.mps.some(x => x[0]===S.mp)) S.mp = 4;
   let h = `<div class="card"><div class="chips" role="group" aria-label="Model">${Object.entries(MODELS).map(([id, m]) => `<button data-model="${id}" aria-pressed="${S.model===id}">${m.name}</button>`).join('')}</div>
@@ -294,6 +331,7 @@ function draw(){ const el = $('#app'); numbered(); const r = curRec(), J = S.job
     <div class="chips" role="group">${M.mps.map(([m, t]) => `<button data-mp="${m}" aria-pressed="${S.mp===m}">${m} MP${t ? ' · ' + t : ''}</button>`).join('')}</div>
     <div class="tog"><span>Auto prompt<small>${isI() ? 'Qwen 3.5 writes the full description first, with MiniMax\'s own instructions (slower: it thinks first).' : 'Pruna\'s prompt writer expands your request first.'} Turn it off to send your words as they are.</small></span><button class="sw" id="auto" aria-pressed="${S.auto}" aria-label="Auto prompt"></button></div>
     <div class="tog"><span>Keep the seed<small>${S.seed ? 'Last seed ' + S.seed : 'A new seed each time'}</small></span><button class="sw" id="kseed" aria-pressed="${S.keepSeed}" aria-label="Keep the seed"></button></div>
+    ${loraHtml()}
     <div class="lbl">How many${readyPcs().length > 1 && !S.pc ? ' (shared between ' + readyPcs().map(k => pcName(k.url)).join(' and ') + ')' : ''}</div>
     <div class="chips" role="group">${[1, 2, 3, 4, 6, 8].map(c => `<button data-count="${c}" aria-pressed="${(S.count || 1)===c}">${c}</button>`).join('')}</div>
     <div class="lbl">PC</div><div class="chips" role="group"><button data-pc="" aria-pressed="${!S.pc}">Auto</button>${deckServers().map(s => `<button data-pc="${esc(s.url)}" aria-pressed="${S.pc===s.url}">${esc(s.name || pcName(s.url))}</button>`).join('')}</div>
@@ -312,13 +350,19 @@ function wire(){ const on = (s, f, ev) => { const e = $(s); if(e) e[ev || 'oncli
   on('#addpic', () => $('#file').click()); on('#make', make); on('#getb', getFiles);
   on('#auto', () => { S.auto = !S.auto; keep(); draw(); }); on('#kseed', () => { S.keepSeed = !S.keepSeed; keep(); draw(); });
   on('#prompt', e => { S.prompt = e.target.value; keep(); }, 'oninput');
+  on('#addlora', () => { (S.loras = S.loras || []).push({name:'', str:1, words:''}); keep(); draw(); });
+  document.querySelectorAll('[data-lsel]').forEach(e => e.onchange = () => { const x = S.loras[+e.dataset.lsel], A = allLoras(), n = e.value;
+    const full = Object.values(KIT).map(k => k && (k.loras || []).find(y => lbn(y)===n)).find(Boolean) || n; x.name = full; x.words = loraWords(n) || x.words || ''; keep(); draw(); });
+  document.querySelectorAll('[data-lstr]').forEach(e => e.oninput = () => { S.loras[+e.dataset.lstr].str = +e.value; e.previousElementSibling.textContent = (+e.value).toFixed(2); keep(); });
+  document.querySelectorAll('[data-lwords]').forEach(e => e.oninput = () => { S.loras[+e.dataset.lwords].words = e.value; keep(); });
+  document.querySelectorAll('[data-ldel]').forEach(e => e.onclick = ev => { ev.stopPropagation(); S.loras.splice(+e.dataset.ldel, 1); keep(); draw(); });
   on('#useit', useIt); on('#again', again); on('#forget', () => { S.lib = S.lib.filter(x => x.id!==S.cur); S.cur = null; keep(); draw(); });
 }
 // ✏ Edit this: the result becomes Picture 1 (it's already on that PC); the references stay
 function useIt(){ const r = curRec(); if(!r) return; const img = $('#resimg');
   const p = {id:'r' + Date.now().toString(36), w:img && img.naturalWidth || 1024, h:img && img.naturalHeight || 1024, thumb:img && img.complete && img.naturalWidth ? (() => { try{ return thumbOf(img); }catch(e){ return viewOf(r); } })() : viewOf(r), src:{pc:r.pc, file:r.file, sub:r.sub, type:'output'}};
   S.pics = [p].concat(S.pics.slice(1)); S.mode = 'edit'; S.prompt = ''; keep(); draw(); scrollTo({top:0, behavior:'smooth'}); }
-function again(){ const r = curRec(); if(!r) return; S.model = r.model || 'ph3'; S.mode = r.mode; S.prompt = r.prompt; S.auto = r.auto; S.mp = r.mp || S.mp; if(r.mode==='make') S.ratio = r.ratio;
+function again(){ const r = curRec(); if(!r) return; S.model = r.model || 'ph3'; S.mode = r.mode; S.prompt = r.prompt; S.auto = r.auto; S.mp = r.mp || S.mp; if(r.model!=='h3i') S.loras = (r.loras || []).map(x => Object.assign({}, x)); if(r.mode==='make') S.ratio = r.ratio;
   else if(r.pics && r.pics.length) S.pics = r.pics.map(p => Object.assign({}, p)); keep(); draw(); make(); }
 $('#file').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if(!f) return;
   try{ const s = await shrink(f), id = Math.random().toString(36).slice(2, 10); BLOBS[id] = s.blob; S.pics.push({id, w:s.w, h:s.h, thumb:s.thumb}); keep(); draw(); }catch(x){ say(x.message, true); } };

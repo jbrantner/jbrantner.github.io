@@ -17,6 +17,12 @@ references named in the request) or make a new one. Copyright (c) 2026 Jordan Br
 - How many (1-8, Jordan 2026-11-13): each picture is its own job with the next seed, dealt round every PC that has P-H3 and all its files
   (Render and Main; the PC chips can pin one). Each lands in the list as it finishes; a batch's pictures show as a strip under the result.
   The progress line shows each PC's count left and its step. No before/after slider (Jordan didn't need it).
+- 🧩 LoRAs (Jordan 2026-12-05, ✨ P-H3 only): ＋ Add a LoRA, each with a strength (0-2) and optional trigger words. They chain as more
+  `LoraLoaderModelOnly` nodes after Pruna's P-H3 LoRA, before the shift. The list is every LoRA the PCs have, MiniMax H3 ones first (names with
+  minimax/mmh3/h3/afk, or known trigger words: AFKJ Final = "disney pixar style"), the rest under "Other (may not work)"; Pruna's own, turbo and
+  Regenerate LoRAs are left out. Trigger words go in front of the prompt writer's text (`StringConcatenate`), or in front of your words with Auto prompt off.
+  A batch only uses PCs that have every LoRA picked. 🆕 H3 Image shows a note instead (a separate picture model; H3 video LoRAs don't fit it).
+  Test: `ph3/tests/t_ph3_lora.js`.
 - Missing files get one ⬇ button that downloads them through Render Deck's helper (Hugging Face: Comfy-Org/MiniMax-H3, PrunaAI/p-h3-image-comfy).
 - 🆕 H3 Image (Jordan 2026-11-15): a model chip switches to MiniMax's own still-picture model (MiniMaxAI/MiniMax-H3-Image, Nov 10 2026; not Pruna's).
   Job as Comfy-Org's templates image_minimax_h3_image_edit / _t2i (ComfyUI 0.45): `UNETLoader` minimax_h3_image_pruned_w4a8 (int8 if that's what's there)
