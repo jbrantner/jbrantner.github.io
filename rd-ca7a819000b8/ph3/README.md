@@ -23,6 +23,11 @@ references named in the request) or make a new one. Copyright (c) 2026 Jordan Br
   Regenerate LoRAs are left out. Trigger words go in front of the prompt writer's text (`StringConcatenate`), or in front of your words with Auto prompt off.
   A batch only uses PCs that have every LoRA picked. 🆕 H3 Image shows a note instead (a separate picture model; H3 video LoRAs don't fit it).
   Test: `ph3/tests/t_ph3_lora.js`.
+- 🎨 Style + ✨ Quality words (Jordan 2026-12-05, both models): Reel's 🎨 styles (✏ 2D anime, ✏ 2D Disney Pixar, 🧊 3D animated, 🖍 Cartoon,
+  🎥 Realistic; the H3 engine's ARTS) and its ✍ quality word chips (QWORDS), reworded for a still ("The picture is …") with the motion-only ones
+  left out. Default words = faces/hands, clothes, sharp image (Reel's default minus motion); light and colour are pick-one. The writer is told the
+  style; after it, `StringConcatenate` puts LoRA words + style in front and the quality words after (plain text when Auto prompt is off).
+  Test: `ph3/tests/t_ph3_style.js`.
 - Missing files get one ⬇ button that downloads them through Render Deck's helper (Hugging Face: Comfy-Org/MiniMax-H3, PrunaAI/p-h3-image-comfy).
 - 🆕 H3 Image (Jordan 2026-11-15): a model chip switches to MiniMax's own still-picture model (MiniMaxAI/MiniMax-H3-Image, Nov 10 2026; not Pruna's).
   Job as Comfy-Org's templates image_minimax_h3_image_edit / _t2i (ComfyUI 0.45): `UNETLoader` minimax_h3_image_pruned_w4a8 (int8 if that's what's there)
