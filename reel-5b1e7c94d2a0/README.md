@@ -283,3 +283,6 @@ Second fix (build 2026-12-05-7, Jordan: "I did not pick it so it's still being a
 their own take, and ↻ Redo (same settings again), ➕ Next, ⇿ Insert, 🔗 Re-link and ✨ passes copy a clip's own settings. The engine now remembers
 every LoRA name seen in H3 Deck's form (`S.formLeak`, from this phone's h3deck save and the PCs' copy) and `formLeakOff(t)` takes them off every
 new take in `sendPieces` and every ✨ pass before `upGraph`, unless Reel put it there: a 🎨 Style LoRA (`l.style`) or a 🧩 chip (`t.chipLoras`).
+Third fix (build 2026-12-05-8): a real ↻ Redo on Render still carried it, because the name list was empty there (the PCs' copy of H3 Deck's
+form no longer had the LoRA). `formLeakOff` now goes by where a LoRA came from: on any take the engine sends for Reel, only `l.style` LoRAs
+(🎨 Style LoRA, ✨/🎭 pass picks) and 🧩 chip LoRAs (`t.chipLoras`, the take's or its base's 🧩 lines) stay; a 🔄 swap's Flex LoRA is left alone.
