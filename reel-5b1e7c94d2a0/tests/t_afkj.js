@@ -78,12 +78,13 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   await finish();
   // clip 2's take has a LoRA of its own (glow): AFKJ Upscale leaves it out, ⬆ Upscale keeps it
   const t2 = await page.evaluate(() => REEL.clips()[1].pick);
-  await eng.evaluate(id => { const t = H3.S.takes.find(x => x.id===id); t.loras = [{name:'glow.safetensors', str:0.7, words:''}]; H3.saveNow(); }, t2);
+  const sc0 = await eng.evaluate(id => { const t = H3.S.takes.find(x => x.id===id); t.loras = [{name:'glow.safetensors', str:0.7, words:''}]; if(t.h3){ t.h3.scene = '2d'; t.h3.style = ''; t.h3.quality = true; } H3.saveNow(); return !!t.h3; }, t2);
+  ok(sc0, 'the clip is made the H3 way (has its own style settings), set to ✏ 2D anime');
   // her ⬆ Upscale picks are something else, to show AFKJ doesn't use them or change them
   await page.evaluate(() => { REEL.go(1); REEL.refresh(); }); await page.waitForTimeout(600);
   ok(await page.evaluate(() => !!document.querySelector('#upOne') && !!document.querySelector('#upAfkj') && document.querySelector('#upAfkj').previousElementSibling.id==='upOne'), '⬆ AFKJ Upscale sits right next to ⬆ Upscale');
   const G = id => eng.evaluate(id => { const t = H3.S.takes.find(x => x.id===id); const g = Object.values(H3.upGraph(t, H3.PC[t.pc].oi, {}).g), C = c => g.filter(n => n.class_type===c), sg = (C('ManualSigmas')[0] || {inputs:{}}).inputs.sigmas || '';
-    return {unet:C('UNETLoader').map(n => n.inputs.unet_name), loras:C('LoraLoaderModelOnly').map(n => n.inputs.lora_name + '@' + (+n.inputs.strength_model)), sig:String(sg), steps:String(sg).split(',').length - 1, act:C('DWPreprocessor').length + C('MiniMaxH3FunControlNetApply').length, mc:C('MiniMaxH3MotionContext').length, seed:t.seed}; }, id);
+    return {unet:C('UNETLoader').map(n => n.inputs.unet_name), loras:C('LoraLoaderModelOnly').map(n => n.inputs.lora_name + '@' + (+n.inputs.strength_model)), sig:String(sg), steps:String(sg).split(',').length - 1, act:C('DWPreprocessor').length + C('MiniMaxH3FunControlNetApply').length, pr:g.filter(n => n.inputs && typeof (n.inputs.prompt || n.inputs.text)==='string').map(n => n.inputs.prompt || n.inputs.text).join(' | '), look:t.up.look, mc:C('MiniMaxH3MotionContext').length, seed:t.seed}; }, id);
   const newest = (k = 1) => page.evaluate(k => REEL.clips()[1].takes.slice(-k), k);
   // her own ⬆ Upscale picks first: PIKA, Medium, 2 at a time
   await page.click('#upOne'); await page.waitForTimeout(400); await page.click('#upHm [data-hm="pika"]'); await page.click('#upLv [data-v="0.75"]'); await page.click('#upN [data-v="2"]'); await page.click('[data-close]'); await page.waitForTimeout(300);
@@ -108,5 +109,22 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   const k1 = await page.evaluate(() => REEL.clips()[1].takes.length); await page.click('#upGo'); await page.waitForTimeout(5000);
   const nn = await newest(2), d3 = await G(nn[1]);
   ok(await page.evaluate(k1 => REEL.clips()[1].takes.length===k1 + 2, k1) && /prism/i.test(d3.unet[0]) && d3.loras.some(l => /^glow/.test(l)) && !d3.loras.some(l => /afkj/.test(l)) && /^0\.75/.test(d3.sig), '⬆ Upscale sends its own settings (2 × PIKA, Medium, the clip\'s own LoRA) (' + JSON.stringify(d3) + ')');
+  // 🎨 style: the ✨ pass keeps the clip's own style and quality words; ⬆ Upscale can pick another style for one upscale
+  const P2D = 'soft painterly 2D illustration, like a modern', PIX = 'in Disney Pixar style', QW = (await G(id1)).pr;
+  ok(QW.includes(P2D) && !QW.includes(PIX), 'AFKJ Upscale keeps the clip\'s own ✏ 2D anime style line (' + QW.slice(0, 200) + ')');
+  await page.evaluate(() => { document.querySelector('[data-close]') && document.querySelector('[data-close]').click(); }); await page.waitForTimeout(300);
+  await page.click('#upOne'); await page.waitForTimeout(400);
+  const row = await page.evaluate(() => [...document.querySelectorAll('#upSc button')].map(b => (b.classList.contains('on') ? '*' : '') + b.textContent).join('|'));
+  ok(/^\*Same as the clip \(✏ 2D anime\)\|/.test(row) && /✏ 2D Disney Pixar/.test(row) && /🎥 Realistic/.test(row) && !/\|✏ 2D anime\|/.test(row), '⬆ Upscale has a 🎨 Style row, on Same as the clip (' + row + ')');
+  await page.click('#upSc [data-sc="2dpixar"]'); await page.click('#upN [data-v="1"]'); await page.click('#upGo'); await page.waitForTimeout(4000);
+  const [id4] = await newest(), d4 = await G(id4);
+  ok(d4.pr.includes(PIX) && d4.look==='anime', 'picking ✏ 2D Disney Pixar writes the pass in that style (' + d4.pr.slice(0, 200) + ')');
+  const qt = s => { const d = (s.split('detailed_description:')[1] || '').split('[Shot')[0]; return d.replace(/The target video is[^:]*:[^.]*\./, '').trim(); };
+  ok(qt(QW) && qt(d4.pr)===qt(QW), 'the quality words stay the clip\'s own (' + qt(d4.pr) + ')');
+  ok(await eng.evaluate(id => { const t = H3.S.takes.find(x => x.id===id); return t.h3.scene==='2d'; }, t2), 'the clip\'s own take keeps ✏ 2D anime');
+  await page.click('#upOne'); await page.waitForTimeout(400);
+  ok(await page.evaluate(() => document.querySelector('#upSc .on').dataset.sc===''), 'next time it starts on Same as the clip again');
+  await page.click('#upSc [data-sc="real"]'); await page.click('#upGo'); await page.waitForTimeout(4000);
+  const [id5] = await newest(), d5 = await G(id5); ok(!d5.pr.includes(P2D) && d5.look==='live', '🎥 Realistic drops the 2D line and uses the live-action ✨ recipe (' + d5.look + ')');
   await br.close(); srv.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });
