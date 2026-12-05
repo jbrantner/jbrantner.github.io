@@ -267,14 +267,16 @@ function listen(url){ const w0 = WSS[url]; if(w0 && w0.readyState < 2) return; t
   ws.onmessage = e => { if(typeof e.data!=='string') return; let m; try{ m = JSON.parse(e.data); }catch(x){ return; } const d = m.data || {}, J = S.jobs.find(j => j.pid===d.prompt_id); if(!J) return;
     if(m.type==='executing' && d.node){ PROGS[J.pid] = {node:d.node, v:0, max:0}; showProg(); } if(m.type==='progress'){ PROGS[J.pid] = {node:d.node || (PROGS[J.pid] || {}).node, v:d.value, max:d.max}; showProg(); } }; }catch(e){} }
 const stepName = (J, id) => { const c = J && J.cls && J.cls[id]; return c==='TextGenerateV2' ? 'writing the prompt' : c==='SamplerCustomAdvanced' || c==='KSampler' ? 'drawing' : c==='VAEDecode' ? 'finishing' : /Loader/.test(c || '') ? 'loading the model' : /ImageConditioning$/.test(c || '') ? 'reading the pictures' : 'working'; };
-async function poll(J){ const t0 = Date.now(), url = J.pc;
+async function poll(J){ let t0 = Date.now(), url = J.pc, pid = J.pid;
   for(;;){ await new Promise(r => setTimeout(r, window.PH3_POLL || 2000)); let it = null;
+    if(J.moving) continue; if(J.pc!==url || J.pid!==pid){ url = J.pc; pid = J.pid; t0 = Date.now(); } /* (moved to a free PC) */
     try{ const h = await (await fetch(url + '/history/' + J.pid, {cache:'no-store'})).json(); it = h[J.pid]; }catch(e){ J.note = 'lost touch, still trying'; continue; }
     if(it && it.status && it.status.status_str==='error'){ const m = (it.status.messages || []).find(x => x[0]==='execution_error'), e = m && m[1] || {};
       throw new Error('It failed on ' + pcName(url) + (e.node_type ? ' (' + e.node_type + ': ' + String(e.exception_message || '').trim().slice(0, 240) + ')' : '.')); }
     if(it && it.outputs && it.outputs[J.sv]) return it.outputs;
     if(it && it.status && it.status.completed) throw new Error(pcName(url) + ' finished but sent no picture back.');
     if(!it){ try{ const q = await (await fetch(url + '/queue', {cache:'no-store'})).json(), pend = (q.queue_pending || []).map(x => x[1]), run = (q.queue_running || []).map(x => x[1]);
+      if(J.moving || J.pid!==pid) continue;
       if(pend.includes(J.pid)){ J.note = 'waiting'; delete PROGS[J.pid]; }
       else if(!run.includes(J.pid) && Date.now() - t0 > 60000) throw new Error(pcName(url) + " doesn't know this job any more (was ComfyUI restarted?)."); else J.note = ''; }catch(e){ if(/know this job/.test(e.message)) throw e; } }
     else J.note = '';
@@ -290,14 +292,19 @@ async function make(){ if(BUSY) return; const text = S.prompt.trim(); BAD = fals
     if(!pcs.length){ const k = bestPc(); if(!k || k.off) throw new Error('No PC answered. Is ComfyUI running on Render, and Tailscale on on this phone?');
       if(!k.ok) throw new Error(pcName(k.url) + "'s ComfyUI is too old for " + MN + ' (it needs ' + (isI() ? '0.45.0' : '0.44.0') + ' or newer). Update ComfyUI there.');
       const miss = missingOf(k); NEED = {pc:k.url, keys:miss, model:S.model}; throw new Error(pcName(k.url) + ' is missing ' + miss.map(x => filesOf(S.model)[x].label).join(', ') + '. Get them below (once).'); }
-    numbered(); const n = Math.max(1, Math.min(8, S.count || 1)), use = pcs.slice(0, n), pics = {};
+    numbered(); const n = Math.max(1, Math.min(8, S.count || 1)), pics = {};
+    // Auto (Jordan 2026-12-05 "Main is free it should be switching"): each picture goes to the PC with the shortest ComfyUI line right now
+    // (anything else on it counts too: Reel, Render Deck…), Render first on a tie; a picked PC chip still pins it
+    const load = {}; await Promise.all(pcs.map(async k => load[k.url] = await lineOf(k.url))); const plan = [];
+    for(let i = 0; i < n; i++){ const k = pcs.reduce((a, b) => load[b.url] < load[a.url] ? b : a); plan.push(k); load[k.url]++; }
+    const use = [...new Set(plan)];
     if(S.mode==='edit') for(const k of use){ pics[k.url] = []; for(const p of S.pics){ say('Sending Picture ' + p.n + ' to ' + pcName(k.url) + '…'); pics[k.url].push(await upload(k.url, p)); } }
     const seed0 = S.keepSeed && S.seed ? S.seed : Math.floor(Math.random() * 2 ** 48);
     let w = 0, h = 0, ratio = S.ratio; if(S.mode==='make') [w, h] = canvasOf(S.ratio, S.mp); else { const p = S.pics[0], f = Math.sqrt(S.mp * 1048576 / (p.w * p.h)); ratio = nearRatio(p.w, p.h); w = Math.max(32, Math.round(p.w * f / 32) * 32); h = Math.max(32, Math.round(p.h * f / 32) * 32); }
     const recPics = S.mode==='edit' ? S.pics.map(p => ({id:p.id, n:p.n, w:p.w, h:p.h, thumb:p.thumb, up:p.up, src:p.src})) : [], t0 = Date.now(), batch = 'b' + t0.toString(36);
-    for(let i = 0; i < n; i++){ const k = use[i % use.length], seed = (seed0 + i) % 2 ** 48, {g, sv, pv} = (isI() ? graphI : graph)(k, {text, auto:S.auto, ratio, mp:S.mp, w, h, pics:pics[k.url] || [], seed, loras:myLoras(), style:styleText(), qual:qualText()});
+    for(let i = 0; i < n; i++){ const k = plan[i], seed = (seed0 + i) % 2 ** 48, o = {text, auto:S.auto, ratio, mp:S.mp, w, h, seed, loras:myLoras(), style:styleText(), qual:qualText()}, {g, sv, pv} = (isI() ? graphI : graph)(k, Object.assign({pics:pics[k.url] || []}, o));
       window.LASTG = g; say('Starting ' + (i + 1) + ' of ' + n + ' on ' + pcName(k.url) + '…'); listen(k.url);
-      S.jobs.push({pc:k.url, pid:await send(k.url, g), sv, pv, t0, i, n, batch, cls:Object.fromEntries(Object.entries(g).map(([j, x]) => [j, x.class_type])),
+      S.jobs.push({pc:k.url, pid:await send(k.url, g), sv, pv, t0, i, n, batch, free:!S.pc, o, cls:Object.fromEntries(Object.entries(g).map(([j, x]) => [j, x.class_type])),
         rec:{model:S.model, mode:S.mode, prompt:text, auto:S.auto, ratio, mp:S.mp, seed, pics:recPics, loras:myLoras().map(x => Object.assign({}, x)), art:S.art || '', qon:!!S.qon, qw:(S.qw || PQ_DEF).slice()}}); keep(); }
     S.seed = seed0; MSG = ''; keep(); draw(); await finishAll(); }
   catch(e){ say(e.message || String(e), true); }
@@ -342,6 +349,33 @@ function showProg(){ const m = $('#msg'), b = $('#bar'), J = S.jobs;
   if(b){ b.hidden = !BUSY && !J.length; const i = b.querySelector('i'), tot = J.length ? Math.max(...J.map(j => j.n || 1)) : 0, run = J.map(j => PROGS[j.pid]).find(p => p && p.max > 1);
     const det = !!(tot && run); b.classList.toggle('run', !det); if(i) i.style.width = det ? Math.round(100 * ((tot - J.length) + run.v / run.max) / tot) + '%' : ''; } }
 setInterval(() => { if(S.jobs.length) showProg(); }, 1000);
+// how long a PC's ComfyUI line is (running + waiting, everyone's jobs); a PC that doesn't answer counts as very busy
+async function lineOf(url){ try{ const q = await (await fetch(url + '/queue', {cache:'no-store'})).json(); return (q.queue_running || []).length + (q.queue_pending || []).length; }catch(e){ return 99; } }
+// ⇄ a free PC takes a waiting picture: every few seconds, a job still waiting in one PC's line (not started) moves to a ready PC whose line is empty.
+// Only Auto jobs (no PC chip) of the model on screen; the move only happens once the old PC confirms it's out of its line.
+let MOVING = false;
+async function rebalance(){ if(MOVING || !S.jobs.length) return; MOVING = true;
+  try{ const wait = S.jobs.filter(J => J.free && J.o && !J.done && !J.moving && J.note==='waiting' && (J.rec || {}).model===S.model); if(!wait.length) return;
+    await scan(); const ready = deckServers().map(s => km(KIT[s.url])).filter(k => k && !k.off && k.ok && !missingOf(k).length);
+    for(const J of wait.reverse()){ // (the one furthest back first)
+      const lor = J.o.loras || [], free = [];
+      for(const k of ready) if(k.url!==J.pc && lor.every(x => loraOn(k, x.name)) && !S.jobs.some(x => x.pc===k.url && !x.done) && !(await lineOf(k.url))) free.push(k);
+      const k = free[0]; if(!k) continue; const from = J.pc;
+      J.moving = true;
+      try{ const q0 = await (await fetch(from + '/queue', {cache:'no-store'})).json(); if(!(q0.queue_pending || []).some(x => x[1]===J.pid)) continue; // (started meanwhile)
+        await fetch(from + '/queue', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({delete:[J.pid]})});
+        const q1 = await (await fetch(from + '/queue', {cache:'no-store'})).json(); if((q1.queue_running || []).concat(q1.queue_pending || []).some(x => x[1]===J.pid)) continue; // (couldn't take it out)
+        const pics = []; if(J.rec.mode==='edit') for(const p of J.rec.pics || []){ const u = await upload(k.url, p); pics.push(u); }
+        const {g, sv, pv} = (isI() ? graphI : graph)(k, Object.assign({pics}, J.o)); listen(k.url);
+        let pid, to = k.url, G = {g, sv, pv}; try{ pid = await send(k.url, g); }
+        catch(e){ // (the free PC turned it down: put it back in the old PC's line)
+          const ko = km(KIT[from]), op = []; if(J.rec.mode==='edit') for(const p of J.rec.pics || []) op.push(await upload(from, p));
+          G = (isI() ? graphI : graph)(ko, Object.assign({pics:op}, J.o)); pid = await send(from, G.g); to = from; }
+        Object.assign(J, {pc:to, pid, sv:G.sv, pv:G.pv, note:'', cls:Object.fromEntries(Object.entries(G.g).map(([j, x]) => [j, x.class_type]))}); keep(); showProg(); }
+      catch(e){ console.warn('move failed', e); }
+      finally{ J.moving = false; } } }
+  catch(e){} finally{ MOVING = false; } }
+setInterval(() => { if(S.jobs.length) rebalance(); }, window.PH3_MOVE || 5000);
 const curRec = () => S.lib.find(r => r.id===S.cur);
 // (no before/after slider: Jordan 2026-11-13 "we don't need the before/after slider")
 function resultHtml(r){ const src = viewOf(r), sib = r.batch ? S.lib.filter(x => x.batch===r.batch) : [];
