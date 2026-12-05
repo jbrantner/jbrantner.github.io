@@ -272,3 +272,10 @@ and her quality sentences. ⬆ Upscale this option now has a 🎨 Style row: Sam
 Disney Pixar, Cartoon, Realistic…). The pick is for that upscale only (starts on Same every time); quality words always stay the clip's.
 Engine: `final` `scene` → H3Nudge sets `t.h3.scene` (typed style cleared) on the copy and the ✨ recipe look follows it; `E.sceneOf(id)`.
 ⬆ AFKJ Upscale keeps the clip's own style. Test: tests/t_afkj.js.
+
+## No hidden LoRAs from H3 Deck (2026-12-05, build 2026-12-05-4)
+Jordan: "I don't have H3_DR34ML4Y on, is that on by default somehow?" A Reel 11 clip had H3_DR34ML4Y_P1 at 1.0 ahead of her 🎨 AFKJ Final.
+Cause: the engine's `deckForm()` copied H3 Deck's own form settings into every Reel clip (`FORM_KEYS`), and that list included the form's
+LoRAs, so a LoRA left on in H3 Deck rode on every Reel clip unseen. `loras` is out of `FORM_KEYS` now: Reel clips get only Reel's own picks
+(🎨 Style LoRA, 🧩 chips). Quality words, Keep out, H3 style lines still come from H3 Deck's form. H3 Deck's own form is untouched.
+Clips made before this keep the LoRA in their own take, so a ✨ pass of one of them still has it. Test: tests/t_noformlora.js (port 8092).
