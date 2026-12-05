@@ -279,3 +279,7 @@ Cause: the engine's `deckForm()` copied H3 Deck's own form settings into every R
 LoRAs, so a LoRA left on in H3 Deck rode on every Reel clip unseen. `loras` is out of `FORM_KEYS` now: Reel clips get only Reel's own picks
 (🎨 Style LoRA, 🧩 chips). Quality words, Keep out, H3 style lines still come from H3 Deck's form. H3 Deck's own form is untouched.
 Clips made before this keep the LoRA in their own take, so a ✨ pass of one of them still has it. Test: tests/t_noformlora.js (port 8092).
+Second fix (build 2026-12-05-7, Jordan: "I did not pick it so it's still being added"): clips made before the first fix still held the LoRA in
+their own take, and ↻ Redo (same settings again), ➕ Next, ⇿ Insert, 🔗 Re-link and ✨ passes copy a clip's own settings. The engine now remembers
+every LoRA name seen in H3 Deck's form (`S.formLeak`, from this phone's h3deck save and the PCs' copy) and `formLeakOff(t)` takes them off every
+new take in `sendPieces` and every ✨ pass before `upGraph`, unless Reel put it there: a 🎨 Style LoRA (`l.style`) or a 🧩 chip (`t.chipLoras`).

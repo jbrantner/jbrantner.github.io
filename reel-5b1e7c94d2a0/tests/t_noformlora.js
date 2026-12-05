@@ -93,6 +93,32 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   await page.waitForTimeout(1500);
   gs = graphs().slice(n0); const L3 = gs.flatMap(x => lorasIn(x.g));
   ok(gs.length >= 1 && !L3.some(n => /DR34ML4Y/.test(n)), '➕ Next carries no H3 Deck form LoRA (' + JSON.stringify(L3) + ')');
+  await finish();
+  // an older clip (made before the fix) has the form LoRA in its own take: ↻ Redo (same settings again), ➕ Next and ✨ passes must not bring it back
+  const old = await page.evaluate(() => REEL.clips()[0].pick);
+  await eng.evaluate(id => { const t = H3.S.takes.find(x => x.id===id); t.loras = [{name:'H3_DR34ML4Y_P1.safetensors', str:1, words:''}, {name:'glow.safetensors', str:0.7, words:''}]; H3.saveNow(); }, old);
+  n0 = graphs().length;
+  await page.evaluate(async id => { const E = REEL.E(); E.setStyle([{name:'afkj-style-minimax-h3-base-epoch-10.safetensors', str:1, words:'', side:'both'}], []); try{ await E.again({take:id, words:'Mia walks in', who:['Lmia'], secs:5, n:1}); } finally { E.setStyle(null); } }, old);
+  await page.waitForTimeout(1500);
+  gs = graphs().slice(n0); const L4 = gs.flatMap(x => lorasIn(x.g));
+  ok(gs.length >= 1 && !L4.some(n => /DR34ML4Y/.test(n)) && L4.some(n => /afkj-style/.test(n)), '↻ Redo of an older clip drops the H3 Deck form LoRA, keeps her 🎨 pick (' + JSON.stringify(L4) + ')');
+  ok(L4.some(n => /^glow/.test(n)), '…and a LoRA that never came from H3 Deck\'s form stays (' + JSON.stringify(L4) + ')');
+  n0 = graphs().length;
+  await page.evaluate(async id => { const E = REEL.E(); await E.carry({take:id, at:REEL.info(id).secs || 5, words:'Mia sits', who:['Lmia'], secs:5, n:1}); }, old);
+  await page.waitForTimeout(1500);
+  gs = graphs().slice(n0); const L5 = gs.flatMap(x => lorasIn(x.g));
+  ok(gs.length >= 1 && !L5.some(n => /DR34ML4Y/.test(n)), '➕ Next from an older clip drops it (' + JSON.stringify(L5) + ')');
+  await finish(); n0 = graphs().length;
+  const fx = await page.evaluate(async id => { const E = REEL.E(); return await E.final({clips:[{take:id, a:0, b:REEL.info(id).secs || 5}], den:0.9, lstr:0, sl:[], hm:'van'}); }, old);
+  // (the fake PCs have no H3 latent upscaler, so the pass is built here the way the ✨ queue builds it: leak cleanup, then upGraph)
+  const L6 = await eng.evaluate(id => { const t = H3.S.takes.find(x => x.id===id); if(!t) return null; H3.formLeakOff(t); return Object.values(H3.upGraph(t, H3.PC[t.pc].oi, {}).g).filter(n => n.class_type==='LoraLoaderModelOnly').map(n => n.inputs.lora_name); }, fx.ids[0]);
+  ok(L6 && !L6.some(n => /DR34ML4Y/.test(n)), '✨ upscale of an older clip drops it (' + JSON.stringify(L6) + ')');
+  // she picks that same LoRA herself as a 🎨 Style LoRA: then it's on
+  n0 = graphs().length;
+  await page.evaluate(async () => { const E = REEL.E(); E.setStyle([{name:'H3_DR34ML4Y_P1.safetensors', str:0.6, words:'', side:'both'}], []); try{ await E.make({words:'Mia smiles', who:['Lmia'], secs:5, n:1}); } finally { E.setStyle(null); } });
+  await page.waitForTimeout(1500);
+  gs = graphs().slice(n0); const L7 = gs.flatMap(x => Object.values(x.g).filter(n => n.class_type==='LoraLoaderModelOnly').map(n => n.inputs.lora_name + '@' + n.inputs.strength_model));
+  ok(gs.length >= 1 && L7.some(n => /DR34ML4Y.*@0\.6/.test(n)), 'picked on purpose as a 🎨 Style LoRA, it is used (' + JSON.stringify(L7) + ')');
   // H3 Deck itself still keeps its own form LoRA
   ok(await page.evaluate(() => (JSON.parse(localStorage.getItem('h3deck')).f.loras || []).some(l => /DR34ML4Y/.test(l.name))), 'H3 Deck\'s own form is left as it was');
   await br.close(); srv.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);
