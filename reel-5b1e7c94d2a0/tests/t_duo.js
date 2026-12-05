@@ -9,7 +9,7 @@ if(!CLIP || !fs.existsSync(CLIP)){ console.log('set CLIP to a short video'); pro
 let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if(!c) fails++; };
 const SCHEMA = {
   UNETLoader:{input:{required:{unet_name:[['minimax_h3_ref2va_pruned_int8_convrot.safetensors', 'singularityV2X10eros_prismPIKA.safetensors', 'Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion_realism_int8_convrot.safetensors', 'Ultima NSFW Lv120 Hybrid pruned Turbo int8-convrot_.safetensors', 'singularityV2X10eros_prism.safetensors', 'dasiwaMinimaxH3_dasiwaHybridV4Turbo.safetensors', 'minimax\\someNewMerge_v3.safetensors', 'minimax_h3_fl2va_pruned_int8_convrot.safetensors', 'qwen_image_edit_2511_fp8mixed.safetensors']], weight_dtype:[['default']]}}},
-  LoraLoaderModelOnly:{input:{required:{lora_name:[['MMH3-Realism-V2-HyperFlow-ref2va.safetensors', 'DetailSlider-V1.safetensors', 'glow.safetensors']], strength_model:['FLOAT', {default:1}]}}},
+  LoraLoaderModelOnly:{input:{required:{lora_name:[['MMH3-Realism-V2-HyperFlow-ref2va.safetensors', 'DetailSlider-V1.safetensors', 'glow.safetensors', 'afkj.safetensors']], strength_model:['FLOAT', {default:1}]}}},
   BasicScheduler:{input:{required:{scheduler:[['simple', 'beta', 'beta57']]}}},
   MiniMaxH3MotionContext:{input:{required:{}, optional:{context_frames:['IMAGE'], context_latent:['LATENT'], audio_vae:['VAE'], context_audio:['AUDIO']}}},
   CLIPLoader:{input:{required:{clip_name:[['minimax_h3_text_encoder.safetensors']], type:[['minimax']], device:[['default']]}}},
@@ -72,17 +72,17 @@ const OTHER = ['ColorMatch','ConditioningSetTimestepRange','ConditioningCombine'
     const G = sent.filter(x => x.g).map(x => x.g)[0] || {}, ref = v => v && G[v[0]];
     const sas = Object.values(G).filter(n => n.class_type==='SamplerCustomAdvanced').map(s => { let v = s.inputs.sigmas, ch = [], n; while((n = ref(v)) && n.class_type==='SplitSigmas'){ ch.push(v[1] + '@' + n.inputs.step); v = n.inputs.sigmas; }
       let m = ref(s.inputs.guider); m = m && ref(m.inputs.model); const los = []; while(m && m.class_type!=='UNETLoader'){ if(m.class_type==='LoraLoaderModelOnly') los.push(m.inputs.lora_name); m = ref(m.inputs.model); }
-      return {noise:ref(s.inputs.noise).class_type, ch:ch.reverse().join(' '), steps:n && n.inputs.steps, sched:n && n.inputs.scheduler, unet:m && m.inputs.unet_name, los, smp:ref(s.inputs.sampler).inputs.sampler_name, stg:(s._meta || {}).stg}; });
-    return {t, sas}; };
+      return {so:(s._meta || {}).so, noise:ref(s.inputs.noise).class_type, ch:ch.reverse().join(' '), steps:n && n.inputs.steps, sched:n && n.inputs.scheduler, unet:m && m.inputs.unet_name, los, smp:ref(s.inputs.sampler).inputs.sampler_name, stg:(s._meta || {}).stg}; });
+    return {t, sas, G}; };
   let x = await graphOf();
   const A = x.sas[0] || {}, B = x.sas[1] || {};
   ok(/triprism/i.test(x.t.model) && x.t.fin && /ref2va/.test(x.t.fin.m) && x.t.fin.at===0.25 && !x.t.fin.t, 'the take: TriPRISM, finished by H3 Reference at 25% ' + JSON.stringify(x.t));
   ok(x.sas.length===2 && /TriPRISM/.test(A.unet) && A.noise==='RandomNoise' && /ref2va/.test(B.unet) && B.noise==='DisableNoise', 'two samplers: TriPRISM from noise, then H3 Reference carries on ' + JSON.stringify(x.sas));
-  // 25% on vanilla's 20-step grid = 5 of 20; TriPRISM's 6 steps → s1 = a multiple of 4 near 6 (8), handing over at 2 of 8: the same noise level
-  ok(B.steps===20 && B.ch==='1@5' && A.ch==='0@' + A.steps * 5 / 20 && A.steps % 4===0, 'TriPRISM runs the head of its own schedule, vanilla its own last 15 of 20, same point ' + JSON.stringify([A, B]));
+  // 25% on vanilla's 16-step grid = 4 of 16; TriPRISM's 6 steps → s1 = a multiple of 4 near 6 (8), handing over at 2 of 8: the same noise level
+  ok(B.steps===16 && B.ch==='1@4' && A.ch==='0@' + A.steps * 4 / 16 && A.steps===8, 'TriPRISM runs the head of its own schedule, vanilla its own last 12 of 16, same point ' + JSON.stringify([A, B]));
   ok(A.smp==='res_multistep' && B.smp==='res_multistep' && A.sched==='simple' && B.sched==='simple', 'res_multistep on simple for both, as the PIKA finish');
   ok(!A.los.some(n => /Realism|Detail/i.test(n)) && B.los.some(n => /DetailSlider/.test(n)), 'TriPRISM gets no ✨ boost LoRAs (built in), vanilla gets its own ' + JSON.stringify([A.los, B.los]));
-  ok(A.stg==='first model' && B.stg==='MiniMax', 'stages named for the progress line ' + JSON.stringify([A.stg, B.stg]));
+  ok(A.stg==='TriPRISM' && B.stg==='MiniMax', 'stages named for the progress line ' + JSON.stringify([A.stg, B.stg]));
 
   // PIKA → TriPRISM: both on 8-step grids
   await page.evaluate(k => { REEL.E().setLook({model:k, finAt:0.5}); }, key('PRISM PIKA → TriPRISM finish'));
@@ -127,5 +127,24 @@ const OTHER = ['ColorMatch','ConditioningSetTimestepRange','ConditioningCombine'
   await page.evaluate(k => REEL.E().setLook({model:k, finAt:0.5}), M2.find(x => x.label==='Somenewmerge V3 → Ultima Hybrid Lv120 finish').key);
   x = await graphOf();
   ok(x.sas.length===2 && /someNewMerge/.test(x.sas[0].unet) && /Ultima/.test(x.sas[1].unet) && x.sas[1].noise==='DisableNoise', 'new file → Ultima duo renders on both ' + JSON.stringify(x.sas));
+
+  // 🎨 (Jordan 2026-12-04: "if I select whole run for both but checkpoints are half and half will it only run on its appropriate checkpoint?")
+  // a style LoRA set to TriPRISM only goes on TriPRISM's steps, one set to MiniMax only on MiniMax's, both on "Whole run"
+  await page.evaluate(k => REEL.E().setLook({model:k, finAt:0.625}), key('TriPRISM → H3 Reference finish'));
+  await eng.evaluate(() => H3Engine.setStyle([{name:'glow.safetensors', str:1, side:'first'}, {name:'afkj.safetensors', str:1, side:'fin'}], []));
+  x = await graphOf(); await eng.evaluate(() => H3Engine.setStyle(null));
+  ok(x.sas.length===2 && x.sas[0].los.includes('glow.safetensors') && !x.sas[0].los.includes('afkj.safetensors') && x.sas[1].los.includes('afkj.safetensors') && !x.sas[1].los.includes('glow.safetensors'), 'Whole run + TriPRISM only / MiniMax only: each LoRA only on its own model ' + JSON.stringify(x.sas.map(s => s.los)));
+  // and the ⏱ note says so (it used to say "it runs on both")
+  const notes = await page.evaluate(() => { const L = {sl:[{name:'glow.safetensors', str:1, side:'first'}, {name:'afkj.safetensors', str:1, side:'fin'}, {name:'glow.safetensors', str:1, side:'both'}, {name:'glow.safetensors', str:1, side:'first', tw:[0.7, 1]}]}; const d = document.createElement('div'); d.className = 'lsl'; d.innerHTML = slHtml(L, true, 'MiniMax', '', 'TriPRISM'); return [...d.querySelectorAll('.twN')].map(n => n.textContent); });
+  ok(/On for all of TriPRISM's steps \(0% to 63%\), off for MiniMax/.test(notes[0]) && /On for all of MiniMax's steps \(63% to 100%\), off for TriPRISM/.test(notes[1]) && /It runs on both/.test(notes[2]) && /never comes on/.test(notes[3]), '⏱ notes follow the LoRA\'s model pick ' + JSON.stringify(notes));
+
+  // 🔢 (Jordan 2026-12-04: "Make sure it actually combines the runs steps"): both models run, and the line counts their steps as one run
+  { await page.evaluate(k => REEL.E().setLook({model:k, finAt:0.625}), key('TriPRISM → H3 Reference finish'));
+    const y = await graphOf(), A = y.sas[0], B = y.sas[1];
+    const lines = await eng.evaluate(G => { const p = {stg:H3.stagesOf(G), sso:H3.stageSteps(G)}, sa = Object.keys(G).filter(k => G[k].class_type==='SamplerCustomAdvanced');
+      return [H3.stepLine(p, {pn:sa[0], v:2, max:5}, true), H3.stepLine(p, {pn:sa[1], v:2, max:6}, true), H3.stepLine(p, {pn:sa[1], v:6, max:6})]; }, y.G);
+    ok(y.sas.length===2 && /triprism/i.test(A.unet) && /ref2va/.test(B.unet) && B.ch==='1@10' && A.steps===8 && JSON.stringify(A.so)==='[0,11]' && JSON.stringify(B.so)==='[5,11]', 'both stages in one job, steps counted across both ' + JSON.stringify([A, B]));
+    const T = 11;
+    ok(lines[0]==='TriPRISM 2/' + T && lines[1]==='MiniMax ' + 7 + '/' + T && lines[2]==='MiniMax · step ' + T + ' of ' + T, 'progress line: one count over both models ' + JSON.stringify(lines)); }
   await br.close(); srv.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);
 })();
