@@ -78,7 +78,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   await finish();
   // clip 2's take has a LoRA of its own (glow): AFKJ Upscale leaves it out, ⬆ Upscale keeps it
   const t2 = await page.evaluate(() => REEL.clips()[1].pick);
-  const sc0 = await eng.evaluate(id => { const t = H3.S.takes.find(x => x.id===id); t.loras = [{name:'glow.safetensors', str:0.7, words:''}]; if(t.h3){ t.h3.scene = '2d'; t.h3.style = ''; t.h3.quality = true; } H3.saveNow(); return !!t.h3; }, t2);
+  const sc0 = await eng.evaluate(id => { const t = H3.S.takes.find(x => x.id===id); t.loras = [{name:'glow.safetensors', str:0.7, words:'', style:true}]; if(t.h3){ t.h3.scene = '2d'; t.h3.style = ''; t.h3.quality = true; } H3.saveNow(); return !!t.h3; }, t2);
   ok(sc0, 'the clip is made the H3 way (has its own style settings), set to ✏ 2D anime');
   // her ⬆ Upscale picks are something else, to show AFKJ doesn't use them or change them
   await page.evaluate(() => { REEL.go(1); REEL.refresh(); }); await page.waitForTimeout(600);
