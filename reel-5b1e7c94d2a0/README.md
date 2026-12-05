@@ -256,3 +256,11 @@ and keys/) packs a save over 20,000 characters: LZW over its UTF-8 bytes, one co
 about 5-15 times smaller. `LZ.get` unpacks anything starting with `\u0001lz1` and reads everything else as it is, so old saves still load.
 Packed keys: `h3reel`, `h3reel_th`, `h3reel_face`, and `h3reel_engine` (engine mode only). `h3deck` stays plain because Film and Touch-up
 read it. Inside Reel, only the Reel toast shows now. Test: `tests/t_lz.js` (port 8071).
+
+## ⬆ AFKJ Upscale (2026-12-05, build 2026-12-05-1)
+Jordan: "save those settings please and call it 'AFKJ Upscale' and have it sit next to the other upscale … and have the other upscale still be customizable".
+A button next to ⬆ Upscale under the options. One tap = one ✨ pass of the picked option (its original if it's already ⬆) with the settings of her 2026-12-04
+Pilgrim upscales: MiniMax vanilla (H3 Reference), Strong 0.9 (9 steps), only the `afkj-style-minimax-h3-base-epoch-10` LoRA at 1.0 (none of the clip's own;
+engine `final` `slOnly`), no Regenerate LoRA, the clip's own words and pictures, no 🦴 acting, no 🎭 face pass; new seed each tap. Carries on from the clip
+before and 🧵 blends into a ⬆ clip after, like ⬆ Upscale (shared `upSend`). ⬆ Upscale's own picks are not used or changed. Option meta `upTag:'AFKJ'`
+(rendering card reads ⬆ AFKJ Upscale). Settings in `AFKJ_UP`. Test: tests/t_afkj.js.
