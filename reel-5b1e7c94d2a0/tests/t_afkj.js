@@ -116,6 +116,11 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   await page.click('#upOne'); await page.waitForTimeout(400);
   const row = await page.evaluate(() => [...document.querySelectorAll('#upSc button')].map(b => (b.classList.contains('on') ? '*' : '') + b.textContent).join('|'));
   ok(/^\*Same as the clip \(✏ 2D anime\)\|/.test(row) && /✏ 2D Disney Pixar/.test(row) && /🎥 Realistic/.test(row) && !/\|✏ 2D anime\|/.test(row), '⬆ Upscale has a 🎨 Style row, on Same as the clip (' + row + ')');
+  // ✏ Classic 2D feature (Jordan 2026-12-05, from Reel 11 clip 1): its own preset in every 🎨 row, ✏ 2D anime / ✏ 2D Disney Pixar unchanged
+  { const A = await eng.evaluate(() => ({c:H3.ARTS['2dclassic'], p:H3.ARTS['2dpixar'].scene, d:H3.ARTS['2d'].scene}));
+    ok(/✏ 2D Disney Pixar\|✏ Classic 2D feature\|/.test(row) && A.c && /^The target video is a classic hand-drawn 2D animated feature film/.test(A.c.scene) && /rosy blush/.test(A.c.scene) && !/high quality|masterpiece|detailed|sharp|professional|skin|breast|body/i.test(A.c.scene)
+      && A.d==='The target video is a soft painterly 2D illustration, like a modern animated feature film: every person, object and place is drawn with clean thin line art, smooth cel-shaded gradients, stylized proportions, a muted natural palette and painted backgrounds.'
+      && A.p===A.d.replace('illustration,', 'illustration in Disney Pixar style,'), '🎨 ✏ Classic 2D feature sits after ✏ 2D Disney Pixar with its own words, the others unchanged (' + JSON.stringify(A.c) + ')'); }
   await page.click('#upSc [data-sc="2dpixar"]'); await page.click('#upN [data-v="1"]'); await page.click('#upGo'); await page.waitForTimeout(4000);
   const [id4] = await newest(), d4 = await G(id4);
   ok(d4.pr.includes(PIX) && d4.look==='anime', 'picking ✏ 2D Disney Pixar writes the pass in that style (' + d4.pr.slice(0, 200) + ')');
