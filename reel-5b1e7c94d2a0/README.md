@@ -264,3 +264,11 @@ Pilgrim upscales: MiniMax vanilla (H3 Reference), Strong 0.9 (9 steps), only the
 engine `final` `slOnly`), no Regenerate LoRA, the clip's own words and pictures, no 🦴 acting, no 🎭 face pass; new seed each tap. Carries on from the clip
 before and 🧵 blends into a ⬆ clip after, like ⬆ Upscale (shared `upSend`). ⬆ Upscale's own picks are not used or changed. Option meta `upTag:'AFKJ'`
 (rendering card reads ⬆ AFKJ Upscale). Settings in `AFKJ_UP`. Test: tests/t_afkj.js.
+
+## 🎨 Style pick in ⬆ Upscale (2026-12-05, build 2026-12-05-3)
+Jordan: "does the upscale keep the quality text … still incorporate style quality tags into an upscale. In something we can select from."
+It always did: the ✨ pass copies the take's own H3 settings (`t.h3`: scene style + quality words), so tonight's upscales had the ✏ 2D anime line
+and her quality sentences. ⬆ Upscale this option now has a 🎨 Style row: Same as the clip (its style named) + every 🎨 scene style (3D, ✏ 2D
+Disney Pixar, Cartoon, Realistic…). The pick is for that upscale only (starts on Same every time); quality words always stay the clip's.
+Engine: `final` `scene` → H3Nudge sets `t.h3.scene` (typed style cleared) on the copy and the ✨ recipe look follows it; `E.sceneOf(id)`.
+⬆ AFKJ Upscale keeps the clip's own style. Test: tests/t_afkj.js.
