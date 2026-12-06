@@ -55,7 +55,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     return {n:cm.length, str:n && n.inputs.strength, light:n && n.inputs.light, all:n && n.inputs.stat_count===0, ref:ref && ref.class_type, slice:sl && sl.class_type, dur:sl && sl.inputs.duration, file:lv && lv.inputs.file, from:img && img.class_type}; };
   let g = await next('She sits down'); await finish();
   let h = check(g[0].g);
-  ok(g.length===1 && h.n===1 && h.str===0.6 && h.light===true && h.all && h.ref==='GetVideoComponents' && h.slice==='Video Slice' && h.dur > 0 && h.dur <= 1.5 && h.from==='MiniMaxH3MotionContextTrim', '➕ Next (clip 2) gets one Medium 0.6 grade over the whole new clip toward clip 1 (' + JSON.stringify(h) + ')');
+  ok(g.length===1 && h.n===1 && h.str===0.85 && h.light===true && h.all && h.ref==='GetVideoComponents' && h.slice==='Video Slice' && h.dur > 0 && h.dur <= 1.5 && h.from==='MiniMaxH3MotionContextTrim', '➕ Next (clip 2) gets one Strong 0.85 grade (the default) over the whole new clip toward clip 1 (' + JSON.stringify(h) + ')');
   const file1 = h.file;
   // the seam ramp still comes after it, landing the first frames on the clip before's last frame
   { const G = g[0].g, cm = nodes(G, 'ColorMatch'), hid = Object.keys(G).find(k => G[k].class_type==='RenderDeckClipColorMatch'), tgt = cm[0] && G[cm[0].inputs.image_target[0]];
@@ -64,7 +64,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   h = check(g[0].g);
   ok(g.length===1 && h.n===1 && h.file===file1, '➕ Next from clip 2 (clip 3) is held toward clip 1, not clip 2 (' + JSON.stringify([h.file, file1]) + ')');
   const t3 = await eng.evaluate(() => { const t = H3.S.takes[0]; return t.hold; });
-  ok(t3 && t3.src===c1 && t3.str===0.6, 'the take remembers which clip it was held to (' + JSON.stringify(t3) + ')');
+  ok(t3 && t3.src===c1 && t3.str===0.85, 'the take remembers which clip it was held to (' + JSON.stringify(t3) + ')');
   // a ⛓️‍💥 unlinked clip starts a new run: the next one holds toward it
   await page.evaluate(() => { const cs = REEL.clips(); cs[2].link = false; REEL.save && REEL.save(); });
   g = await next('She walks to the window'); await finish();
@@ -72,10 +72,10 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   ok(h.n===1 && h.file!==file1 && String(h.file).includes(c3f.replace(/\.webm$/, '')), 'after an unlinked clip, the run starts again from that clip (' + JSON.stringify([h.file, c3f]) + ')');
   // ⚙ Strong / Off
   await page.evaluate(() => setSheet()); await page.waitForTimeout(200);
-  ok(await page.evaluate(() => [...document.querySelectorAll('#stHold button')].map(b => b.textContent + (b.classList.contains('on') ? '*' : '')).join()==='Off,Light,Medium*,Strong'), '⚙ shows 🎨 Hold the look with Medium on');
-  await page.click('#stHold [data-h="0.85"]'); await page.click('[data-close]');
+  ok(await page.evaluate(() => [...document.querySelectorAll('#stHold button')].map(b => b.textContent + (b.classList.contains('on') ? '*' : '')).join()==='Off,Light,Medium,Strong*'), '⚙ shows 🎨 Hold the look with Strong on');
+  await page.click('#stHold [data-h="0.6"]'); await page.click('[data-close]');
   g = await next('She looks out'); await finish(); h = check(g[0].g);
-  ok(h.n===1 && h.str===0.85, 'Strong sends 0.85 (' + JSON.stringify(h) + ')');
+  ok(h.n===1 && h.str===0.6, 'Medium sends 0.6 (' + JSON.stringify(h) + ')');
   await page.evaluate(() => setSheet()); await page.waitForTimeout(200); await page.click('#stHold [data-h="0"]'); await page.click('[data-close]');
   g = await next('She turns around'); await finish(); h = check(g[0].g);
   ok(h.n===0 && nodes(g[0].g, 'ColorMatch').length===6, 'Off: no hold grade, the seam ramp only');
