@@ -87,5 +87,18 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   // ✍ a first clip (no carry-on) never gets it
   { const n0 = sent.length; await page.evaluate(() => REEL.E().make({words:'A cat sleeps', n:1})); await page.waitForTimeout(2500); const gm = sent.slice(n0).filter(x => x.g);
     ok(gm.length===1 && nodes(gm[0].g, 'RenderDeckClipColorMatch').length===0, 'a new clip (no carry-on) is never held'); }
+  // 🧭 steady carry-ons: a TriPRISM carry-on samples res_multistep / simple (default), lcm / beta57 when switched off; a first clip stays lcm / beta57
+  { const tri = await page.evaluate(() => (REEL.E().models().find(x => x.label==='TriPRISM (6 steps)') || {}).key); await page.evaluate(k => REEL.E().setLook({model:k}), tri);
+    let n0 = sent.length; const mk = await page.evaluate(() => REEL.E().make({words:'A woman stands in a kitchen', n:1})); await page.waitForTimeout(2500); await finish();
+    const smpOf = G => ({smp:nodes(G, 'KSamplerSelect').map(n => n.inputs.sampler_name).join(), sch:nodes(G, 'BasicScheduler').map(n => n.inputs.scheduler).pop(), unet:nodes(G, 'UNETLoader').map(n => n.inputs.unet_name).join()});
+    const g0 = sent.slice(n0).filter(x => x.g)[0]; const s0 = smpOf(g0.g); const id = (mk.ids || [])[0];
+    ok(/TriPRISM/.test(s0.unet) && s0.smp==='lcm' && s0.sch==='beta57', 'a first TriPRISM clip keeps lcm / beta57 (' + JSON.stringify(s0) + ')');
+    n0 = sent.length; await page.evaluate(id => REEL.E().carry({take:id, steady:true, words:'She turns', n:1}), id); await page.waitForTimeout(2500);
+    const s1 = smpOf(sent.slice(n0).filter(x => x.g)[0].g);
+    ok(/TriPRISM/.test(s1.unet) && s1.smp==='res_multistep' && s1.sch==='simple', '🧭 a steady TriPRISM carry-on samples res_multistep / simple (' + JSON.stringify(s1) + ')');
+    n0 = sent.length; await page.evaluate(id => REEL.E().carry({take:id, steady:false, words:'She turns', n:1}), id); await page.waitForTimeout(2500);
+    const s2 = smpOf(sent.slice(n0).filter(x => x.g)[0].g);
+    ok(s2.smp==='lcm' && s2.sch==='beta57', 'switched off: lcm / beta57 again (' + JSON.stringify(s2) + ')');
+    ok(await page.evaluate(() => { setSheet(); const on = document.querySelector('#stSteady').checked; closeSheet(); return on && steadyOn(); }), '⚙ 🧭 Steady carry-ons is on by default'); }
   console.log(fails ? fails + ' FAILED' : 'ALL PASS'); await br.close(); srv.close(); process.exit(fails ? 1 : 0);
 })();
