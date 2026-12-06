@@ -1,0 +1,91 @@
+// 🎨 Hold the look (Jordan 2026-12-06: "with tri it almost bakes its look the longer you continue on a clip"): every ➕ carry-on gets one
+// steady RenderDeckClipColorMatch grade part of the way back to the first clip of its linked run; ⚙ Off / Light / Medium / Strong. Fake PC.
+// Run: CLIP=<a ~5 s video> NODE_PATH=$(npm root -g) node reel-5b1e7c94d2a0/tests/t_hold.js   (from the repo root)
+const { chromium } = require('playwright');
+const path = require('path'), http = require('http'), fs = require('fs');
+const R = 'http://render.test', CLIP = process.env.CLIP;
+if(!CLIP || !fs.existsSync(CLIP)){ console.log('set CLIP to a short video'); process.exit(2); }
+let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if(!c) fails++; };
+const SCHEMA = {
+  UNETLoader:{input:{required:{unet_name:[['minimax_h3_ref2va_pruned_int8_convrot.safetensors', 'singularityV2X10eros_prismPIKA.safetensors', 'Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion_realism_int8_convrot.safetensors']], weight_dtype:[['default']]}}},
+  LoraLoaderModelOnly:{input:{required:{lora_name:[['glow.safetensors']], strength_model:['FLOAT', {default:1}]}}},
+  BasicScheduler:{input:{required:{scheduler:[['simple', 'beta', 'beta57']]}}},
+  MiniMaxH3MotionContext:{input:{required:{}, optional:{context_frames:['IMAGE'], context_latent:['LATENT'], audio_vae:['VAE'], context_audio:['AUDIO']}}},
+  CLIPLoader:{input:{required:{clip_name:[['minimax_h3_text_encoder.safetensors']], type:[['minimax']], device:[['default']]}}},
+  VAELoader:{input:{required:{vae_name:[['minimax_h3_video_vae_fp16.safetensors', 'minimax_h3_audio_vae.safetensors']]}}},
+  ImageBatch:{input:{required:{image1:['IMAGE'], image2:['IMAGE']}}},
+};
+const OTHER = ['ColorMatch','RenderDeckClipColorMatch','ConditioningSetTimestepRange','ConditioningCombine','MiniMaxH3ReferenceToVideo','NAGGuiderMiniMaxH3','CLIPTextEncode','MiniMaxH3MotionContextTrim','MiniMaxH3MotionContextSaveLatent','MiniMaxH3MotionContextLoadLatent','MiniMaxH3AddGuide','MMH3FitReferences','RenderDeckH3Join',
+  'LoadImage','LoadVideo','BasicGuider','KSamplerSelect','RandomNoise','SamplerCustomAdvanced','VAEDecodeTiled','VAEDecodeAudio','CreateVideo','SaveVideo','ConcatenateVideo','GetVideoComponents','ImageScale',
+  'SplitSigmas','DisableNoise','PreviewImage','Video Slice','ImageFromBatch','TrimAudioDuration','VAEEncode','LTXVSeparateAVLatent','LTXVConcatAVLatent','ManualSigmas'];
+const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
+(async () => {
+  const root = path.join(__dirname, '..', '..'); const srv = http.createServer((q, r) => { const f = path.join(root, decodeURIComponent(q.url.split('?')[0]).replace(/\/$/, '/index.html'));
+    fs.readFile(f, (e, b) => { if(e){ r.writeHead(404); r.end(); return; } r.writeHead(200, {'Content-Type':/\.html$/.test(f) ? 'text/html' : /\.png$/.test(f) ? 'image/png' : 'application/octet-stream'}); r.end(b); }); }).listen(8087);
+  const br = await chromium.launch(), ctx = await br.newContext({viewport:{width:390, height:844}, deviceScaleFactor:2}), page = await ctx.newPage();
+  page.on('pageerror', e => { console.log('PAGE ERROR', e.message); fails++; });
+  const sent = []; let noHelper = false;
+  const fake = async rt => { const u = new URL(rt.request().url()), p = u.pathname, J = o => rt.fulfill({status:200, contentType:'application/json', headers:{'Access-Control-Allow-Origin':'*'}, body:JSON.stringify(o)});
+    if(p==='/system_stats') return J({devices:[]});
+    if(p==='/object_info' || p.startsWith('/object_info/')){ const c = decodeURIComponent(p.slice(13)), oth = OTHER.filter(o => !(noHelper && o==='RenderDeckClipColorMatch'));
+      if(!c){ const all = Object.assign({}, SCHEMA); oth.forEach(o => all[o] = {input:{required:{}}}); return J(all); } return J(SCHEMA[c] ? {[c]:SCHEMA[c]} : oth.includes(c) ? {[c]:{input:{required:{}}}} : {}); }
+    if(p==='/agent/status') return J({agent:1, comfy:'up', wanted:true});
+    if(p==='/queue') return J({queue_running:[], queue_pending:[]});
+    if(p==='/renderdeck/images') return J({shared:true, pc:'Output_Render', images:[]});
+    if(p.startsWith('/userdata/')) return rt.request().method()==='GET' ? rt.fulfill({status:404, headers:{'Access-Control-Allow-Origin':'*'}, body:''}) : J({});
+    if(p.startsWith('/renderdeck/')) return J({});
+    if(p==='/view') return rt.fulfill({status:200, contentType:'video/webm', headers:{'Access-Control-Allow-Origin':'*'}, body:fs.readFileSync(CLIP)});
+    if(p==='/upload/image') return J({name:'up_' + Date.now() + '.png', subfolder:'h3deck', type:'input'});
+    if(p==='/prompt'){ const pid = 'p' + (sent.length + 1); sent.push({pid, g:JSON.parse(rt.request().postData()).prompt}); return J({prompt_id:pid}); }
+    if(p.startsWith('/history')) return J({});
+    return rt.fulfill({status:404, headers:{'Access-Control-Allow-Origin':'*'}, body:''}); };
+  await page.route(R + '/**', fake);
+  const DECK = {pcs:[{name:'Render', url:R, on:true, speed:1}], f:{model:'', aspect:'16:9', mp:0.41, turbo:true}, takes:[], lib:[], media:{}, up:{}};
+  await page.addInitScript(deck => { if(!sessionStorage.getItem('init')){ localStorage.clear(); localStorage.setItem('h3deck', JSON.stringify(deck)); sessionStorage.setItem('init', '1'); } }, DECK);
+  await page.goto('http://127.0.0.1:8087/reel-5b1e7c94d2a0/'); await page.waitForFunction(() => window.REEL && REEL.E() && REEL.E().ready(), null, {timeout:30000}); await page.waitForTimeout(800);
+  const eng = page.frames().find(f => /engine=1/.test(f.url()));
+  const finish = async () => { await eng.evaluate(() => { H3.S.takes.forEach(t => { if(t.state!=='working') return; t.state = 'done'; t.pieces.forEach(p => { p.state = 'done'; p.file = {filename:t.name + '_p.webm', subfolder:'Output_Render/' + t.dir, type:'output'}; }); t.final = {filename:t.name + '.webm', subfolder:'Output_Render/' + t.dir, type:'output'}; }); H3.saveNow(); });
+    await page.evaluate(() => REEL.refresh()); await page.waitForTimeout(1500); };
+  // clip 1 (✍ New clip), then ➕ Next twice through the sheet
+  await page.click('[data-act="make"]'); await page.waitForTimeout(200); await page.fill('#mkW', 'A woman waves at the camera'); await page.click('#nSeg [data-n="1"]'); await page.click('#mkGo'); await page.waitForTimeout(2500); await finish();
+  const c1 = await page.evaluate(() => REEL.clips()[0].pick);
+  ok(await page.evaluate(() => REEL.holdFor ? true : typeof holdFor==='function'), 'holdFor is there');
+  const next = async w => { const n0 = sent.length; await page.click('#nextBtn'); await page.waitForTimeout(200); await page.fill('#nxW', w); await page.click('#nSeg [data-n="1"]'); await page.click('#nxGo'); await page.waitForTimeout(2500); return sent.slice(n0).filter(x => x.g); };
+  const check = (G, str, label) => { const cm = nodes(G, 'RenderDeckClipColorMatch'); const n = cm[0], ref = n && G[n.inputs.image_ref[0]], sl = ref && G[ref.inputs.video[0]], lv = sl && G[sl.inputs.video[0]], img = n && G[n.inputs.image[0]];
+    return {n:cm.length, str:n && n.inputs.strength, light:n && n.inputs.light, all:n && n.inputs.stat_count===0, ref:ref && ref.class_type, slice:sl && sl.class_type, dur:sl && sl.inputs.duration, file:lv && lv.inputs.file, from:img && img.class_type}; };
+  let g = await next('She sits down'); await finish();
+  let h = check(g[0].g);
+  ok(g.length===1 && h.n===1 && h.str===0.6 && h.light===true && h.all && h.ref==='GetVideoComponents' && h.slice==='Video Slice' && h.dur > 0 && h.dur <= 1.5 && h.from==='MiniMaxH3MotionContextTrim', '➕ Next (clip 2) gets one Medium 0.6 grade over the whole new clip toward clip 1 (' + JSON.stringify(h) + ')');
+  const file1 = h.file;
+  // the seam ramp still comes after it, landing the first frames on the clip before's last frame
+  { const G = g[0].g, cm = nodes(G, 'ColorMatch'), hid = Object.keys(G).find(k => G[k].class_type==='RenderDeckClipColorMatch'), tgt = cm[0] && G[cm[0].inputs.image_target[0]];
+    ok(cm.length===6 && tgt && tgt.inputs.image[0]===hid, 'the 1.5 s seam ramp to the clip before still runs, on the held frames (' + JSON.stringify([cm.length, tgt && tgt.inputs.image]) + ')'); }
+  g = await next('She stands up again'); await finish();
+  h = check(g[0].g);
+  ok(g.length===1 && h.n===1 && h.file===file1, '➕ Next from clip 2 (clip 3) is held toward clip 1, not clip 2 (' + JSON.stringify([h.file, file1]) + ')');
+  const t3 = await eng.evaluate(() => { const t = H3.S.takes[0]; return t.hold; });
+  ok(t3 && t3.src===c1 && t3.str===0.6, 'the take remembers which clip it was held to (' + JSON.stringify(t3) + ')');
+  // a ⛓️‍💥 unlinked clip starts a new run: the next one holds toward it
+  await page.evaluate(() => { const cs = REEL.clips(); cs[2].link = false; REEL.save && REEL.save(); });
+  g = await next('She walks to the window'); await finish();
+  h = check(g[0].g); const c3f = await eng.evaluate(id => { const t = H3.deckTake ? H3.deckTake(id) : H3.S.takes.find(x => x.id===id); return t.final.filename; }, await page.evaluate(() => REEL.clips()[2].pick));
+  ok(h.n===1 && h.file!==file1 && String(h.file).includes(c3f.replace(/\.webm$/, '')), 'after an unlinked clip, the run starts again from that clip (' + JSON.stringify([h.file, c3f]) + ')');
+  // ⚙ Strong / Off
+  await page.evaluate(() => setSheet()); await page.waitForTimeout(200);
+  ok(await page.evaluate(() => [...document.querySelectorAll('#stHold button')].map(b => b.textContent + (b.classList.contains('on') ? '*' : '')).join()==='Off,Light,Medium*,Strong'), '⚙ shows 🎨 Hold the look with Medium on');
+  await page.click('#stHold [data-h="0.85"]'); await page.click('[data-close]');
+  g = await next('She looks out'); await finish(); h = check(g[0].g);
+  ok(h.n===1 && h.str===0.85, 'Strong sends 0.85 (' + JSON.stringify(h) + ')');
+  await page.evaluate(() => setSheet()); await page.waitForTimeout(200); await page.click('#stHold [data-h="0"]'); await page.click('[data-close]');
+  g = await next('She turns around'); await finish(); h = check(g[0].g);
+  ok(h.n===0 && nodes(g[0].g, 'ColorMatch').length===6, 'Off: no hold grade, the seam ramp only');
+  // a PC without the helper node: skipped, nothing breaks
+  await page.evaluate(() => setSheet()); await page.waitForTimeout(200); await page.click('#stHold [data-h="0.6"]'); await page.click('[data-close]');
+  noHelper = true; await eng.evaluate(() => { H3.S.pcs.forEach(p => { const o = H3.pcOf ? H3.pcOf(p.url) : null; if(o && o.oi) delete o.oi.RenderDeckClipColorMatch; }); });
+  g = await next('She sits again'); await finish(); h = check(g[0].g);
+  ok(g.length===1 && h.n===0, 'a PC without the clip colour match node still renders, without the hold (' + JSON.stringify(h) + ')');
+  // ✍ a first clip (no carry-on) never gets it
+  { const n0 = sent.length; await page.evaluate(() => REEL.E().make({words:'A cat sleeps', n:1})); await page.waitForTimeout(2500); const gm = sent.slice(n0).filter(x => x.g);
+    ok(gm.length===1 && nodes(gm[0].g, 'RenderDeckClipColorMatch').length===0, 'a new clip (no carry-on) is never held'); }
+  console.log(fails ? fails + ' FAILED' : 'ALL PASS'); await br.close(); srv.close(); process.exit(fails ? 1 : 0);
+})();

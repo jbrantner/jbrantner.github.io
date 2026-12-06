@@ -3860,12 +3860,14 @@ function pieceGraph(t, i, oi, names, X){ // X (🧵 seams in one job): {add, g, 
       if(oi.ColorMatch && B.cmA && as) lBase.refA = [add('ImageFromBatch', {image:[as, 0], batch_index:R.ea - 1, length:1}), 0];
       if(oi.ColorMatch && B.cmB) lBase.refB = [add('ImageFromBatch', {image:[ls, 0], batch_index:R.s, length:1}), 0]; } }
   let trim = null;
-  let ctxRef = null;
+  let ctxRef = null, holdRef = null;
   if(pc.ctx && i===0 && t.cont){ // carry on the given video: its last frames are pinned (resized to this clip by the node)
     let cv = [add('LoadVideo', {file:names[t.cont]}), 0];
     if(t.contCut) cv = [add('Video Slice', {video:cv, start_time:0, duration:t.contCut, strict_duration:false}), 0]; // ➕ from a moment inside it: only up to there
     const gc = add('GetVideoComponents', {video:cv}), snd = (S.media[t.cont] || {}).sound!==false;
     if(oi.ColorMatch) ctxRef = [add('ImageFromBatch', {image:[gc, 0], batch_index:4095, length:1}), 0]; // (its last frame: ImageFromBatch stops at the end)
+    if(t.hold && names[t.hold.id] && +t.hold.str > 0 && oi.RenderDeckClipColorMatch){ const hv = add('Video Slice', {video:[add('LoadVideo', {file:names[t.hold.id]}), 0], start_time:Math.max(0, +t.hold.a || 0), duration:Math.max(0.1, Math.round(((+t.hold.b || 0) - (+t.hold.a || 0)) * 1000) / 1000), strict_duration:false});
+      holdRef = [add('GetVideoComponents', {video:[hv, 0]}), 0]; }
     const mc = add('MiniMaxH3MotionContext', Object.assign({conditioning:cond, vae, latent:lat, context_length:String(CTX), audio_context_length:24, context_frames:[gc, 0]}, snd ? {audio_vae:avae, context_audio:[gc, 1]} : {}));
     cond = [mc, 0]; trim = [mc, 1]; }
   else if(pc.ctx){ const ld = add('MiniMaxH3MotionContextLoadLatent', {latent_path:ctxDir(t, i), clip_index:i});
@@ -3946,6 +3948,11 @@ function pieceGraph(t, i, oi, names, X){ // X (🧵 seams in one job): {add, g, 
   // 🎨 (Jordan 2026-11-21, Reel: "It's not a very good seam if the lighting suddenly changes"): MiniMax carries the motion over but not the
   // exposure, so a carry-on opened ~20% brighter and cooler than the clip before (measured). Its first 1.5 s are colour-matched to the clip
   // before's last frame (KJNodes ColorMatch, mkl), full strength at the cut and easing to none, so the seam matches and its own light comes in slowly
+  // 🎨 Hold the look: every carry-on nudged the colours, contrast and saturation a little further (TriPRISM most: turbo + realism baked in),
+  // and the next one started from there, so a long run drifted and "baked". One steady grade for the whole new clip (Render Deck helper's
+  // RenderDeckClipColorMatch, Lab mean + spread, same on every frame) part of the way toward the run's first clip stops it adding up;
+  // the seam ramp below still lands its first frames on the clip before's last frame
+  if(holdRef && trim) ims = [add('RenderDeckClipColorMatch', {image:ims, image_ref:holdRef, strength:Math.round(Math.min(1, +t.hold.str) * 100) / 100, light:true, stat_start:0, stat_count:0}), 0];
   if(ctxRef && trim){ const D = +pc.deliv || 0, RAMP = CM_RAMP, STEP = 6;
     if(D > RAMP + STEP){ let acc = null;
       for(let k = 0; k < RAMP; k += STEP){ const part = [add('ColorMatch', {image_ref:ctxRef, image_target:[add('ImageFromBatch', {image:ims, batch_index:k, length:STEP}), 0], method:'mkl', strength:Math.round((1 - k / RAMP) * 100) / 100, multithread:true}), 0];
@@ -4021,6 +4028,7 @@ const ownCarry = t => !!(t && t.cont && t.carry && t.carry.own);
 // light that changes in the clip still changes; without it, KJNodes ColorMatch (mkl) frame by frame toward the reference's middle frame.
 // Sound, length and size stay as they are, so it's the same clip with the same trim, only its colours moved.
 const GRADE_REF_MAX = 4;
+const HOLD_REF = 1.5; // 🎨 Hold the look: seconds of the run's first clip read for its look (decoded on the PC during the render: kept short for Render's 16 GB)
 const gradeOk = oi => !!(oi && oi.LoadVideo && oi.GetVideoComponents && oi.CreateVideo && (oi.RenderDeckClipColorMatch || oi.ColorMatch));
 function gradeGraph(t, oi){
   const g = {}; let n = 0; const add = (cls, inputs) => { const id = String(++n); g[id] = {class_type:cls, inputs, _meta:{title:cls}}; return id; };
@@ -4745,7 +4753,7 @@ function snapshot0(){ // the form, frozen into a take
     back:sm && f.smBack && f.smBack.vid===f.smVid ? Object.assign({}, f.smBack, {key:uid('k')}) : null, // 🪄 Smooth track / 🔁 loop: back into the clips
     neg:keepOut(f), negScale:+f.negScale || NAG.scale, fin:f.finOn && ENGINE && f.finM && f.finM!==f.model ? {at:+f.finAt || 0.5, m:f.finM} : f.finOn && finAble(f.model) ? Object.assign({at:+f.finAt || 0.5}, f.finU ? {u:true} : ENGINE && f.finT ? {t:true} : {}) : null,
     h3:!sm && f.h3 ? h3Form(f) : null,
-    styled:!sm && styledOn(f, pieces), look:sm ? null : lookSnap(), lines:lineSnap(f), descOff:JSON.parse(JSON.stringify(f.descOff || {})), shuffle:sm ? 0 : f.shuffle===2 ? 2 : f.shuffle ? 1 : 0, fill:!sm && f.fillRefs ? 1 : 0, refLate:!sm && +f.refLate > 0 ? +f.refLate : 0, rstr:sm ? null : rstrSnap(f),
+    styled:!sm && styledOn(f, pieces), look:sm ? null : lookSnap(), lines:lineSnap(f), descOff:JSON.parse(JSON.stringify(f.descOff || {})), shuffle:sm ? 0 : f.shuffle===2 ? 2 : f.shuffle ? 1 : 0, fill:!sm && f.fillRefs ? 1 : 0, refLate:!sm && +f.refLate > 0 ? +f.refLate : 0, rstr:sm ? null : rstrSnap(f), hold:!sm && contOn() && f.hold && S.media[f.hold.id] ? Object.assign({}, f.hold) : null,
     prompt:sm && !f.prompt.trim() ? SM_PROMPT : f.prompt, seconds:+f.seconds,
     pieces:pieces.map((p, i) => Object.assign({}, p, {prompt:sm ? (pieces.length > 1 ? piecePrompt(f.prompt.trim() || SM_PROMPT, pieces, i) : f.prompt.trim() || SM_PROMPT) : (f.pieceText[i] != null && pieces.length > 1 ? f.pieceText[i] : piecePrompt(f.prompt, pieces, i)), state:'new'}))};
 }
@@ -4822,7 +4830,7 @@ async function sendPieces(t, from){
   if(STYLEL && !from && !t.pieces.some(p => p.pid)) styleIn(t); // 🎨 Reel's style LoRAs for this shot (a brand-new take only)
   if(!from && !t.pieces.some(p => p.pid)) formLeakOff(t); // 🚫 an H3 Deck form LoRA she never picked in Reel (a brand-new take only)
   const url = t.pc, oi = pcOf(url).oi, names = {}, M0 = resolveModel(oi, t.model, t.turbo), T = castTake(t, !(M0 && M0.fl2v));
-  const ids = t.combo ? (seamOne(t) ? [...T.imgs.map(r => r.id), ...T.vids.map(r => r.id)] : []) : [t.sm && !t.sm.file && t.sm.vid, t.ctl && t.ctl.vid, t.ctl2 && t.ctl2.vid, t.cont, t.first, t.lastImg, ...T.imgs.map(r => r.id), ...(t.pins || []).map(r => r.id), ...(t.redo && t.redo.kp ? t.redo.kp.pins.map(p => p[1]) : []), ...T.vids.map(r => r.id), ...t.auds.map(r => r.id), ...t.follow.map(r => r.id)].filter(Boolean);
+  const ids = t.combo ? (seamOne(t) ? [...T.imgs.map(r => r.id), ...T.vids.map(r => r.id)] : []) : [t.sm && !t.sm.file && t.sm.vid, t.ctl && t.ctl.vid, t.ctl2 && t.ctl2.vid, t.cont, t.hold && t.hold.id, t.first, t.lastImg, ...T.imgs.map(r => r.id), ...(t.pins || []).map(r => r.id), ...(t.redo && t.redo.kp ? t.redo.kp.pins.map(p => p[1]) : []), ...T.vids.map(r => r.id), ...t.auds.map(r => r.id), ...t.follow.map(r => r.id)].filter(Boolean);
   for(const id of [...new Set(ids)]) names[id] = await upload(url, id);
   if(t.cont) t.contFile = names[t.cont];
   for(let i = from; i < t.pieces.length; i++){
@@ -7606,6 +7614,12 @@ if(ENGINE){
       S.media[id] = {id, kind:'vid', name:'➕ ' + fmtS(at) + ' into ' + fl.filename, type:'video/mp4', remote:fileArg(fl), url:viewUrl(t.pc, fl), w:t.w, h:t.h, fps:FPS, sound:true, dur,
         cut:near ? 0 : Math.round(at * 1000) / 1000, carry:{src:t.id, at, film:'', clip:'', key:uid('k'), own:true, guide:null, len:0}, thumb:''};
       Object.assign(S.f, {sm:false, fl:true, first:id, last:false, aspect:'pic', prompt:REEL_LEAD + keepOf(o, KEEP_NEXT) + whoWords(o.words, o.who), pieceText:{}, refLate:REF_LATE});
+      // 🎨 Hold the look (Jordan 2026-12-06: "with tri it almost bakes its look the longer you continue on a clip"): o.hold = {take, a, b, str},
+      // the first clip of this linked run. The new clip gets one steady colour grade part of the way back to that clip's look (see pieceGraph)
+      { const H = o.hold, ht = H && +H.str > 0 && deckTake(H.take), hf = ht && takeFile(ht); delete S.f.hold;
+        if(hf){ const hd = takeFrames(ht) / FPS, a0 = Math.max(0, Math.min(+H.a || 0, hd - 0.1)), b0 = Math.max(a0 + 0.1, Math.min(+H.b || hd, hd, a0 + HOLD_REF)), hid = uid('m');
+          S.media[hid] = {id:hid, kind:'vid', name:'🎨 look of ' + hf.filename, type:'video/mp4', remote:fileArg(hf), url:viewUrl(ht.pc, hf), w:ht.w, h:ht.h, fps:FPS, sound:false, dur:hd, cut:0, thumb:''};
+          S.f.hold = {id:hid, a:Math.round(a0 * 1000) / 1000, b:Math.round(b0 * 1000) / 1000, str:Math.min(1, +H.str), src:ht.id}; } }
       if(!/<\s*ref\s*image\s*\d+\s*>/i.test(S.f.prompt)) S.f.imgs = (S.f.imgs || []).filter(r => r.pose || r.pin);
       setLen(Math.max(1, Math.min(5, +o.secs || 5))); return go(o.n); },
     // 🪄 Smooth (Jordan 2026-11-20, Reel's ✂ Edit): H3 Deck's own 🪄 Smooth on a finished clip: 📐 spacing measured from how far things

@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="reel-build" content="2026-12-06-3">
+<meta name="reel-build" content="2026-12-06-4">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#111217">
@@ -425,6 +425,18 @@ const JOIN_MAX = 6.5;
 const CUT_KINDS = ['new', 'upload', 'angle'];
 const isCut = c => { const cs = clips().includes(c) ? clips() : ((S.reels || []).find(r => (r.clips || []).includes(c)) || {}).clips || [], i = cs.indexOf(c); return i > 0 && (c.link===false || (c.link!==true && CUT_KINDS.includes(c.kind))); };
 const isLinked = c => { const i = clips().indexOf(c); return i > 0 && !isCut(c); };
+// 🎨 Hold the look (Jordan 2026-12-06: "with tri it almost bakes its look the longer you continue on a clip"): every ➕ carry-on starts
+// from the clip before's last frames, so whatever colour, contrast and saturation push the model adds (TriPRISM most) piles up clip after
+// clip. Each new carry-on gets one steady grade part of the way back toward the first clip of its linked run (its middle 1.5 s), so it can't
+// keep adding up. S.hold = strength (0 off; unset = 0.6). Needs the Render Deck helper's clip colour match node on the PC, else skipped
+const HOLD_DEF = 0.6;
+const holdStr = () => S.hold==null ? HOLD_DEF : +S.hold || 0;
+function holdFor(take){ const str = holdStr(); if(!(str > 0) || !take) return null;
+  const r = (S.reels || []).find(x => (x.clips || []).some(c => c.pick===take)); if(!r) return null;
+  const cs = r.clips; let j = cs.findIndex(c => c.pick===take); while(j > 0 && !isCut(cs[j])) j--;
+  const a = cs[j]; if(!a || !a.pick || !doneOf(a.pick)) return null;
+  const s0 = inOf(a), s1 = endOf(a); if(!(s1 > s0)) return null; const m = (s0 + s1) / 2, h = Math.min(0.75, (s1 - s0) / 2);
+  return {take:a.pick, a:Math.round((m - h) * 1000) / 1000, b:Math.round((m + h) * 1000) / 1000, str}; }
 function setLink(c, on){ if(!c) return; c.link = !!on; save(); VSIG = ''; refresh(); }
 // (Jordan 2026-11-30 sketch: "instead of 'linked to clip 3' we have a circle representing an unlinked clip and a line connecting which
 // clips actually go together") the 🔗 button under the wheel is gone: between each two clips of the wheel sits a line (linked) or a
@@ -1130,13 +1142,13 @@ function nextSheet(){ const i = curI(), c = cur(), N = clips()[i + 1]; if(!c) re
   $('#nxGo').onclick = async () => { o.words = $('#nxW').value.trim(); if(!o.words && !N){ toast('Write what happens next first'); return; } o.then = !N && $('#nxT') ? $('#nxT').value.split('\n').map(x => x.trim()).filter(Boolean) : [];
     // (a clip that would get longer than JOIN_MAX stays its own ⇿ clip, so the 🎬 Final pass's window still fits the PCs' memory)
     if(N && !o.con){ if(!o.words){ toast('Write what happens in between first'); return; }
-      const ids = await send($('#nxGo'), () => E.carry({take:c.pick, at:endOf(c), words:o.words, who:o.who, secs:Math.max(1, o.secs), n:o.n}), '⇿ Sent: it carries on from clip ' + (i + 1) + ' and goes in before clip ' + (i + 2) + ', not connected to it', L);
+      const ids = await send($('#nxGo'), () => E.carry({take:c.pick, hold:holdFor(c.pick), at:endOf(c), words:o.words, who:o.who, secs:Math.max(1, o.secs), n:o.n}), '⇿ Sent: it carries on from clip ' + (i + 1) + ' and goes in before clip ' + (i + 2) + ', not connected to it', L);
       if(ids){ const nc = addClip(i + 1, {kind:'next', words:o.words, who:o.who, look:cl(L)}); addTakes(nc, ids, {after:c.pick, look:cl(L)}, o.words); gfxAdd(nc, ids); N.link = false; save(); refresh(); } return; }
     // ⇿ (Jordan 2026-11-30: "I insert between clip 3 and 4 but it just redos clip 4. It should insert a clip to become the new 4 and then push
     // clip 4 into being clip 5"): 🔗 Lands on always goes in as its own clip between the two, never as a longer option of one of them
     if(N){ const ids = await send($('#nxGo'), () => E.fill({takeA:c.pick, outA:endOf(c), takeB:N.pick, inB:inOf(N), secs:o.secs, words:o.words, who:o.who, n:o.n}), '⇿ Sent: it goes in as clip ' + (i + 2) + ', and clip ' + (i + 2) + ' becomes clip ' + (i + 3), L);
       if(ids){ const nc = addClip(i + 1, {kind:'insert', words:o.words, who:o.who, look:cl(L)}); addTakes(nc, ids, {after:c.pick, before:N.pick, look:cl(L)}, o.words); gfxAdd(nc, ids); } return; }
-    const ids = await send($('#nxGo'), () => E.carry({take:c.pick, at:endOf(c), words:o.words, who:o.who, secs:o.secs, n:o.n}), '➕ Sent', L);
+    const ids = await send($('#nxGo'), () => E.carry({take:c.pick, hold:holdFor(c.pick), at:endOf(c), words:o.words, who:o.who, secs:o.secs, n:o.n}), '➕ Sent', L);
     if(ids){ const nc = addClip(i + 1, {kind:'next', words:o.words, who:o.who, look:cl(L)}); addTakes(nc, ids, {after:c.pick, look:cl(L)}, o.words); gfxAdd(nc, ids);
       if(o.then && o.then.length){ R().chain = {after:nc.id, lines:o.then, who:o.who.slice(), look:cl(L), secs:o.secs, n:o.n, fx:!!S.genFx}; save(); drawChain(); toast('🔗 ' + o.then.length + ' more clip' + (o.then.length===1 ? '' : 's') + ' will follow, one after another'); } } }; }
 
@@ -1147,7 +1159,7 @@ function nextSheet(){ const i = curI(), c = cur(), N = clips()[i + 1]; if(!c) re
 function redoPlan(i, free){ const cs = clips(), c = cs[i], P = isCut(c) ? null : cs[i - 1], N = free ? null : cs[i + 1], L = clamp(lenOf(c) || (c.secs || 5), 0.5, 5);
   if(P && !doneOf(P.pick)) return {err:'The clip before is still rendering'}; if(N && !doneOf(N.pick)) return {err:'The clip after is still rendering'};
   if(P && N) return {how:'⇿ Lands between the clip before and the clip after, so it lines up with both.', secs:L, lo:0.5, run:o => E.fill({takeA:P.pick, outA:endOf(P), takeB:N.pick, inB:inOf(N), secs:o.secs, words:o.words, who:o.who, n:o.n}), meta:{after:P.pick, before:N.pick}};
-  if(P) return {how:'➕ Carries on from the end of the clip before, like the first time.', secs:L, lo:1, run:o => E.carry({take:P.pick, at:endOf(P), words:o.words, who:o.who, secs:o.secs, n:o.n}), meta:{after:P.pick}};
+  if(P) return {how:'➕ Carries on from the end of the clip before, like the first time.', secs:L, lo:1, run:o => E.carry({take:P.pick, hold:holdFor(P.pick), at:endOf(P), words:o.words, who:o.who, secs:o.secs, n:o.n}), meta:{after:P.pick}};
   if(N) return {how:'⏪ Leads into the clip after, so it lands on its first frame.', secs:L, lo:1, run:o => E.lead({take:N.pick, at:inOf(N), secs:o.secs, words:o.words, who:o.who, n:o.n}), meta:{before:N.pick}};
   if(c.kind==='upload') return {err:'An uploaded clip can\'t be made again: try ✂ Edit › 🎨 Change it'};
   const base = c.takes.find(doneOf);
@@ -1455,6 +1467,8 @@ function setSheet(){ const L = E ? E.look() : {}, M = E ? E.models() : [], pcs =
       <div class="lab"><span id="stMixN"></span><span class="note" id="stMixV"></span></div><input type="range" id="stMixIn" min="0.125" max="0.875" step="0.125" value="${+L.finAt || 0.5}" style="width:100%"><div class="note">The filled part is the start model's share of the steps. It shapes the motion and layout; the finish model does the last steps, the look and detail.</div></div>`; })()}
     <label class="row" style="align-items:center;gap:8px;margin-top:10px"><input type="checkbox" id="stReal" ${L.boost ? 'checked' : ''}><span>✨ Realism LoRAs</span><span class="note">for new clips</span></label>
     <div class="note">Adds five realism and detail LoRAs out of sight: Realism V2 0.5, Detail Slider 0.75, Realism Slider 0.5, Realism People 0.5 (with its word r34l1sm) and Cinematic V2 0.5. Works on any model, both models of a duo too. Only the ones a PC has are sent. Left out of 🧊 3D and ✏ 2D styled clips. Off: no extra LoRAs.</div>
+    <div class="lab"><span>🎨 Hold the look on ➕ Next</span></div><div class="seg" id="stHold">${[[0, 'Off'], [0.4, 'Light'], [0.6, 'Medium'], [0.85, 'Strong']].map(([v, n]) => `<button data-h="${v}" class="${Math.abs(holdStr() - v) < 0.01 ? 'on' : ''}">${n}</button>`).join('')}</div>
+    <div class="note">Each clip that carries on is colour-graded part of the way back to the first clip of its linked run, so colours, contrast and saturation don't keep building up the longer you go (TriPRISM drifts the most). It's one even grade over the whole new clip, so light that changes inside it still changes, and its first frames still match the clip before.</div>
     <div class="lab"><span>Shape for new clips</span></div><div class="seg" id="stA">${[['16:9', 'Wide'], ['9:16', 'Tall'], ['1:1', 'Square']].map(([k, n]) => `<button data-a="${k}" class="${L.aspect===k ? 'on' : ''}">${n}</button>`).join('')}</div>
     ${(() => { const Z = (L.sizes || {})[L.aspect] || (L.sizes || {})['16:9'] || {std:'864×480', hi:'1280×704'}; /* 📐 (Jordan 2026-12-06: "an option for 0.9 mp on any checkpoint") */
       return `<div class="lab"><span>Size for new clips</span></div><div class="seg" id="stZ"><button data-z="0" class="${L.mp >= 0.9 ? '' : 'on'}">Standard · ${esc(Z.std)}</button><button data-z="0.9" class="${L.mp >= 0.9 ? 'on' : ''}">0.9 MP · ${esc(Z.hi)}</button></div>
@@ -1488,6 +1502,7 @@ function setSheet(){ const L = E ? E.look() : {}, M = E ? E.models() : [], pcs =
     if(ma) ma.onchange = () => put(ma.value, du && du.checked, mb ? mb.value : S.duoEnd);
     if(du) du.onchange = () => put(ma.value, du.checked, mb ? mb.value : S.duoEnd);
     if(mb) mb.onchange = () => put(ma.value, true, mb.value); }
+  $$('#stHold button').forEach(b => b.onclick = () => { S.hold = +b.dataset.h; save(); $$('#stHold button').forEach(x => x.classList.toggle('on', x===b)); toast(S.hold > 0 ? '🎨 Hold the look: ' + b.textContent + ' for new ➕ carry-ons' : '🎨 Hold the look off'); });
   { const sr = $('#stReal'); if(sr) sr.onchange = () => { E.setLook({boost:sr.checked}); toast(sr.checked ? '✨ Realism LoRAs on for new clips' : '✨ Realism LoRAs off'); }; } // (Jordan 2026-12-05: "a realism Lora's option")
   $$('#stA button').forEach(b => b.onclick = () => { E.setLook({aspect:b.dataset.a}); setSheet(); });
   $$('#stZ button').forEach(b => b.onclick = () => { const hi = b.dataset.z==='0.9'; E.setLook({mp:hi ? 0.9 : 0}); toast(hi ? '📐 New clips at 0.9 MP on your picked model' : '📐 New clips at the standard size'); setSheet(); }); }
@@ -2522,7 +2537,7 @@ async function chainTick(r0){ if(CHB || !E || !READY) return; const r = r0 || R(
   if(!c.pick || !doneOf(c.pick)){ if(c.takes.length && c.takes.every(id => /failed|gone/.test(info(id).state))) stop('Stopped keeping going: clip ' + (i + 1) + "'s options didn't work"); return; }
   CHB = true; try{ const w = ch.lines[0];
     let x = null; try{ x = await eOne(async () => { try{ E.setLoraFirst && E.setLoraFirst(...lfSides(r), ltOf(r)); }catch(e){} try{ E.setAttrs && E.setAttrs(cl(ch.look.attrs), cl(ch.look.fit), cl(r.art), ch.look && ch.look.scene!=null ? ch.look.scene : r.scene==null ? 'auto' : r.scene, cl(ch.look.doff)); }catch(e){}
-      slSend(ch.look || {}, r); try{ return await E.carry({take:c.pick, at:endOf(c), words:w, who:ch.who, secs:ch.secs, n:ch.n}); } finally { slSend(null); } }); }catch(e){ x = {err:e.message}; }
+      slSend(ch.look || {}, r); try{ return await E.carry({take:c.pick, hold:holdFor(c.pick), at:endOf(c), words:w, who:ch.who, secs:ch.secs, n:ch.n}); } finally { slSend(null); } }); }catch(e){ x = {err:e.message}; }
     if(r.chain!==ch) return; if(!x || x.err || !(x.ids || []).length){ ch.fails = (ch.fails || 0) + 1; save(); if(ch.fails >= 3) stop('Stopped keeping going: ' + ((x && x.err) || 'not sent')); return; }
     const nc = Object.assign({id:uid('c'), takes:[], pick:null, in:0, out:null, words:w, who:ch.who.slice(), meta:{}, kind:'next', look:cl(ch.look)}); nc.tw = {}; r.clips.splice(i + 1, 0, nc);
     ch.lines.shift(); ch.after = nc.id; ch.fails = 0; if(!ch.lines.length) r.chain = null;
