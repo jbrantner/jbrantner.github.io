@@ -480,7 +480,7 @@ body.bare #renderTab .note:not(#filmFormNote):not(.stl),body.bare #renderTab .sw
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-const FPS = 24, CTX = 22, HEAD = 1, LEAD = p => p.ctx ? p.ctx + HEAD : 0, MAXREF = {img:9, vid:3, aud:3};
+const FPS = 24, CTX = 22, CTX_OK = [5, 22, 39, 56], HEAD = 1, LEAD = p => p.ctx ? p.ctx + HEAD : 0, MAXREF = {img:9, vid:3, aud:3};
 // 🎞 Reel (Jordan 2026-11-20: "an app that uses the same engine … extremely simplified"): the Reel app at ../reel-5b1e7c94d2a0/ runs this page
 // hidden with ?engine=1. Then it keeps its own takes and form (h3reel_engine), reads H3 Deck's 📚 Library, PCs and look fresh each time, and
 // leaves H3 Deck's own save, its copies on the PCs and its pictures alone.
@@ -1205,11 +1205,13 @@ function plan(seconds, maxPiece, beats, cont, keyCuts){
   const out = []; let cum = 0;
   for(let j = 0; j < cuts.length; j++){
     const want = cuts[j] - cum, first = j===0 && !cont, last = j===cuts.length - 1; // cont: piece 1 carries on the given video
-    const maxGen = gridDn(cap + 5 + (first ? 0 : CTX)), minGen = first ? 22 : 39;
-    let gen = Math.min(maxGen, Math.max(minGen, (keyCuts && keyCuts.length && !keyCuts.near ? gridUp : gridNear)(want + (first ? 0 : CTX)))); // (key to key: never short of the key; guide cuts: nearest, so it doesn't drift)
-    if(last && !first){ while(gen - CTX < want - 8 && gen + 17 <= maxGen) gen += 17; }
-    const deliv = gen - (first ? 0 : CTX + HEAD); // HEAD: piece 2 on also drops its first decoded frame, which comes out too bright (a flash at the seam)
-    out.push({start:cum / FPS, gen, deliv, ctx:first ? 0 : CTX}); cum += deliv;
+    // (Reel 2026-12-06) cont as a number = that many context frames for the carried-on piece (MiniMaxH3MotionContext offers 5 / 22 / 39 / 56)
+    const C = j===0 && cont && CTX_OK.includes(+cont) ? +cont : CTX;
+    const maxGen = gridDn(cap + 5 + (first ? 0 : C)), minGen = first ? 22 : Math.max(22, C + 17);
+    let gen = Math.min(maxGen, Math.max(minGen, (keyCuts && keyCuts.length && !keyCuts.near ? gridUp : gridNear)(want + (first ? 0 : C)))); // (key to key: never short of the key; guide cuts: nearest, so it doesn't drift)
+    if(last && !first){ while(gen - C < want - 8 && gen + 17 <= maxGen) gen += 17; }
+    const deliv = gen - (first ? 0 : C + HEAD); // HEAD: piece 2 on also drops its first decoded frame, which comes out too bright (a flash at the seam)
+    out.push({start:cum / FPS, gen, deliv, ctx:first ? 0 : C}); cum += deliv;
     if(last && cum < F - 12) cuts.push(F); // rounding left too much: one more piece
     if(out.length > 400) break;
   }
@@ -1284,7 +1286,7 @@ function piecePrompt(text, pieces, i, total){
 }
 function currentPlan(){ if(S.f.sm) return smoothPlan(); const f = S.f, beats = parseBeats(f.prompt).beats, pins = refsOn().pins, cont = contOn();
   const keyCuts = f._cuts && f._cuts.length && !cont ? Object.assign(f._cuts.map(s => Math.round(s * FPS)), {near:true}) : pins.length >= 2 && !cont ? [...new Set(pins.map(r => Math.round((+r.pose.t || 0) * FPS)))].filter(x => x > 0).sort((a, b) => a - b) : null;
-  return plan(+f.seconds || 5, +f.maxPiece || 5, beats, cont, keyCuts); }
+  return plan(+f.seconds || 5, +f.maxPiece || 5, beats, cont && CTX_OK.includes(+f.ctxN) ? +f.ctxN : cont, keyCuts); }
 // Jordan 2026-11-03: a video in the First frame slot = "carry on this video": its last frames (and sound) lead into piece 1 through
 // H3 Motion Context (frames path), like a split clip's next piece, and the finished take is that video + the new part
 const contOn = () => { const f = S.f, m = f.fl && !f.sm && S.media[f.first]; return !!(m && m.kind==='vid'); };
@@ -3865,14 +3867,14 @@ function pieceGraph(t, i, oi, names, X){ // X (🧵 seams in one job): {add, g, 
       if(oi.ColorMatch && B.cmB) lBase.refB = [add('ImageFromBatch', {image:[ls, 0], batch_index:R.s, length:1}), 0]; } }
   let trim = null;
   let ctxRef = null, holdRef = null;
+  if(i===0 && t.hold && names[t.hold.id] && +t.hold.str > 0 && oi.RenderDeckClipColorMatch){ const hv = add('Video Slice', {video:[add('LoadVideo', {file:names[t.hold.id]}), 0], start_time:Math.max(0, +t.hold.a || 0), duration:Math.max(0.1, Math.round(((+t.hold.b || 0) - (+t.hold.a || 0)) * 1000) / 1000), strict_duration:false});
+    holdRef = [add('GetVideoComponents', {video:[hv, 0]}), 0]; }
   if(pc.ctx && i===0 && t.cont){ // carry on the given video: its last frames are pinned (resized to this clip by the node)
     let cv = [add('LoadVideo', {file:names[t.cont]}), 0];
     if(t.contCut) cv = [add('Video Slice', {video:cv, start_time:0, duration:t.contCut, strict_duration:false}), 0]; // ➕ from a moment inside it: only up to there
     const gc = add('GetVideoComponents', {video:cv}), snd = (S.media[t.cont] || {}).sound!==false;
     if(oi.ColorMatch) ctxRef = [add('ImageFromBatch', {image:[gc, 0], batch_index:4095, length:1}), 0]; // (its last frame: ImageFromBatch stops at the end)
-    if(t.hold && names[t.hold.id] && +t.hold.str > 0 && oi.RenderDeckClipColorMatch){ const hv = add('Video Slice', {video:[add('LoadVideo', {file:names[t.hold.id]}), 0], start_time:Math.max(0, +t.hold.a || 0), duration:Math.max(0.1, Math.round(((+t.hold.b || 0) - (+t.hold.a || 0)) * 1000) / 1000), strict_duration:false});
-      holdRef = [add('GetVideoComponents', {video:[hv, 0]}), 0]; }
-    const mc = add('MiniMaxH3MotionContext', Object.assign({conditioning:cond, vae, latent:lat, context_length:String(CTX), audio_context_length:24, context_frames:[gc, 0]}, snd ? {audio_vae:avae, context_audio:[gc, 1]} : {}));
+    const mc = add('MiniMaxH3MotionContext', Object.assign({conditioning:cond, vae, latent:lat, context_length:String(CTX_OK.includes(+pc.ctx) ? +pc.ctx : CTX), audio_context_length:24, context_frames:[gc, 0]}, snd ? {audio_vae:avae, context_audio:[gc, 1]} : {}));
     cond = [mc, 0]; trim = [mc, 1]; }
   else if(pc.ctx){ const ld = add('MiniMaxH3MotionContextLoadLatent', {latent_path:ctxDir(t, i), clip_index:i});
     const mc = add('MiniMaxH3MotionContext', {conditioning:cond, vae, latent:lat, context_length:String(CTX), audio_context_length:24, context_latent:[ld, 0]}); cond = [mc, 0]; trim = [mc, 1]; }
@@ -3956,7 +3958,7 @@ function pieceGraph(t, i, oi, names, X){ // X (🧵 seams in one job): {add, g, 
   // and the next one started from there, so a long run drifted and "baked". One steady grade for the whole new clip (Render Deck helper's
   // RenderDeckClipColorMatch, Lab mean + spread, same on every frame) part of the way toward the run's first clip stops it adding up;
   // the seam ramp below still lands its first frames on the clip before's last frame
-  if(holdRef && trim) ims = [add('RenderDeckClipColorMatch', {image:ims, image_ref:holdRef, strength:Math.round(Math.min(1, +t.hold.str) * 100) / 100, light:true, stat_start:0, stat_count:0}), 0];
+  if(holdRef && (trim || t.holdFresh)) ims = [add('RenderDeckClipColorMatch', {image:ims, image_ref:holdRef, strength:Math.round(Math.min(1, +t.hold.str) * 100) / 100, light:true, stat_start:0, stat_count:0}), 0];
   if(ctxRef && trim){ const D = +pc.deliv || 0, RAMP = CM_RAMP, STEP = 6;
     if(D > RAMP + STEP){ let acc = null;
       for(let k = 0; k < RAMP; k += STEP){ const part = [add('ColorMatch', {image_ref:ctxRef, image_target:[add('ImageFromBatch', {image:ims, batch_index:k, length:STEP}), 0], method:'mkl', strength:Math.round((1 - k / RAMP) * 100) / 100, multithread:true}), 0];
@@ -4757,7 +4759,7 @@ function snapshot0(){ // the form, frozen into a take
     back:sm && f.smBack && f.smBack.vid===f.smVid ? Object.assign({}, f.smBack, {key:uid('k')}) : null, // 🪄 Smooth track / 🔁 loop: back into the clips
     neg:keepOut(f), negScale:+f.negScale || NAG.scale, fin:f.finOn && ENGINE && f.finM && f.finM!==f.model ? {at:+f.finAt || 0.5, m:f.finM} : f.finOn && finAble(f.model) ? Object.assign({at:+f.finAt || 0.5}, f.finU ? {u:true} : ENGINE && f.finT ? {t:true} : {}) : null,
     h3:!sm && f.h3 ? h3Form(f) : null,
-    styled:!sm && styledOn(f, pieces), look:sm ? null : lookSnap(), lines:lineSnap(f), descOff:JSON.parse(JSON.stringify(f.descOff || {})), shuffle:sm ? 0 : f.shuffle===2 ? 2 : f.shuffle ? 1 : 0, fill:!sm && f.fillRefs ? 1 : 0, refLate:!sm && +f.refLate > 0 ? +f.refLate : 0, rstr:sm ? null : rstrSnap(f), hold:!sm && contOn() && f.hold && S.media[f.hold.id] ? Object.assign({}, f.hold) : null, triRm:!sm && contOn() && !!f.triRm,
+    styled:!sm && styledOn(f, pieces), look:sm ? null : lookSnap(), lines:lineSnap(f), descOff:JSON.parse(JSON.stringify(f.descOff || {})), shuffle:sm ? 0 : f.shuffle===2 ? 2 : f.shuffle ? 1 : 0, fill:!sm && f.fillRefs ? 1 : 0, refLate:!sm && +f.refLate > 0 ? +f.refLate : 0, rstr:sm ? null : rstrSnap(f), hold:!sm && (contOn() || f.holdFresh) && f.hold && S.media[f.hold.id] ? Object.assign({}, f.hold) : null, holdFresh:!sm && !contOn() && !!f.holdFresh && !!f.hold, triRm:!sm && contOn() && !!f.triRm,
     prompt:sm && !f.prompt.trim() ? SM_PROMPT : f.prompt, seconds:+f.seconds,
     pieces:pieces.map((p, i) => Object.assign({}, p, {prompt:sm ? (pieces.length > 1 ? piecePrompt(f.prompt.trim() || SM_PROMPT, pieces, i) : f.prompt.trim() || SM_PROMPT) : (f.pieceText[i] != null && pieces.length > 1 ? f.pieceText[i] : piecePrompt(f.prompt, pieces, i)), state:'new'}))};
 }
@@ -7429,6 +7431,11 @@ if(ENGINE){
   // (Jordan 2026-11-23: "if I change it after generating something it doesn't take") the split set now wins over the old clip's own
   // (Jordan 2026-11-26: "animate a picture" with nobody from the Library in it) o.last = an optional 🏁 last frame next to the first one:
   // H3 Deck's own First / last frame (MiniMaxH3AddGuide at frame 0 and at the last frame, same models, nothing new on the PCs)
+  // 🎨 Hold the look: o.hold = {take, a, b, str} (Reel's first clip of the linked run) -> S.f.hold, a media entry for that clip's video
+  function holdSet(H){ delete S.f.hold; const ht = H && +H.str > 0 && deckTake(H.take), hf = ht && takeFile(ht);
+    if(hf){ const hd = takeFrames(ht) / FPS, a0 = Math.max(0, Math.min(+H.a || 0, hd - 0.1)), b0 = Math.max(a0 + 0.1, Math.min(+H.b || hd, hd, a0 + HOLD_REF)), hid = uid('m');
+      S.media[hid] = {id:hid, kind:'vid', name:'🎨 look of ' + hf.filename, type:'video/mp4', remote:fileArg(hf), url:viewUrl(ht.pc, hf), w:ht.w, h:ht.h, fps:FPS, sound:false, dur:hd, cut:0, thumb:''};
+      S.f.hold = {id:hid, a:Math.round(a0 * 1000) / 1000, b:Math.round(b0 * 1000) / 1000, str:Math.min(1, +H.str), src:ht.id}; } }
   function firstOf(o){ const lastId = o && o.last && S.media[o.last] ? o.last : null;
     if(o && o.first && S.media[o.first]) Object.assign(S.f, {fl:true, first:o.first, last:!!lastId, lastOn:false, lastImg:lastId, startPic:''}); else if(o && o.first==='') Object.assign(S.f, {fl:false, first:null, last:false, lastImg:null, startPic:''}); }
   function useBase(t){ const at0 = S.f.finAt, u0 = S.f.finU, t0 = S.f.finT; useAgain(setsOf(t), true); if(S.f.sm){ S.f.sm = false; S.f.smUp = false; S.f.smLoop = false; }
@@ -7605,7 +7612,7 @@ if(ENGINE){
     addPic:async file => { try{ return {id:await addMedia(file, 'img')}; }catch(e){ return {err:e.message}; } },
     // 🎬 (Reel, Jordan 2026-11-27: "the same shot but cut to a different camera angle … a continuity cut") refs = pictures sent as this shot's
     // <Ref Image k> (a frame of the clip before), not as a first frame: MiniMax copies the place, light and clothes and frames the shot fresh
-    make:async o => { fresh(); firstOf(o); { const rf = (Array.isArray(o.refs) ? o.refs : []).filter(id => S.media[id]); if(rf.length){ S.f.ref = true; S.f.startPic = ''; S.f.imgs = rf.map(id => ({id, on:true, desc:'the place from the shot just before, with its lighting, and the people there in their clothes', keep:''})); } } S.f.prompt = whoWords(o.words, o.who); if(o.aspect){ S.f.aspect = o.aspect; S.reelAspect = o.aspect; } setLen(Math.max(1, Math.min(5, +o.secs || 5))); return go(o.n); },
+    make:async o => { fresh(); firstOf(o); { const rf = (Array.isArray(o.refs) ? o.refs : []).filter(id => S.media[id]); if(rf.length){ S.f.ref = true; S.f.startPic = ''; S.f.imgs = rf.map(id => ({id, on:true, desc:'the place from the shot just before, with its lighting, and the people there in their clothes', keep:''})); } } S.f.prompt = whoWords(o.words, o.who); if(o.aspect){ S.f.aspect = o.aspect; S.reelAspect = o.aspect; } if(o.hold){ holdSet(o.hold); S.f.holdFresh = !!S.f.hold; } setLen(Math.max(1, Math.min(5, +o.secs || 5))); return go(o.n); },
     // ↻ more of a first clip: its own settings again
     again:async o => { const t = deckTake(o.take); if(!t) return {err:"That clip isn't here any more"}; fresh(); useBase(t); firstOf(o);
       // 🎭 a restyled clip made again keeps following the same acting (its skeleton / depth guide)
@@ -7621,10 +7628,8 @@ if(ENGINE){
       // 🎨 Hold the look (Jordan 2026-12-06: "with tri it almost bakes its look the longer you continue on a clip"): o.hold = {take, a, b, str},
       // the first clip of this linked run. The new clip gets one steady colour grade part of the way back to that clip's look (see pieceGraph)
       S.f.triRm = !!o.steady; // 🧭 a TriPRISM carry-on samples res_multistep / simple (see triSteady)
-      { const H = o.hold, ht = H && +H.str > 0 && deckTake(H.take), hf = ht && takeFile(ht); delete S.f.hold;
-        if(hf){ const hd = takeFrames(ht) / FPS, a0 = Math.max(0, Math.min(+H.a || 0, hd - 0.1)), b0 = Math.max(a0 + 0.1, Math.min(+H.b || hd, hd, a0 + HOLD_REF)), hid = uid('m');
-          S.media[hid] = {id:hid, kind:'vid', name:'🎨 look of ' + hf.filename, type:'video/mp4', remote:fileArg(hf), url:viewUrl(ht.pc, hf), w:ht.w, h:ht.h, fps:FPS, sound:false, dur:hd, cut:0, thumb:''};
-          S.f.hold = {id:hid, a:Math.round(a0 * 1000) / 1000, b:Math.round(b0 * 1000) / 1000, str:Math.min(1, +H.str), src:ht.id}; } }
+      if(CTX_OK.includes(+o.ctx)) S.f.ctxN = +o.ctx; // ➕ Light context (Reel 2026-12-06): 5 frames of the clip before instead of 22
+      holdSet(o.hold);
       if(!/<\s*ref\s*image\s*\d+\s*>/i.test(S.f.prompt)) S.f.imgs = (S.f.imgs || []).filter(r => r.pose || r.pin);
       setLen(Math.max(1, Math.min(5, +o.secs || 5))); return go(o.n); },
     // 🪄 Smooth (Jordan 2026-11-20, Reel's ✂ Edit): H3 Deck's own 🪄 Smooth on a finished clip: 📐 spacing measured from how far things
