@@ -127,6 +127,10 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   const T0 = d => d >= 0.99 ? 1 : d / (12 - 11 * d), SC = (d, p) => Math.round((1 - T0(d) * (1 - p)) * 1000) / 1000;
   if(upG){ ok(upG.cn.length===2 && upG.cn.some(([s0, e]) => s0===1.05 && e===SC(upG.den, 0.45)) && upG.cn.some(([s0, e]) => s0===0.55 && e===SC(upG.den, 0.75)), 'skeleton lets go at 45% of the pass\'s own steps, depth at 75% (den ' + upG.den + ': ' + JSON.stringify(upG.cn) + ')');
     ok(upG.dw===1 && upG.da===1 && upG.lv.length===1, 'skeleton + depth read from the same frames the pass redraws (' + JSON.stringify(upG) + ')'); }
+  // 📐 (Jordan 2026-12-06: a 960² ⬆ with 🦴 ran out of memory in the ControlNet on Main) a 0.9 MP clip's pass leaves the ControlNet out, small decode tiles
+  { const big = await eng.evaluate(b0 => { const t0 = H3.S.takes.find(x => !b0.includes(x.id) && x.up); if(!t0) return null; const C = (t, c) => Object.values(H3.upGraph(t, H3.PC[t.pc].oi, {}).g).filter(n => n.class_type===c);
+      const t9 = Object.assign({}, t0, {w:960, h:960}); return {cn:C(t9, 'MiniMaxH3FunControlNetApply').length, dec:C(t9, 'VAEDecodeTiled').map(n => n.inputs.tile_size), cn0:C(t0, 'MiniMaxH3FunControlNetApply').length, dec0:C(t0, 'VAEDecodeTiled').map(n => n.inputs.tile_size)}; }, before);
+    ok(big && big.cn===0 && big.dec.every(x => x===256) && big.cn0===2 && big.dec0.every(x => x===512), '0.9 MP clip: no ControlNet on the ✨ pass, small decode tiles; standard clip unchanged ' + JSON.stringify(big)); }
   // switched off, a pass has no guide
   await finish(); await page.evaluate(() => { const c = REEL.clips()[0]; c.pick = c.takes[0]; REEL.S().upAct = false; REEL.refresh(); }); await page.waitForTimeout(400);
   const before2 = await eng.evaluate(() => H3.S.takes.map(t => t.id));
