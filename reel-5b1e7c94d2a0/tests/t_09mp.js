@@ -92,6 +92,9 @@ const OTHER = ['ColorMatch','ConditioningSetTimestepRange','ConditioningCombine'
   const ud = await eng.evaluate(() => [[864, 480], [640, 640], [480, 864], [960, 960], [1280, 704]].map(([w, h]) => { const d = H3.upDims({w, h, up:{scale:1.5}}); return d.w + 'x' + d.h; }));
   ok(JSON.stringify(ud)===JSON.stringify(['1280x704', '768x768', '704x1280', '960x960', '1344x736']), 'upscale sizes ' + JSON.stringify(ud));
 
+  // 📐 a ✨ pass on a 0.9 MP clip starts with one picture (Main ran out of memory on a 960² upscale with pictures); standard clips as before
+  const caps = await eng.evaluate(() => [[960, 960, 1.5], [1280, 704, 1.5], [960, 960, 1], [864, 480, 1.5], [864, 480, 1], [640, 640, 1.2]].map(([w, h, k]) => H3.upRefCap({w, h, up:{scale:k}})));
+  ok(JSON.stringify(caps)===JSON.stringify([1, 1, 1, 2, 99, 2]), 'pictures on a ✨ pass ' + JSON.stringify(caps));
   // back to standard
   await page.evaluate(() => REEL.E().setLook({mp:0, aspect:'16:9'}));
   x = await make();
