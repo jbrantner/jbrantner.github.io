@@ -3662,6 +3662,10 @@ function guiderOf(add, oi, t, model, cond, clip){ const neg = negOf(t);
 // 🎲 each part of a long take gets its own seed (Jordan 2026-11-14: parts 2+ looped part 1's action; they all ran on the take's one seed):
 // part 1 keeps the take's seed, so a take made before this starts the same; later parts step off it
 const pieceSeed = (t, i) => { const s = Math.floor(+t.seed || 0); return i ? (s + i * 1000003) % 2147483647 : s; };
+// 🧭 Steady carry-ons (Jordan 2026-12-06, Reel; Render test of 5 chained TriPRISM carry-ons at her settings): with the creator's lcm / beta57
+// the room turned into another room by the 3rd clip and her face got broader and older; res_multistep / simple at the same 6 steps kept the
+// kitchen and her face to the 5th, same time. So a TriPRISM ➕ carry-on (single model) samples res_multistep / simple when t.triRm is set
+const triSteady = t => !!(t && t.cont && t.triRm);
 function pieceGraph(t, i, oi, names, X){ // X (🧵 seams in one job): {add, g, im, au} = draw into that graph, from those frames, and hand back the spliced frames
   { const M0 = resolveModel(oi, t.model, t.turbo); t = castTake(t, !(M0 && M0.fl2v)); } // 👥 the subjects' pictures, as they are now
   const g = X ? X.g : {}; let n = 0; const add = X ? X.add : (cls, inputs) => { const id = String(++n); g[id] = {class_type:cls, inputs:fill(oi, cls, inputs), _meta:{title:cls}}; return id; };
@@ -3911,7 +3915,7 @@ function pieceGraph(t, i, oi, names, X){ // X (🧵 seams in one job): {add, g, 
       out = nm(add('SamplerCustomAdvanced', {noise:[add('DisableNoise', {}), 0], guider:[guiderOf(add, oi, t, m2, cond, clip), 0], sampler:smp, sigmas:[add('SplitSigmas', {sigmas:p8, step:P.j}), 1], latent_image:[a1, 0]}), finLab(pk), n1, n2, n1 + n2);
     } else { const jj = Math.max(P.j, Math.min(N2 - 1, Math.round(N2 * (1 - den))));
       out = nm(add('SamplerCustomAdvanced', {noise:[add('RandomNoise', {noise_seed:seed}), 0], guider:[guiderOf(add, oi, t, m2, cond, clip), 0], sampler:smp, sigmas:[add('SplitSigmas', {sigmas:p8, step:jj}), 1], latent_image:lat0}), finLab(pk), 0, N2 - jj, N2 - jj); }
-  } else { const u = ULT(t.model), tr = TRI(t.model), b57 = tr && (combo(oi, 'BasicScheduler', 'scheduler') || []).includes('beta57'), sg = u || tr ? [add('BasicScheduler', {model, scheduler:b57 ? 'beta57' : 'beta', steps, denoise:den}), 0] : [sig, 0]; // Ultima: the creator's er_sde / beta; TriPRISM: lcm / beta57
+  } else { const u = ULT(t.model), tr = TRI(t.model) && !triSteady(t), b57 = tr && (combo(oi, 'BasicScheduler', 'scheduler') || []).includes('beta57'), sg = u || tr ? [add('BasicScheduler', {model, scheduler:b57 ? 'beta57' : 'beta', steps, denoise:den}), 0] : TRI(t.model) ? [add('BasicScheduler', {model, scheduler:'simple', steps, denoise:den}), 0] : [sig, 0]; // Ultima: the creator's er_sde / beta; TriPRISM: lcm / beta57 (a 🧭 steady carry-on: res_multistep / simple)
     out = add('SamplerCustomAdvanced', {noise:[add('RandomNoise', {noise_seed:seed}), 0], guider:[guider, 0], sampler:[add('KSamplerSelect', {sampler_name:u ? 'er_sde' : tr ? 'lcm' : 'res_multistep'}), 0], sigmas:sg, latent_image:lat0}); } }
   function timedRun(){ // ⏱ the steps cut where a timed LoRA comes on or goes off; each stretch samples with the LoRAs that are on there
     // (the same model under them, so nothing reloads from disk; the last stretch's latent carries straight into the next, no new noise)
@@ -3938,7 +3942,7 @@ function pieceGraph(t, i, oi, names, X){ // X (🧵 seams in one job): {add, g, 
       const jj = Math.max(P.j, Math.min(N2 - 1, Math.round(N2 * (1 - den))));
       return segs(p8, N2, jj, N2, T2, mk2, noise, lat0, smp, FL, 0, 1)[0]; }
     // one model: a redo at a strength runs the tail of the longer schedule BasicScheduler would have cut it from, so the windows stay where they are
-    const u = ULT(t.model), tr = TRI(t.model), b57 = tr && (combo(oi, 'BasicScheduler', 'scheduler') || []).includes('beta57'), N = den >= 0.995 ? steps : Math.max(steps, Math.floor(steps / den)), smp = [add('KSamplerSelect', {sampler_name:u ? 'er_sde' : tr ? 'lcm' : 'res_multistep'}), 0];
+    const u = ULT(t.model), tr = TRI(t.model) && !triSteady(t), b57 = tr && (combo(oi, 'BasicScheduler', 'scheduler') || []).includes('beta57'), N = den >= 0.995 ? steps : Math.max(steps, Math.floor(steps / den)), smp = [add('KSamplerSelect', {sampler_name:u ? 'er_sde' : tr ? 'lcm' : 'res_multistep'}), 0];
     return segs([add('BasicScheduler', {model, scheduler:u || tr ? (b57 ? 'beta57' : 'beta') : 'simple', steps:N, denoise:1}), 0], N, N - steps, N, TL, mk1, noise, lat0, smp, '', 0, 1)[0]; }
   if(chain && !X) add('MiniMaxH3MotionContextSaveLatent', {latent:[out, 0], filename_prefix:t.dir + '/ctx', clip_index:i + 1}); // kept so the next piece (or ➕ Add more) carries on from it
   let ims = [add('VAEDecodeTiled', t.oomTry ? {samples:[out, 0], vae, tile_size:256, overlap:32, temporal_size:32, temporal_overlap:4} : {samples:[out, 0], vae, tile_size:512, overlap:64, temporal_size:64, temporal_overlap:8}), 0], aud = [add('VAEDecodeAudio', {samples:[out, 0], vae:avae}), 0];
@@ -4753,7 +4757,7 @@ function snapshot0(){ // the form, frozen into a take
     back:sm && f.smBack && f.smBack.vid===f.smVid ? Object.assign({}, f.smBack, {key:uid('k')}) : null, // 🪄 Smooth track / 🔁 loop: back into the clips
     neg:keepOut(f), negScale:+f.negScale || NAG.scale, fin:f.finOn && ENGINE && f.finM && f.finM!==f.model ? {at:+f.finAt || 0.5, m:f.finM} : f.finOn && finAble(f.model) ? Object.assign({at:+f.finAt || 0.5}, f.finU ? {u:true} : ENGINE && f.finT ? {t:true} : {}) : null,
     h3:!sm && f.h3 ? h3Form(f) : null,
-    styled:!sm && styledOn(f, pieces), look:sm ? null : lookSnap(), lines:lineSnap(f), descOff:JSON.parse(JSON.stringify(f.descOff || {})), shuffle:sm ? 0 : f.shuffle===2 ? 2 : f.shuffle ? 1 : 0, fill:!sm && f.fillRefs ? 1 : 0, refLate:!sm && +f.refLate > 0 ? +f.refLate : 0, rstr:sm ? null : rstrSnap(f), hold:!sm && contOn() && f.hold && S.media[f.hold.id] ? Object.assign({}, f.hold) : null,
+    styled:!sm && styledOn(f, pieces), look:sm ? null : lookSnap(), lines:lineSnap(f), descOff:JSON.parse(JSON.stringify(f.descOff || {})), shuffle:sm ? 0 : f.shuffle===2 ? 2 : f.shuffle ? 1 : 0, fill:!sm && f.fillRefs ? 1 : 0, refLate:!sm && +f.refLate > 0 ? +f.refLate : 0, rstr:sm ? null : rstrSnap(f), hold:!sm && contOn() && f.hold && S.media[f.hold.id] ? Object.assign({}, f.hold) : null, triRm:!sm && contOn() && !!f.triRm,
     prompt:sm && !f.prompt.trim() ? SM_PROMPT : f.prompt, seconds:+f.seconds,
     pieces:pieces.map((p, i) => Object.assign({}, p, {prompt:sm ? (pieces.length > 1 ? piecePrompt(f.prompt.trim() || SM_PROMPT, pieces, i) : f.prompt.trim() || SM_PROMPT) : (f.pieceText[i] != null && pieces.length > 1 ? f.pieceText[i] : piecePrompt(f.prompt, pieces, i)), state:'new'}))};
 }
@@ -7616,6 +7620,7 @@ if(ENGINE){
       Object.assign(S.f, {sm:false, fl:true, first:id, last:false, aspect:'pic', prompt:REEL_LEAD + keepOf(o, KEEP_NEXT) + whoWords(o.words, o.who), pieceText:{}, refLate:REF_LATE});
       // 🎨 Hold the look (Jordan 2026-12-06: "with tri it almost bakes its look the longer you continue on a clip"): o.hold = {take, a, b, str},
       // the first clip of this linked run. The new clip gets one steady colour grade part of the way back to that clip's look (see pieceGraph)
+      S.f.triRm = !!o.steady; // 🧭 a TriPRISM carry-on samples res_multistep / simple (see triSteady)
       { const H = o.hold, ht = H && +H.str > 0 && deckTake(H.take), hf = ht && takeFile(ht); delete S.f.hold;
         if(hf){ const hd = takeFrames(ht) / FPS, a0 = Math.max(0, Math.min(+H.a || 0, hd - 0.1)), b0 = Math.max(a0 + 0.1, Math.min(+H.b || hd, hd, a0 + HOLD_REF)), hid = uid('m');
           S.media[hid] = {id:hid, kind:'vid', name:'🎨 look of ' + hf.filename, type:'video/mp4', remote:fileArg(hf), url:viewUrl(ht.pc, hf), w:ht.w, h:ht.h, fps:FPS, sound:false, dur:hd, cut:0, thumb:''};
