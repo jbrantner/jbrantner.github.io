@@ -132,6 +132,10 @@ for(const k of Object.keys(DEF)) OI[k] = OI[k] || {input:{required:{}}};
   await page.evaluate(() => { S.batch = 1; save(); });
 
   // drafts skip it, off skips it
+  // an explicit render: the eye pass takes the same rating as the render (was always "general" with nsfw in its negative)
+  const rt = await page.evaluate(() => { const M = S.blocks.find(b => b.type==='model'), was = [S.prompt, S.styles[M.ckpt], window.ratingNow]; S.prompt = '1girl, solo, nude, sex, pussy'; S.styles[M.ckpt] = 'illustrious'; ratingNow = () => 'e'; const g = buildGraph().graph; S.prompt = was[0]; S.styles[M.ckpt] = was[1]; ratingNow = was[2];
+    const t = n => Object.values(g).find(x => x._meta && x._meta.title===n).inputs.text; return {main:t('Prompt'), eye:t('👁 Eye words'), eneg:t('👁 Avoid'), mneg:t('Avoid')}; });
+  ok(/\bexplicit\b/.test(rt.main) && /\bexplicit\b/.test(rt.eye) && !/\bgeneral\b/.test(rt.eye) && !/\bnsfw\b/.test(rt.eneg) && rt.eneg===rt.mneg, 'explicit render: eye words rated explicit like the render, no nsfw in its negative: ' + JSON.stringify(rt));
   const dr = await page.evaluate(() => Object.values(buildGraph({draft:8}).graph).map(n => n.class_type));
   ok(!dr.includes('DetailerForEach') && !dr.includes('SAM3_Detect'), 'a draft has no eye redraw (its finish does)');
   await page.locator(eb + ' [data-do=toggle]').click();
