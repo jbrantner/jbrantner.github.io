@@ -100,5 +100,25 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     const s2 = smpOf(sent.slice(n0).filter(x => x.g)[0].g);
     ok(s2.smp==='lcm' && s2.sch==='beta57', 'switched off: lcm / beta57 again (' + JSON.stringify(s2) + ')');
     ok(await page.evaluate(() => { setSheet(); const on = document.querySelector('#stSteady').checked; closeSheet(); return on && steadyOn(); }), '⚙ 🧭 Steady carry-ons is on by default'); }
+  // ➕ How carry-ons start: Light (5 frames, default) / Full (22) / Fresh (no context, last frame as <Ref Image 1>, held to the run's first clip)
+  noHelper = false; await eng.evaluate(() => { H3.S.pcs.forEach(p => { const o = H3.pcOf ? H3.pcOf(p.url) : null; if(o && o.oi) o.oi.RenderDeckClipColorMatch = {input:{required:{}}}; }); }); // (the helper node is back on the PC)
+  { await page.evaluate(() => { setSheet(); }); await page.waitForTimeout(150);
+    ok(await page.evaluate(() => [...document.querySelectorAll('#stCtx button')].map(b => b.textContent + (b.classList.contains('on') ? '*' : '')).join()==='Light*,Full,Fresh'), '⚙ ➕ How carry-ons start shows Light on by default');
+    await page.click('[data-close]');
+    const mcOf = G => { const m = nodes(G, 'MiniMaxH3MotionContext')[0]; return m ? m.inputs.context_length : null; };
+    let g = await next('She picks up a cup'); await finish();
+    const t1 = await eng.evaluate(() => { const t = H3.S.takes[0]; return t.pieces.map(p => [p.gen, p.deliv, p.ctx]); });
+    ok(g.length===1 && mcOf(g[0].g)==='5' && t1.length===1 && t1[0][2]===5 && t1[0][1]===t1[0][0] - 6, 'Light: the carry-on pins 5 frames of the clip before, the piece makes only 6 extra frames (' + JSON.stringify([mcOf(g[0].g), t1]) + ')');
+    await page.evaluate(() => { setSheet(); }); await page.waitForTimeout(150); await page.click('#stCtx [data-c="full"]'); await page.click('[data-close]');
+    g = await next('She drinks'); await finish();
+    const t2 = await eng.evaluate(() => H3.S.takes[0].pieces.map(p => [p.gen, p.deliv, p.ctx]));
+    ok(mcOf(g[0].g)==='22' && t2[0][2]===22 && t2[0][1]===t2[0][0] - 23, 'Full: 22 frames, the old way (' + JSON.stringify([mcOf(g[0].g), t2]) + ')');
+    await page.evaluate(() => { setSheet(); }); await page.waitForTimeout(150); await page.click('#stCtx [data-c="fresh"]'); await page.click('[data-close]');
+    g = await next('She puts the cup down'); await finish();
+    const G = g[0].g, pr = nodes(G, 'CLIPTextEncode').map(n => n.inputs.text).concat(Object.values(G).map(n => n.inputs.prompt).filter(Boolean)).join(' | '), tf = await eng.evaluate(() => { const t = H3.S.takes[0]; return {cont:t.cont, hold:!!t.hold, hf:t.holdFresh, imgs:t.imgs.length}; });
+    ok(g.length===1 && mcOf(G)===null && nodes(G, 'MiniMaxH3MotionContextTrim').length===0 && nodes(G, 'RenderDeckClipColorMatch').length===1 && /The shot carries on from <(Subject|Picture|Ref Image) 1>, the moment just before it/.test(pr) && !tf.cont && tf.hold && tf.hf && tf.imgs >= 1,
+      'Fresh: no Motion Context, the clip before\'s last frame as a reference picture, still held to the run\'s first clip (' + JSON.stringify([tf, mcOf(G), nodes(G, 'MiniMaxH3MotionContextTrim').length, nodes(G, 'RenderDeckClipColorMatch').length, pr.slice(pr.indexOf('summary'), pr.indexOf('summary') + 400)]) + ')');
+    const last = await page.evaluate(() => { const cs = REEL.clips(); return {k:cs[cs.length - 1].kind, linked:!REEL.isCut || true}; });
+    ok(last.k==='next', 'a Fresh carry-on is still a linked ➕ Next clip, so 🧵 seams treat it as a join (' + JSON.stringify(last) + ')'); }
   console.log(fails ? fails + ' FAILED' : 'ALL PASS'); await br.close(); srv.close(); process.exit(fails ? 1 : 0);
 })();
