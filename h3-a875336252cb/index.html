@@ -4218,6 +4218,8 @@ const denSig = d => { d = Math.max(0.3, Math.min(1, +d)); return [1, 0.85, 0.65,
 const sigTail = (sg, cl) => { if(!cl) return sg; const v = sg.split(',').map(x => +x), k = v.length - 2; if(k < 0 || v[k] <= 0.12) return sg;
   v.splice(k + 1, 0, +(v[k] / 2).toFixed(4)); return v.map(x => x ? String(x) : '0.0').join(', '); };
 const regenLora = oi => combo(oi, 'LoraLoaderModelOnly', 'lora_name').find(x => /open_?regenerate/i.test(x));
+// ⚡ (Reel 2026-12-07, Jordan: "Could it work for restyle?") the official ref2v turbo LoRA for a ✨ / 🧬 pass on vanilla MiniMax (u.turbo)
+const upTurboLora = oi => combo(oi, 'LoraLoaderModelOnly', 'lora_name').find(x => /minimax_h3_ref2v_turbo/i.test(String(x).split(/[\\/]/).pop()));
 // only the official (vanilla) MiniMax files: a community model named like it (DaSiWa's "dasiwa_minimax_h3_ref2va_…") matched before
 // (Jordan 2026-11-07: "use the vanilla minimax with reference so it really gets the character reference right")
 const officialH3 = x => !/dasiwa|singularity|prism|pika|eros|hybrid|merge/i.test(x);
@@ -4394,6 +4396,7 @@ const pixUpOn = (t, oi) => !!(t && t.up && !t.up.part && !same1(t) && t.up.pix!=
 function regenMissing(oi, t){ const part = !!(t && t.up && t.up.part) || same1(t), refs = !!(t && regenRefsOn(t, oi)), pix = pixUpOn(t, oi);
   if(!part && !pix && !oi.MinimaxH3LatentUpscaler3D) return 'no H3 latent upscaler node'; if(!part && !pix && !regenUpModel(oi)) return 'no latent upscaler model';
   if(!regenLora(oi) && !(t && t.up && +t.up.str===0)) return 'no Open-H3 regenerate LoRA';
+  if(t && t.up && t.up.turbo && !upTurboLora(oi)) return 'no MiniMax ref2v turbo LoRA';
   if(t && t.up && t.up.act && !(oi.DWPreprocessor && oi.ImageScale && oi.MiniMaxH3FunControlNetApply && oi.ModelPatchLoader && patchOf(oi))) return "can't keep the acting (needs DWPose and the MiniMax H3 ControlNet)";
   if(t && t.up && t.up.chain && !(oi.MiniMaxH3MotionContext && oi.MiniMaxH3MotionContextLoadLatent && oi.MiniMaxH3MotionContextSaveLatent && oi.RepeatImageBatch)) return 'no H3 Motion Context nodes for 🔗 context'; if(t && t.up && t.up.unet && !upUnetOf(t, oi)) return 'no ' + String(t.up.unet).split(/[\\/]/).pop().replace(/\.safetensors$/, '');
   if(facesOn(t)){ for(const c of ['SAM3_Detect', 'SAM3_VideoTrack', 'SAM3_TrackToMask', 'GrowMask', 'MaskToImage', 'ImageToMask', 'ImageBlur', 'ImageCompositeMasked', 'MiniMaxH3ReferenceToVideo']) if(!oi[c]) return 'no ' + c + ' node (update ComfyUI)';
@@ -4434,6 +4437,7 @@ function upGraph(t, oi, names){
   // (Jordan 2026-11-12: "Let's see how Pika does without it") Upscale LoRA Off (str 0) = the model redraws on its own
   const ust = u.str != null ? +u.str : 0.8, unet0 = [add('UNETLoader', {unet_name:uName, weight_dtype:'default'}), 0];
   let model = ust > 0 && regenLora(oi) ? [add('LoraLoaderModelOnly', {model:unet0, lora_name:regenLora(oi), strength_model:ust}), 0] : unet0;
+  if(u.turbo && upTurboLora(oi)) model = [add('LoraLoaderModelOnly', {model, lora_name:upTurboLora(oi), strength_model:1}), 0]; // ⚡ MiniMax Turbo pass
   // the take's own LoRAs ride along (Jordan 2026-11-07: "I'm wondering if the Lora worked still for the pass": it didn't, the pass had none), with their words
   const have = combo(oi, 'LoraLoaderModelOnly', 'lora_name'), uls = lorasOf(t).filter(l => have.includes(l.name) && l.name!==regenLora(oi))
     .concat(boostLoras(oi, t, true));
@@ -4483,7 +4487,7 @@ function upGraph(t, oi, names){
     else if(chn && chn.prev && !Z) cond = [add('MiniMaxH3MotionContext', {conditioning:cond, vae, latent:[iv, 1], context_length:String(CTX), audio_context_length:24, context_latent:[add('MiniMaxH3MotionContextLoadLatent', {latent_path:outDir({pc:chn.from || t.pc, dir:chn.dir}), clip_index:chn.idx}), 0]}), 0];
     const gd = [add('BasicGuider', {model, conditioning:cond}), 0], // (no 🚫 here: Jordan 2026-11-09 found ✨ High quality "really awful" with NAG 9 on a light redraw)
       smp = [add('KSamplerSelect', {sampler_name:FIT && !SG && u.den ? 'res_multistep' : 'euler'}), 0],
-      sgm = [add('ManualSigmas', {sigmas:SG || (FIT && u.den ? (u.van ? sigN(u.den, 20) : sig8(u.den)) : sigTail(u.den ? denSig(u.den) : REGEN_SIG[u.rep] || REGEN_SIG.medium, cl))}), 0];
+      sgm = [add('ManualSigmas', {sigmas:SG || (FIT && u.den ? (u.van && !u.turbo ? sigN(u.den, 20) : sig8(u.den)) : sigTail(u.den ? denSig(u.den) : REGEN_SIG[u.rep] || REGEN_SIG.medium, cl))}), 0];
     // 🎯 several light passes (Jordan 2026-11-15: "select how many nudge passes … a different seed every time … without having to decode it
     // every time"): each pass takes the last one's latent, noises it again to the strength with a new seed and samples it, all in latent space;
     // one VAE decode at the end
@@ -7108,7 +7112,7 @@ window.H3Nudge = async o => { const src = deckTake(o.take), fl = takeFile(src);
     t.name = 'h3_' + new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '') + '_' + t.id.slice(-4); t.dir = 'H3Deck/' + t.name;
     const text = (o.prompt || '').trim() || src.prompt;
     Object.assign(t, {prompt:text, seconds:F / FPS, carry:null, combo:null, lead:null, toFilm:null, sm:null, upImgs:[], final:null, joinPid:null, joinErr:'', joinSave:null, upPid:null, upErr:'', smoothed:fl, state:'working', reviewed:false, t0r:Date.now(),
-      up:Object.assign({scale:big ? +o.scale : 1, rep:o.rep || 'light', den:o.den ? +o.den : 0, clean:o.clean ? +o.clean : 0, look:o.look==='anime' ? 'anime' : 'live', str:o.str != null ? +o.str : 0.8, ...(Array.isArray(o.only) ? {only:o.only.map(Number), passes:Math.max(1, Math.min(4, Math.round(+o.passes || 1)))} : {}), unet:o.unet || '', ...(o.van ? {van:true} : {}), ...(o.keep ? {keep:true} : {}), ...(o.act ? {act:Object.assign({}, o.act)} : {}), qw:String(o.qw || '').trim(), refs:o.faces && o.faces.length ? true : Array.isArray(o.only) ? o.only.length > 0 : o.refs != null ? !!o.refs : upRefs(src).length > 0, prompt:text}, o.faces && o.faces.length && !big ? Object.assign({faces:o.faces.map(f => f.obj != null ? {n:+f.n, obj:+f.obj} : {n:+f.n, x:+f.x, y:+f.y}), find:o.find || '', zoom:!!o.zoom}, o.trk ? {trk:faceAB(src, o.trk.a, o.trk.b)} : {}) : {}, cm ? {crop:{s0, L, pad, F}} : {part}, chn ? {chain:chn} : {}), upStage:'start',
+      up:Object.assign({scale:big ? +o.scale : 1, rep:o.rep || 'light', den:o.den ? +o.den : 0, clean:o.clean ? +o.clean : 0, look:o.look==='anime' ? 'anime' : 'live', str:o.str != null ? +o.str : 0.8, ...(Array.isArray(o.only) ? {only:o.only.map(Number), passes:Math.max(1, Math.min(4, Math.round(+o.passes || 1)))} : {}), unet:o.unet || '', ...(o.van ? {van:true} : {}), ...(o.van && o.turbo ? {turbo:true} : {}), ...(o.keep ? {keep:true} : {}), ...(o.act ? {act:Object.assign({}, o.act)} : {}), qw:String(o.qw || '').trim(), refs:o.faces && o.faces.length ? true : Array.isArray(o.only) ? o.only.length > 0 : o.refs != null ? !!o.refs : upRefs(src).length > 0, prompt:text}, o.faces && o.faces.length && !big ? Object.assign({faces:o.faces.map(f => f.obj != null ? {n:+f.n, obj:+f.obj} : {n:+f.n, x:+f.x, y:+f.y}), find:o.find || '', zoom:!!o.zoom}, o.trk ? {trk:faceAB(src, o.trk.a, o.trk.b)} : {}) : {}, cm ? {crop:{s0, L, pad, F}} : {part}, chn ? {chain:chn} : {}), upStage:'start',
       redo:{src:src.id, root:src.redo ? src.redo.root : src.id, file:fileArg(fl), sound:src.sound!==false, film:o.film || '', clip:o.clip || '', key, wi:o.wi != null ? +o.wi : null, nudge:true, qp:!!o.qp, big, cin:(part.a - s0) / FPS, cout:(part.b - s0) / FPS, a:part.a, b:part.b, s0, L, F, Fout:cm ? L : F},
       pieces:[{start:0, gen:cm ? L : F, deliv:cm ? L : F, ctx:0, prompt:text, state:'done', file:null}]});
     if(cm) t.seconds = L / FPS; if(sd){ t.w = sd.w; t.h = sd.h; }
@@ -7670,7 +7674,7 @@ if(ENGINE){
       if(!fs.length) return {err:'Pick whose face is whose first'};
       if(fs.some(f => !faceRefs(t, f.n).length)) return {err:'Someone picked has no pictures in the Library, so there is nothing to draw her face from'};
       // (Reel 2026-11-28) o.hm = the face pass's model: 'pika' (default), 'minimax' (vanilla H3 Reference), 'triprism'; o.sl = 🎨 style LoRAs on top of the clip's own
-      const van = o.hm==='minimax', tri = o.hm==='triprism', pk = van ? vanUnet() : tri ? triUnet() : hqUnets().find(x => /prism_?pika/i.test(x)) || '', key = uid('k'), D = takeFrames(t) / FPS;
+      const van = o.hm==='minimax' || o.hm==='turbo', tri = o.hm==='triprism', pk = van ? vanUnet() : tri ? triUnet() : hqUnets().find(x => /prism_?pika/i.test(x)) || '', key = uid('k'), D = takeFrames(t) / FPS;
       if(van && !pk) return {err:'No PC lists the MiniMax H3 Reference model yet'}; if(tri && !pk) return {err:'No PC lists the TriPRISM model yet'};
       const fxSl = (Array.isArray(o.sl) ? o.sl : []).filter(l => l && l.name).map(l => ({name:String(l.name), str:l.str != null && l.str!=='' ? +l.str : 1, words:String(l.words || '').trim(), style:true}));
       let n = 0; try{ n = await window.H3Nudge({take:t.id, a:Math.max(0, +o.a || 0), b:o.b != null ? Math.min(D, +o.b) : D, n:1, den:+o.den || 0.5, clean:0, look:t.h3 && /^(2d|cartoon|anime)/i.test(t.h3.scene || '') ? 'anime' : 'live',
@@ -7697,8 +7701,8 @@ if(ENGINE){
       save(); return ids.some(Boolean) ? {ids} : {err:'Nothing could be sent. Are the PCs on?'}; },
     gradeSteady:() => S.pcs.some(p => pcOf(p.url).online && (pcOf(p.url).oi || {}).RenderDeckClipColorMatch),
     // o.same (Reel's partial 🧬 Restyle, Jordan 2026-12-03: "they're restyled on a standard quality video"): the pass at the clip's own size, no ✨ upscale
-    final:async o => { const van = o.hm==='minimax', tri = o.hm==='triprism', pk = van ? vanUnet() : tri ? triUnet() : hqUnets().find(x => /prism_?pika/i.test(x)) || '', ids = []; let ch = o.chain && o.chain.dir && o.chain.prev ? Object.assign({}, o.chain) : null; /* (🏭 assembly line, 2026-11-30: one clip at a time, carrying on from the chain the call before returned) */ /* (Jordan 2026-11-27) o.hm 'triprism' = TriPRISM does the ✨ pass, on PIKA's 8-step curve */ // (Jordan 2026-11-27: "hires with minimax") o.hm 'minimax' = vanilla H3 Reference does the ✨ pass
-      if(van && !pk) return {err:'No PC lists the MiniMax H3 Reference model yet'}; if(tri && !pk) return {err:'No PC lists the TriPRISM model yet'};
+    final:async o => { const van = o.hm==='minimax' || o.hm==='turbo', turbo = o.hm==='turbo', tri = o.hm==='triprism', pk = van ? vanUnet() : tri ? triUnet() : hqUnets().find(x => /prism_?pika/i.test(x)) || '', ids = []; let ch = o.chain && o.chain.dir && o.chain.prev ? Object.assign({}, o.chain) : null; /* (🏭 assembly line, 2026-11-30: one clip at a time, carrying on from the chain the call before returned) */ /* (Jordan 2026-11-27) o.hm 'triprism' = TriPRISM does the ✨ pass, on PIKA's 8-step curve */ // (Jordan 2026-11-27: "hires with minimax") o.hm 'minimax' = vanilla H3 Reference does the ✨ pass
+      if(van && !pk) return {err:'No PC lists the MiniMax H3 Reference model yet'}; if(turbo && !S.pcs.some(p => { const oi = pcOf(p.url).oi; return oi && upTurboLora(oi); })) return {err:'No PC has the MiniMax ref2v turbo LoRA'}; /* ⚡ (Jordan 2026-12-07) o.hm 'turbo' = vanilla + the turbo LoRA, on PIKA's 8-step curve */ if(tri && !pk) return {err:'No PC lists the TriPRISM model yet'};
       // (Jordan 2026-12-01: a smoothed upscale came back with the 📷 realistic ✨ recipe, its original ✨ had 🎨 anime) a ✨ keeps the look of the
     // ✨ that the clip was smoothed from (smOf), else the clip's own scene
     const upOf = src => { for(let x = src, i = 0; x && i < 10; i++){ if(x.up && x.upStage==='done' && !x.upErr) return x; x = x.smOf ? deckTake(x.smOf) : null; } return null; };
@@ -7714,7 +7718,7 @@ if(ENGINE){
         let n = 0; const cw = String(c.words || '').trim() ? whoWords(c.words, c.who) : ''; /* (Reel's ⬆ Upscale this option with changed words, 2026-11-28) */
         /* 🎨 (Reel 2026-12-05, Jordan: "incorporate style quality tags into an upscale … something we can select from") o.scene = an ARTS key with a scene line: the pass is written in that style instead of the clip's own (its quality words stay) */
         const scn = o.scene && ARTS[o.scene] && ARTS[o.scene].scene ? o.scene : '';
-        try{ n = await window.H3Nudge({take:src.id, ...(cw ? {prompt:cw, descOff:DOFF} : {}), a:+c.a || 0, b:+c.b || takeFrames(src) / FPS, scale:o.same ? 1 : 1.5, ...(o.same && pvf && !on && !(src.up && src.up.crop && (+src.up.scale || 1) > 1) ? {chain1:true} : {}), den:+o.den || 0.9, clean:0, look:scn ? (/^(2d|cartoon|anime)/i.test(scn) ? 'anime' : 'live') : lookFrom(src), ...(scn ? {scene:scn} : {}), unet:pk, van, str:o.lstr != null ? +o.lstr : 0.8, ctxc, keep:!!ctxc.prev && o.keep!==false, key, quiet:true, ...(act ? {act} : {}), ...(o.mine ? {mine:true} : {}), ...(upSl.length ? {loras:(o.slOnly ? [] : lorasOf(src).filter(l => !upSl.some(x => x.name===l.name)).map(l => Object.assign({}, l))).concat(upSl)} : {})}); }catch(e){ console.warn(e); }
+        try{ n = await window.H3Nudge({take:src.id, ...(cw ? {prompt:cw, descOff:DOFF} : {}), a:+c.a || 0, b:+c.b || takeFrames(src) / FPS, scale:o.same ? 1 : 1.5, ...(o.same && pvf && !on && !(src.up && src.up.crop && (+src.up.scale || 1) > 1) ? {chain1:true} : {}), den:+o.den || 0.9, clean:0, look:scn ? (/^(2d|cartoon|anime)/i.test(scn) ? 'anime' : 'live') : lookFrom(src), ...(scn ? {scene:scn} : {}), unet:pk, van, turbo, str:o.lstr != null ? +o.lstr : 0.8, ctxc, keep:!!ctxc.prev && o.keep!==false, key, quiet:true, ...(act ? {act} : {}), ...(o.mine ? {mine:true} : {}), ...(upSl.length ? {loras:(o.slOnly ? [] : lorasOf(src).filter(l => !upSl.some(x => x.name===l.name)).map(l => Object.assign({}, l))).concat(upSl)} : {})}); }catch(e){ console.warn(e); }
         const t = n && S.takes.find(x => x.redo && x.redo.key===key); ids.push(t ? t.id : null);
         { const u = t && src.smOf && upOf(src); if(u){ t.boost = u.boost; if(u.styled) t.styled = u.styled; else delete t.styled; } } // (and its ✨ boost LoRAs on or off, as that ✨ had them)
         ch = t ? {dir:ctxc.dir, idx:ctxc.idx, prev:t.id, pc:t.pc, w:src.w, h:src.h} : null; }
