@@ -150,6 +150,16 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   // the ✨ Strong pass really starts at 0.9
   const sg = await eng.evaluate(() => { const t = H3.S.takes.find(x => x.up); const u0 = t.up.den; t.up.den = 0.9; const g = Object.values(H3.upGraph(t, H3.PC[t.pc].oi, {}).g); t.up.den = u0; return (g.find(n => n.class_type==='ManualSigmas') || {inputs:{}}).inputs.sigmas; });
   ok(/^0\.9000,/.test(sg || ''), 'Strong starts at 0.9 (' + sg + ')');
+  // ⚡ (Jordan 2026-12-07: "Could it work for restyle?") MiniMax Turbo as the pass model: vanilla + the ref2v turbo LoRA on the 8-step curve
+  { ok(await page.evaluate(() => /data-hm="turbo"/.test(hmHtml('zz')) && /⚡ Turbo/.test(hmHtml('zz'))), '✨ Upscale with offers ⚡ Turbo when a PC has the turbo LoRA');
+    const pass = async hm => { await finish(); const b0 = await eng.evaluate(() => H3.S.takes.map(t => t.id));
+      const r = await page.evaluate(async hm => { const c = REEL.clips()[0]; return await REEL.E().final({clips:[{take:c.pick, a:0, b:REEL.E().info(c.pick).secs}], same:true, den:0.9, lstr:0, sl:[], hm, act:{follow:0.5, depth:true}, mine:true}); }, hm);
+      await page.waitForTimeout(2500);
+      return eng.evaluate(b0 => { const t = H3.S.takes.find(x => !b0.includes(x.id) && x.up); if(!t) return null; const g = Object.values(H3.upGraph(t, H3.PC[t.pc].oi, {}).g), C = c => g.filter(n => n.class_type===c);
+        return {turbo:!!t.up.turbo, van:!!t.up.van, unet:C('UNETLoader').map(n => n.inputs.unet_name), los:C('LoraLoaderModelOnly').map(n => n.inputs.lora_name), cn:C('MiniMaxH3FunControlNetApply').length, sig:(C('ManualSigmas')[0] || {inputs:{}}).inputs.sigmas, smp:(C('KSamplerSelect')[0] || {inputs:{}}).inputs.sampler_name}; }, b0); };
+    const T = await pass('turbo'), V = await pass('minimax'), n = s => String(s || '').split(',').length - 1;
+    ok(T && T.turbo && T.van && T.unet.some(u => /ref2va/.test(u)) && T.los.includes('minimax_h3_ref2v_turbo_4step.safetensors') && T.cn >= 1 && /^0\.9000,/.test(T.sig) && n(T.sig)===4 && T.smp==='res_multistep', 'Turbo restyle: vanilla + turbo LoRA, skeleton+depth on, 4 steps from 0.9 (' + JSON.stringify(T) + ')');
+    ok(V && !V.turbo && V.van && !V.los.some(l => /turbo/.test(l)) && /^0\.9000,/.test(V.sig) && n(V.sig)===9, 'plain MiniMax restyle unchanged: no turbo LoRA, 9 steps from 0.9 (' + JSON.stringify(V) + ')'); }
   // ⛓ a restyle of the second clip carries on from the first clip's pick
   await finish(); await page.evaluate(async () => { const E = REEL.E(), r = await E.make({words:'Mia sits down', who:['Lmia'], secs:5, n:1}); const c = REEL.addClip(1, {kind:'next', words:'Mia sits down', who:['Lmia']}); REEL.addTakes(c, r.ids, {}, c.words); });
   await finish(); const two = await page.evaluate(() => ({n:REEL.clips().length, p0:REEL.clips()[0].pick, f0:REEL.E().info(REEL.clips()[0].pick).file}));
