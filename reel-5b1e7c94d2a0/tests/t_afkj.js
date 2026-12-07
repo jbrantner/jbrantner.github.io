@@ -1,4 +1,5 @@
-// ⬆ AFKJ Upscale (2026-12-04): one tap = one MiniMax vanilla ✨ pass, Strong 0.9, only the AFKJ MiniMax LoRA at 1.0, new seed each time; ⬆ Upscale stays customizable. Fake PCs.
+// ⬆ AFKJ Upscale (2026-12-04, settings changed 2026-12-07): one tap = one MiniMax vanilla ✨ pass, Medium 0.75 (4 steps), AFKJ Final 1.0 + the AFKJ MiniMax LoRA 1.0 only,
+// new seed each time; ⬆ Upscale stays customizable. 🎬 AFK render (2026-12-07): the ✍ New clip sheet filled in with her AFK clip's settings. Fake PCs.
 // Run: CLIP=<a ~5 s video> NODE_PATH=$(npm root -g) node reel-5b1e7c94d2a0/tests/t_afkj.js   (from the repo root)
 const { chromium } = require('playwright');
 const path = require('path'), http = require('http'), fs = require('fs');
@@ -7,7 +8,7 @@ if(!CLIP || !fs.existsSync(CLIP)){ console.log('set CLIP to a short video'); pro
 let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if(!c) fails++; };
 const SCHEMA = {
   UNETLoader:{input:{required:{unet_name:[['DaSiWa-MiniMaxH3-Hybrid-Turbo-V2.safetensors', 'DaSiWa-MiniMaxH3-Hybrid-V2.safetensors', 'minimax_h3_ref2va_pruned_int8_convrot.safetensors', 'singularityV2X10eros_prismPIKA.safetensors']], weight_dtype:[['default']]}}},
-  LoraLoaderModelOnly:{input:{required:{lora_name:[['minimax_h3_ref2v_turbo_4step.safetensors', 'glow.safetensors', 'afkj-style-minimax-h3-base-epoch-10.safetensors']], strength_model:['FLOAT', {default:1}]}}},
+  LoraLoaderModelOnly:{input:{required:{lora_name:[['minimax_h3_ref2v_turbo_4step.safetensors', 'glow.safetensors', 'AFKJ Final.safetensors', 'afkj-style-minimax-h3-base-epoch-10.safetensors']], strength_model:['FLOAT', {default:1}]}}},
   MiniMaxH3MotionContext:{input:{required:{}, optional:{context_frames:['IMAGE'], context_latent:['LATENT'], audio_vae:['VAE'], context_audio:['AUDIO']}}},
   CLIPLoader:{input:{required:{clip_name:[['minimax_h3_text_encoder.safetensors']], type:[['minimax']], device:[['default']]}}},
   VAELoader:{input:{required:{vae_name:[['minimax_h3_video_vae_fp16.safetensors', 'minimax_h3_audio_vae.safetensors']]}}},
@@ -93,8 +94,9 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   ok(await page.evaluate(k0 => REEL.clips()[1].takes.length===k0 + 1, k0), 'one tap sends one ✨ pass (one new option)');
   const [id1] = await newest(), d1 = await G(id1);
   ok(d1.unet.length===1 && /minimax_h3_ref2va/.test(d1.unet[0]), 'MiniMax vanilla H3 Reference does the pass (' + JSON.stringify(d1.unet) + ')');
-  ok(d1.loras.length===1 && d1.loras[0]==='afkj-style-minimax-h3-base-epoch-10.safetensors@1', 'only the AFKJ LoRA at 1.0: no clip LoRA, no Regenerate LoRA (' + JSON.stringify(d1.loras) + ')');
-  ok(/^0\.9000?,/.test(d1.sig) && d1.steps===9, 'Strong 0.9 on the 9-step vanilla curve (' + d1.sig + ')');
+  ok(JSON.stringify(d1.loras)==='["AFKJ Final.safetensors@1","afkj-style-minimax-h3-base-epoch-10.safetensors@1"]', 'AFKJ Final 1.0 + the AFKJ MiniMax LoRA 1.0 only: no clip LoRA, no Regenerate LoRA (' + JSON.stringify(d1.loras) + ')');
+  ok(d1.sig==='0.7500, 0.6792, 0.5714, 0.3871, 0.0', 'Medium 0.75 on the vanilla curve, the exact sigmas of her 12:16 PM upscale (' + d1.sig + ')');
+  ok(/disney pixar style, disney pixar style\./i.test(d1.pr), 'both LoRAs\' words "disney pixar style" go in, as in her upscale (' + (d1.pr.match(/\[0s[^\]]*\][^|]{0,80}/) || [''])[0] + ')');
   ok(d1.act===0, 'no 🦴 keep-the-acting');
   ok(d1.mc >= 1, 'carries on from the clip before, as ⬆ Upscale does (motion context)');
   const um = await page.evaluate(id => REEL.clips()[1].meta[id], id1);
@@ -131,5 +133,31 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   ok(await page.evaluate(() => document.querySelector('#upSc .on').dataset.sc===''), 'next time it starts on Same as the clip again');
   await page.click('#upSc [data-sc="real"]'); await page.click('#upGo'); await page.waitForTimeout(4000);
   const [id5] = await newest(), d5 = await G(id5); ok(!d5.pr.includes(P2D) && d5.look==='live', '🎥 Realistic drops the 2D line and uses the live-action ✨ recipe (' + d5.look + ')');
+  // 🎬 AFK render: ➕ Next › 🎬 AFK render opens the ✍ sheet filled in with her AFK clip's settings
+  await page.evaluate(() => { document.querySelectorAll('[data-close]').forEach(b => b.click()); REEL.go(1); REEL.refresh(); }); await page.waitForTimeout(500);
+  await eng.evaluate(() => { H3.S.reelModel = H3.FAM_REF ? H3.FAM_REF() + '#v' : H3.S.reelModel; H3.S.reelAspect = '16:9'; H3.S.reelTz = 'fast'; H3.saveNow && H3.saveNow(); }).catch(() => {});
+  await page.click('#nextBtn'); await page.waitForTimeout(400);
+  ok(await page.evaluate(() => !!document.querySelector('#card [data-act="afk"]')), '➕ Next\'s sheet has 🎬 AFK render');
+  await page.click('#card [data-act="afk"]'); await page.waitForTimeout(500);
+  const sh = await page.evaluate(() => ({t:document.querySelector('#card h3 span').textContent, m:(document.querySelector('#pmM') || {}).value, tz:(document.querySelector('#pmTz .on') || {}).dataset, a:(document.querySelector('#pmA .on') || {}).dataset, z:(document.querySelector('#pmZ .on') || {}).dataset, real:(document.querySelector('#pmReal') || {}).checked,
+    sc:(document.querySelector('.lsc .on') || {}).dataset, sl:[...document.querySelectorAll('.lsl .slr')].map(r => ({n:r.querySelector('[data-sn]').value, s:r.querySelector('[data-ss]').value, w:r.querySelector('[data-sw]').value, tw:(r.querySelector('.ltw .on') || {}).dataset})), len:(document.querySelector('#mkL') || {}).value}));
+  ok(/AFK render/.test(sh.t) && /#z$/.test(sh.m) && sh.tz && sh.tz.tz==='clean' && sh.a && sh.a.a==='1:1' && sh.z && sh.z.z==='0' && sh.real===false && +sh.len===5, 'the sheet starts on ⚡ MiniMax Turbo, Clean, Square, Standard, no Realism LoRAs, 5 s (' + JSON.stringify(sh) + ')');
+  ok(sh.sc && sh.sc.sc==='2d' && JSON.stringify(sh.sl.map(x => [x.n, +x.s, x.w, x.tw && x.tw.tp]))==='[["AFKJ Final.safetensors",1,"disney pixar style","a"],["afkj-style-minimax-h3-base-epoch-10.safetensors",0.8,"disney pixar style","b"]]', '🎨 ✏ 2D anime + AFKJ Final 1.0 first half, AFKJ MiniMax 0.8 last half (' + JSON.stringify(sh.sl) + ')');
+  const g0 = graphs().length; await page.fill('#mkW', 'A woman dancing.'); await page.click('#nN [data-n="1"]').catch(() => page.click('#nSeg [data-n="1"]')); await page.click('#mkGo'); await page.waitForTimeout(4000);
+  const lk = await page.evaluate(() => REEL.E().look());
+  ok(/#z$/.test(lk.model) && lk.tz==='clean' && lk.aspect==='1:1' && lk.mp < 0.9 && !lk.boost, 'Render puts the picks into ⚙ (' + JSON.stringify({m:lk.model, tz:lk.tz, a:lk.aspect, mp:lk.mp, boost:lk.boost}) + ')');
+  const mk = graphs().slice(g0).map(x => x.g).find(g => nodes(g, 'SamplerCustomAdvanced').length);
+  if(!mk) ok(false, 'a render was sent'); else {
+    const L = nodes(mk, 'LoraLoaderModelOnly').map(n => n.inputs.lora_name + '@' + (+n.inputs.strength_model)), U = nodes(mk, 'UNETLoader').map(n => n.inputs.unet_name), SC = nodes(mk, 'BasicScheduler').map(n => n.inputs.steps + '/' + n.inputs.scheduler), SP = nodes(mk, 'SplitSigmas').map(n => n.inputs.step), KS = nodes(mk, 'KSamplerSelect').map(n => n.inputs.sampler_name), RV = nodes(mk, 'MiniMaxH3ReferenceToVideo')[0] || nodes(mk, 'MiniMaxH3ImageToVideo')[0];
+    ok(U.length===1 && /ref2va/.test(U[0]) && L.includes('minimax_h3_ref2v_turbo_4step.safetensors@0.7') && SC[0]==='6/simple' && KS.every(k => k==='res_multistep'), 'vanilla + turbo LoRA 0.7, 6 steps res_multistep/simple (' + JSON.stringify({U, L, SC, KS}) + ')');
+    // AFKJ Final on the first SamplerCustomAdvanced (steps 1-3), the AFKJ MiniMax LoRA on the second (4-6), as in h3_202612071706_h2fd
+    const smp = nodes(mk, 'SamplerCustomAdvanced'), chainOf = s => { const out = []; let m = mk[mk[s.inputs.guider[0]].inputs.model[0]]; for(let k = 0; m && k < 12; k++){ if(m.class_type==='LoraLoaderModelOnly') out.push(m.inputs.lora_name + '@' + (+m.inputs.strength_model)); m = m.inputs.model ? mk[m.inputs.model[0]] : null; } return out; };
+    const c1 = smp.map(chainOf);
+    ok(smp.length===2 && SP.every(x => x===3) && c1[0].includes('AFKJ Final.safetensors@1') && !c1[0].some(x => /afkj-style/.test(x)) && c1[1].includes('afkj-style-minimax-h3-base-epoch-10.safetensors@0.8') && !c1[1].some(x => /AFKJ Final/.test(x)), 'the two LoRAs take turns at step 3 of 6 (' + JSON.stringify(c1) + ')');
+    ok(RV && RV.inputs.width===640 && RV.inputs.height===640 && /^disney pixar style, disney pixar style\./.test(RV.inputs.prompt) && /A woman dancing\./.test(RV.inputs.prompt), '640×640, both LoRAs\' words up front (' + (RV ? RV.inputs.width + 'x' + RV.inputs.height + ' ' + RV.inputs.prompt.slice(0, 120) : '') + ')');
+    // (this test's H3 Deck form has its own Style words, "A quiet indie film.", which win over a 🎨 scene line; hers is empty, so her real clip got the ✏ 2D anime line)
+    const tk = await eng.evaluate(() => H3.S.takes.filter(t => /woman dancing/.test(t.prompt || '')).map(t => ({sc:t.h3 && t.h3.scene, tw:(t.loras || []).map(l => l.name + ':' + JSON.stringify(l.tw))})));
+    ok(tk.length===1 && tk[0].sc==='2d' && JSON.stringify(tk[0].tw)==='["AFKJ Final.safetensors:[0,0.5]","afkj-style-minimax-h3-base-epoch-10.safetensors:[0.5,1]"]', 'the take is ✏ 2D anime with the two timed LoRAs (' + JSON.stringify(tk) + ')'); }
+  ok(await page.evaluate(() => REEL.clips().length===3 && REEL.clips()[2].kind==='new'), 'it lands as a new shot after the clip');
   await br.close(); srv.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);
 })().catch(e => { console.error(e); process.exit(1); });
