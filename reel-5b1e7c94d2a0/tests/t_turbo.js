@@ -99,6 +99,7 @@ const OTHER = ['ColorMatch','ConditioningSetTimestepRange','ConditioningCombine'
     const x = await graphOf(); const A = x.sas[0] || {}, B = x.sas[1] || {};
     ok(x.t.fin && /#z$/.test(x.t.fin.m) && x.t.turbo===false && /prismpika/i.test(x.t.model), 'the take: PIKA first, MiniMax Turbo finish, first model not turbo ' + JSON.stringify(x.t));
     ok(x.sas.length===2 && /prismPIKA/.test(A.unet) && !A.los.some(n => /turbo/.test(n)) && /ref2va_pruned/.test(B.unet) && B.los.includes('minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors') && B.steps===8 && B.noise==='DisableNoise', 'PIKA from noise, then vanilla + turbo LoRA finishes on the 8-step grid ' + JSON.stringify(x.sas));
+    { const stg = Object.values(x.G).filter(n => n.class_type==='SamplerCustomAdvanced').map(n => (n._meta || {}).stg); ok(stg[1]==='MiniMax Turbo', 'the progress line names the finisher MiniMax Turbo ' + JSON.stringify(stg)); }
     const ag = await page.evaluate(async id => (await REEL.E().again({take:id, words:'she waves', n:1})).ids[0], x.t.id);
     const ta = await eng.evaluate(id => { const t = H3.S.takes.find(x => x.id===id) || {}; return {fin:t.fin, turbo:t.turbo}; }, ag);
     ok(ta.fin && /#z$/.test(ta.fin.m) && !ta.turbo, '↻ again keeps the Turbo finish ' + JSON.stringify(ta)); }
