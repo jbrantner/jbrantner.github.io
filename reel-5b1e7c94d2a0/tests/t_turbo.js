@@ -51,11 +51,11 @@ const OTHER = ['ColorMatch','ConditioningSetTimestepRange','ConditioningCombine'
   ok(T && /#z$/.test(T.key) && !T.b && T.an==='MiniMax Turbo', '⚡ MiniMax Turbo is offered, one model, no finish ' + JSON.stringify(T));
   ok(!M.some(x => x.b && /#z$/.test(x.a)), 'Turbo is not offered as a duo start (finisher only, below)');
   const graphOf = async () => { sent.length = 0; const r = await page.evaluate(async () => { const r = await REEL.E().make({words:'she waves', who:[], secs:3, n:1}); return r.ids ? r.ids[0] : JSON.stringify(r); }); await page.waitForTimeout(1500);
-    const t = await eng.evaluate(id => { const t = H3.S.takes.find(x => x.id===id) || {}; return {id:t.id, model:t.model, fin:t.fin, steps:t.steps, turbo:t.turbo}; }, r);
+    const t = await eng.evaluate(id => { const t = H3.S.takes.find(x => x.id===id) || {}; return {id:t.id, model:t.model, fin:t.fin, steps:t.steps, turbo:t.turbo, tz:t.tz}; }, r);
     const G = sent.filter(x => x.g).map(x => x.g)[0] || {}, ref = v => v && G[v[0]];
     const sas = Object.values(G).filter(n => n.class_type==='SamplerCustomAdvanced').map(s => { let v = s.inputs.sigmas, n; while((n = ref(v)) && n.class_type==='SplitSigmas') v = n.inputs.sigmas;
-      let m = ref(s.inputs.guider); m = m && ref(m.inputs.model); const los = []; while(m && m.class_type!=='UNETLoader'){ if(m.class_type==='LoraLoaderModelOnly') los.push(m.inputs.lora_name); m = ref(m.inputs.model); }
-      return {noise:ref(s.inputs.noise).class_type, steps:n && n.inputs.steps, unet:m && m.inputs.unet_name, los, smp:ref(s.inputs.sampler).inputs.sampler_name}; });
+      let m = ref(s.inputs.guider); m = m && ref(m.inputs.model); const los = []; let tstr = null; while(m && m.class_type!=='UNETLoader'){ if(m.class_type==='LoraLoaderModelOnly'){ los.push(m.inputs.lora_name); if(/turbo/.test(m.inputs.lora_name)) tstr = m.inputs.strength_model; } m = ref(m.inputs.model); }
+      return {noise:ref(s.inputs.noise).class_type, steps:n && n.inputs.steps, unet:m && m.inputs.unet_name, los, smp:ref(s.inputs.sampler).inputs.sampler_name, tstr}; });
     return {t, sas, G}; };
   const set = async (sel, v) => { await page.evaluate(([sel, v]) => { const e = document.querySelector(sel); if(e.type==='checkbox') e.checked = v; else e.value = v; e.dispatchEvent(new Event('change', {bubbles:true})); }, [sel, v]); await page.waitForTimeout(150); };
   const ui = async () => page.evaluate(() => ({a:(document.querySelector('#stMa') || {}).value, opts:[...document.querySelectorAll('#stMa option')].map(o => o.textContent), duo:!!(document.querySelector('#stDuo') || {}).checked, duoOff:!!(document.querySelector('#stDuo') || {}).disabled, note:!!document.querySelector('#stTurboN'), look:REEL.E().look().model}));
@@ -67,8 +67,20 @@ const OTHER = ['ColorMatch','ConditioningSetTimestepRange','ConditioningCombine'
   await page.evaluate(() => closeSheet());
   let x = await graphOf(); const A = x.sas[0] || {};
   ok(x.t.turbo===true && !x.t.fin && /ref2va/.test(x.t.model), 'the take: H3 Reference, Turbo, no finish ' + JSON.stringify(x.t));
-  ok(x.sas.length===1 && /minimax_h3_ref2va_pruned/.test(A.unet) && A.los[A.los.length - 1]==='minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors' && A.steps===4 && A.noise==='RandomNoise', 'one sampler: vanilla file + ref2v 4-step turbo LoRA, 4 steps ' + JSON.stringify(A));
+  ok(x.sas.length===1 && /minimax_h3_ref2va_pruned/.test(A.unet) && A.los[A.los.length - 1]==='minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors' && A.steps===6 && A.tstr===0.7 && A.noise==='RandomNoise' && x.t.tz==='clean', 'one sampler: vanilla file + ref2v turbo LoRA, ⚡ Clean by default = 0.7 at 6 steps ' + JSON.stringify([A, x.t.tz]));
   ok(!A.los.some(n => /fl2v/.test(n)), 'not the first/last-frame turbo LoRA');
+  // ⚡ Turbo look: Fast = the old full strength at 4 steps (Jordan 2026-12-07: keep Turbo, fix it)
+  await page.evaluate(() => setSheet()); await page.waitForTimeout(200);
+  { const segs = await page.evaluate(() => [...document.querySelectorAll('#stTz button')].map(b => [b.dataset.tz, b.classList.contains('on')]));
+    ok(JSON.stringify(segs)==='[["clean",true],["fast",false]]', '⚙ shows ⚡ Turbo look with Clean on ' + JSON.stringify(segs));
+    await page.click('#stTz button[data-tz="fast"]'); await page.waitForTimeout(200); }
+  ok(await page.evaluate(() => REEL.E().look().tz)==='fast', 'tapping Fast sets it');
+  await page.evaluate(() => closeSheet());
+  { const y = await graphOf(), B = y.sas[0] || {}; ok(B.steps===4 && B.tstr===1 && y.t.tz==='fast', 'Fast: turbo LoRA 1.0 at 4 steps ' + JSON.stringify([B, y.t.tz]));
+    const ag2 = await page.evaluate(async id => (await REEL.E().again({take:id, words:'she waves', n:1})).ids[0], x.t.id); await page.waitForTimeout(1500);
+    const tb = await eng.evaluate(id => (H3.S.takes.find(x => x.id===id) || {}).tz, ag2);
+    ok(tb==='fast', '↻ again follows ⚙ (Fast now), like the model pick ' + JSON.stringify(tb)); }
+  await page.evaluate(() => REEL.E().setLook({tz:'clean'}));
   // ↻ again keeps Turbo
   const ag = await page.evaluate(async id => (await REEL.E().again({take:id, words:'she waves', n:1})).ids[0], x.t.id);
   const ta = await eng.evaluate(id => { const t = H3.S.takes.find(x => x.id===id) || {}; return {model:t.model, fin:t.fin, turbo:t.turbo}; }, ag);
