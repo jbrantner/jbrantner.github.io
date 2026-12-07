@@ -49,7 +49,7 @@ const OTHER = ['ColorMatch','ConditioningSetTimestepRange','ConditioningCombine'
   const T = M.find(x => /MiniMax Turbo/.test(x.label));
   if(process.env.NOTURBO){ ok(!T, 'no turbo LoRA on any PC: Turbo not offered ' + JSON.stringify(M.map(x => x.label))); await br.close(); srv.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0); }
   ok(T && /#z$/.test(T.key) && !T.b && T.an==='MiniMax Turbo', '⚡ MiniMax Turbo is offered, one model, no finish ' + JSON.stringify(T));
-  ok(!M.some(x => x.b && /#z/.test(x.key + x.b)), 'Turbo is not offered as a duo start or finish');
+  ok(!M.some(x => x.b && /#z$/.test(x.a)), 'Turbo is not offered as a duo start (finisher only, below)');
   const graphOf = async () => { sent.length = 0; const r = await page.evaluate(async () => { const r = await REEL.E().make({words:'she waves', who:[], secs:3, n:1}); return r.ids ? r.ids[0] : JSON.stringify(r); }); await page.waitForTimeout(1500);
     const t = await eng.evaluate(id => { const t = H3.S.takes.find(x => x.id===id) || {}; return {id:t.id, model:t.model, fin:t.fin, steps:t.steps, turbo:t.turbo}; }, r);
     const G = sent.filter(x => x.g).map(x => x.g)[0] || {}, ref = v => v && G[v[0]];
@@ -83,5 +83,24 @@ const OTHER = ['ColorMatch','ConditioningSetTimestepRange','ConditioningCombine'
   await page.evaluate(k => REEL.E().setLook({model:k, finAt:0.5}), M.find(x => x.label==='H3 Reference → PIKA finish').key);
   x = await graphOf();
   ok(x.t.turbo===false && x.sas.length===2 && x.sas[0].steps===20 && !x.sas[0].los.some(n => /turbo/.test(n)), 'H3 Reference → PIKA unchanged, no turbo LoRA ' + JSON.stringify(x.sas));
+  // ⚡ as a 🔀 Duo finisher (Jordan 2026-12-07: "turbo as a finisher for duo as well")
+  { const M2 = await page.evaluate(() => REEL.E().models().map(x => ({key:x.key, label:x.label, a:x.a, b:x.b, bn:x.bn})));
+    const PT = M2.find(x => x.label==='PRISM PIKA → MiniMax Turbo finish'), TT = M2.find(x => x.label==='TriPRISM → MiniMax Turbo finish');
+    ok(PT && TT && PT.bn==='MiniMax Turbo' && !M2.some(x => /^H3 Reference → MiniMax Turbo/.test(x.label)), 'Turbo offered as a finisher after PIKA / TriPRISM, not after vanilla ' + JSON.stringify(M2.filter(x => /Turbo/.test(x.label)).map(x => x.label)));
+    await page.evaluate(() => setSheet()); await page.waitForTimeout(200);
+    await set('#stMa', TT.a); await set('#stDuo', true);
+    const bs = await page.evaluate(() => [...document.querySelectorAll('#stMb option')].map(o => [o.value, o.textContent]));
+    ok(bs.some(([v, l]) => v===TT.b && /MiniMax Turbo/.test(l)), '⚙ Finish with lists MiniMax Turbo ' + JSON.stringify(bs));
+    await set('#stMb', TT.b);
+    const lk = await page.evaluate(() => REEL.E().look().model), mx = await page.evaluate(() => (document.querySelector('#stMixV') || {}).textContent);
+    ok(lk===TT.key && /MiniMax Turbo/.test(mx || ''), 'picked: TriPRISM → MiniMax Turbo, split shows it ' + JSON.stringify([lk, mx]));
+    await page.evaluate(() => closeSheet());
+    await page.evaluate(k => REEL.E().setLook({model:k, finAt:0.5}), PT.key);
+    const x = await graphOf(); const A = x.sas[0] || {}, B = x.sas[1] || {};
+    ok(x.t.fin && /#z$/.test(x.t.fin.m) && x.t.turbo===false && /prismpika/i.test(x.t.model), 'the take: PIKA first, MiniMax Turbo finish, first model not turbo ' + JSON.stringify(x.t));
+    ok(x.sas.length===2 && /prismPIKA/.test(A.unet) && !A.los.some(n => /turbo/.test(n)) && /ref2va_pruned/.test(B.unet) && B.los.includes('minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors') && B.steps===8 && B.noise==='DisableNoise', 'PIKA from noise, then vanilla + turbo LoRA finishes on the 8-step grid ' + JSON.stringify(x.sas));
+    const ag = await page.evaluate(async id => (await REEL.E().again({take:id, words:'she waves', n:1})).ids[0], x.t.id);
+    const ta = await eng.evaluate(id => { const t = H3.S.takes.find(x => x.id===id) || {}; return {fin:t.fin, turbo:t.turbo}; }, ag);
+    ok(ta.fin && /#z$/.test(ta.fin.m) && !ta.turbo, '↻ again keeps the Turbo finish ' + JSON.stringify(ta)); }
   await br.close(); srv.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);
 })();
