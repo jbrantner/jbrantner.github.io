@@ -25,11 +25,15 @@ Read with ComfyUI's `/view?subfolder=Claude&type=output`, written with `/upload/
 - `inbox.json` (Reel's 🤖 inbox, see the Reel README): ▶ Render now appends one request per shot, tagged `job: N`, `shot: i`, `by: 'hub'`.
   Cuts go at once; a ➕ carry-on goes (as `op: next`, `after:` the clip) once the shot before has a finished option in use, while the hub
   is open. `words` = action + camera sentence.
+  🎯 `refs` = which of each character's pictures go (`{"Mae": ["face"]}`), from the tags on her pictures in Reel's character card
+  (🎯 What each picture shows: face / full / back / side / detail). Rule by camera: close-up = face; from behind = back + full body (+ face when
+  the action has her turn around); side/orbit = full + side + face; anything else = full + face. "All of them" on a shot sends no refs.
+  A character with none of those views tagged sends every picture.
 - `state.json` (Reel writes): the board finds a job's videos through `done[reqId]` → reel/clip → takes.
 
 ## How a Claude chat does "job #N"
 1. Stage `Claude\jobs.json` and `Claude\state.json`, find job `n: N`.
-2. Pick the settings (or use `set` when `auto` is false), write MiniMax words from each shot's action + camera + notes.
+2. Pick the settings and each shot's 🎯 `refs` (see `characters[].pics[].view` in state.json) (or use `set` when `auto` is false), write MiniMax words from each shot's action + camera + notes.
 3. Append requests to `Claude\inbox.json` with `"job": N` (and `"shot": i`) on each one, so the board shows their videos.
 4. In `jobs.json`, set that job's `status: "sent"`, `claudeNote` (one or two lines: what you chose and why), `mt` = now (ms).
 

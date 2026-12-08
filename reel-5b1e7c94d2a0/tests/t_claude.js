@@ -149,6 +149,18 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   await tick(); await page.waitForTimeout(1500);
   s = await page.evaluate(() => ({u:REEL.CL().u2}));
   ok(s.u && s.u.state==='sent', 'once that reel is open it goes (' + JSON.stringify(s.u) + ')');
+  // 🎯 per-shot pictures: Mia gets a second (back) picture; refs {Mia:['face']} sends only the face one
+  await eng.evaluate(() => { const L = H3.S.lib.find(x => x.id==='Lmia'); H3.S.media.mPic2 = Object.assign({}, H3.S.media.mPic, {id:'mPic2'}); L.pics = ['mPic', 'mPic2']; });
+  await page.evaluate(() => { REEL.S().views = {mPic:'face', mPic2:'back'}; });
+  s = await page.evaluate(() => ({face:REEL.clPick({refs:{Mia:['face']}}), back:REEL.clPick({refs:{mia:['back', 'full']}}), none:REEL.clPick({refs:{Mia:['side']}}), ids:REEL.clPick({refs:{Mia:['mPic2']}}), bad:(() => { try{ REEL.clPick({refs:{Nobody:['face']}}); return 'no error'; }catch(e){ return e.message; } })()}));
+  ok(JSON.stringify(s.face)==='{"Lmia":["mPic"]}' && JSON.stringify(s.back)==='{"Lmia":["mPic2"]}' && s.none===null && JSON.stringify(s.ids)==='{"Lmia":["mPic2"]}' && /Nobody/.test(s.bad), 'refs pick her pictures by view or id; no match = all of them (' + JSON.stringify(s) + ')');
+  CL['inbox.json'] = JSON.stringify({v:1, reqs:[{id:'r1', at:T(), op:'new', reel:'Claude test', words:'A close-up of Mia smiling.', who:['Mia'], refs:{Mia:['face']}, n:1, secs:2}]});
+  await tick(); await page.waitForTimeout(1500);
+  s = await page.evaluate(() => REEL.CL().r1); const castPics = await eng.evaluate(() => (H3.S.cast.find(c => c.lib==='Lmia') || {}).pics);
+  ok(s && s.state==='sent' && JSON.stringify(castPics)==='["mPic"]', 'a request with refs sends only her face picture (' + JSON.stringify(s) + ' ' + JSON.stringify(castPics) + ')');
+  await tick(); const S2 = st(); const mia = S2 && S2.characters.find(c => c.name==='Mia');
+  ok(mia && JSON.stringify(mia.pics.map(p => ({id:p.id, view:p.view})))==='[{"id":"mPic","view":"face"},{"id":"mPic2","view":"back"}]' && /^h3deck\//.test(mia.pics[0].file || ''), 'state.json lists her pictures with their views (' + JSON.stringify(mia && mia.pics) + ')');
+  await eng.evaluate(() => { const L = H3.S.lib.find(x => x.id==='Lmia'); L.pics = ['mPic']; delete H3.S.media.mPic2; });
   // stop one of its options
   CL['inbox.json'] = JSON.stringify({v:1, reqs:[{id:'c8', at:T(), op:'stop', takes:[w7]}]});
   await tick(); await page.waitForTimeout(800);
