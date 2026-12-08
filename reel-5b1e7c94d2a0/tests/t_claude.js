@@ -117,6 +117,14 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   ok(s.c6 && s.c6.state==='error' && /model/.test(s.c6.msg) && s.clips.length===2, 'an unknown model is an error');
   const carry = sent.filter(x => x.g).slice(g0).some(x => Object.values(x.g).some(n => /MotionContext/.test(n.class_type)));
   ok(carry, 'the carry-on graph carries on (Motion Context)');
+  // friendly model names (2026-12-08 real test: "MiniMax Turbo" wasn't found)
+  { const mm = await page.evaluate(() => { const f = n => { const x = REEL.clModel(n); return x ? x.key : null; }; return {all:REEL.E().models().map(x => x.key + '|' + x.an + '|' + x.bn), mm:f('MiniMax'), h3:f('H3 Reference'), van:f('vanilla'), tz:f('MiniMax Turbo'), t2:f('turbo'), pk:f('PIKA'), duo:f('PIKA → MiniMax'), duo2:f('pika -> h3 reference'), bad:f('Nope')}; });
+    ok(/#v$/.test(mm.mm || '') && mm.mm===mm.h3 && mm.mm===mm.van, '"MiniMax", "H3 Reference" and "vanilla" all find MiniMax alone (' + mm.mm + ')');
+    const hasZ = mm.all.some(x => /#z\|/.test(x)); ok(!hasZ || (/#z$/.test(mm.tz || '') && mm.tz===mm.t2), '"MiniMax Turbo" and "turbo" find ⚡ MiniMax Turbo (' + mm.tz + ', listed:' + hasZ + ')');
+    ok(mm.pk && !/#d=/.test(mm.pk), '"PIKA" finds PRISM PIKA alone (' + mm.pk + ')');
+    ok(/#d=/.test(mm.duo || '') && mm.duo===mm.duo2, '"PIKA → MiniMax" finds the duo (' + mm.duo + ')');
+    ok(mm.bad===null, 'an unknown name finds nothing'); }
+  { const sm = st().models; ok(sm.every(x => x.name && !/\(/.test(x.name)) && sm.some(x => x.start && / → /.test(x.name)), 'state.json model names are the short ones, duos as "A → B" (' + sm.slice(0, 4).map(x => x.name).join(', ') + ')'); }
   // a model picked just for one request, then ⚙ is put back
   const look0 = await page.evaluate(() => REEL.E().look().model), M = await page.evaluate(() => REEL.E().models().map(x => ({key:x.key, al:x.al, label:x.label})));
   const other = M.find(x => x.key!==look0 && !/\|/.test(x.key)) || M[0];
