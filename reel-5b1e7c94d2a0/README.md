@@ -289,3 +289,20 @@ new take in `sendPieces` and every ✨ pass before `upGraph`, unless Reel put it
 Third fix (build 2026-12-05-8): a real ↻ Redo on Render still carried it, because the name list was empty there (the PCs' copy of H3 Deck's
 form no longer had the LoRA). `formLeakOff` now goes by where a LoRA came from: on any take the engine sends for Reel, only `l.style` LoRAs
 (🎨 Style LoRA, ✨/🎭 pass picks) and 🧩 chip LoRAs (`t.chipLoras`, the take's or its base's 🧩 lines) stay; a 🔄 swap's Flex LoRA is left alone.
+
+## 🤖 Claude inbox (Jordan 2026-12-08)
+"I want a way to collaborate with you … you can queue videos and I can see them being rendered as though I did them myself. So you can steer
+easily without me needing to give you permission every time and I can steer manually."
+- A Claude chat writes requests into **`Dropbox\Comfy_UI_Output\Claude\inbox.json`** (`{"v":1, "reqs":[…]}`); Dropbox brings it to both PCs. The copy
+  of Reel in charge (the phone when open, Render's hidden copy when not) reads it through ComfyUI's `/view?subfolder=Claude&type=output` every
+  20 s and sends each new request the way its own sheets do. Ops: `new` (✍ new shot; makes the reel if the name is new), `next` (➕ carry-on after
+  the last clip or `after`), `more` (↻ more options for `clip`), `upscale` (⬆ of a clip's option in use, `preset:"afkj"` or MiniMax with
+  `strength`), `stop` (✕ `takes`). Per-request picks: model, mix, shape, size, turbo, realism, style, loras (+`window`), carry, faces, n, secs.
+- Clips and options it makes carry `by:'claude'` and show 🤖; Jordan picks, redoes, edits or ✕s them like her own.
+- Each request runs once: its id is kept in `S.cl` and in `state.json`'s `done` (so a lost phone save doesn't re-run them); one with an `at`
+  older than 12 h is skipped. An upscale into a reel that isn't open waits on the phone (`waiting`) until that reel is open or Reel is put away.
+- Reel writes **`Claude\state.json`** (ComfyUI `/upload/image`, `type=output`, `subfolder=Claude`, overwrite) when anything changed: ⚙ look,
+  models, styles, LoRAs, characters, folders, every reel → clip → option (state, %, time left, PC, file path, 🤖), and every request's result.
+- ⚙ 🤖 Claude can queue shots (on by default, `S.claudeOn`). While on, the phone hands over to Render's hidden copy whenever it's put away, even
+  with nothing rendering, and that copy doesn't stop when idle; it only leaves a new copy when something changed, so the phone needn't reload.
+- No helper update. Test: `tests/t_claude.js`.
