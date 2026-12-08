@@ -40,6 +40,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     if(p==='/view' && u.searchParams.get('type')==='temp') return rt.fulfill({status:200, contentType:'image/png', headers:{'Access-Control-Allow-Origin':'*'}, body:MASK});
     if(p==='/object_info' || p.startsWith('/object_info/')){ const c = decodeURIComponent(p.slice(13)); if(!c){ const all = Object.assign({}, SCHEMA); OTHER.forEach(o => all[o] = {input:{required:{}}}); return J(all); } return J(SCHEMA[c] ? {[c]:SCHEMA[c]} : OTHER.includes(c) ? {[c]:{input:{required:{}}}} : {}); }
     if(p==='/agent/status') return J({agent:1, comfy:'up', wanted:true});
+    if(p==='/free'){ FREES.push({host:u.origin, b:rt.request().postData()}); return J({}); }
     if(p==='/queue') return J({queue_running:BUSY ? [[1]] : [], queue_pending:[]});
     if(p==='/renderdeck/images') return J({shared:true, pc:'Output_Render', images:[]});
     if(p.startsWith('/userdata/')){ if(rt.request().method()!=='GET') sent.push({userdata:p}); return rt.request().method()==='GET' ? rt.fulfill({status:404, headers:{'Access-Control-Allow-Origin':'*'}, body:''}) : J({}); }
@@ -52,6 +53,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     if(p==='/prompt'){ await new Promise(z => setTimeout(z, 200)); const pid = 'p' + (sent.length + 1); sent.push({pid, host:u.origin, g:JSON.parse(rt.request().postData()).prompt}); return J({prompt_id:pid}); }
     if(p.startsWith('/history')) return J({});
     return rt.fulfill({status:404, headers:{'Access-Control-Allow-Origin':'*'}, body:''}); };
+  const FREES = global.FREES = [];
   await page.route('http://render.test:8443/**', async rt => { const b = JSON.parse(rt.request().postData()); chats.push(b);
     const user = b.messages.filter(m => m.role==='user').slice(-1)[0].content, w = (user.match(/WORDS:\n([\s\S]*?)\n\nReturn/) || [])[1] || '';
     const words = NEXT ? NEXT(w, user) : '[0s-2s] Mia steps forward and waves at the camera with her right hand, smiling. ' + (w.match(/⟦\d+⟧/g) || []).join(' ') + ' [2s-5s] Mia lowers her hand and settles, still looking into the lens. The camera stays static.';
@@ -68,7 +70,8 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   await page.fill('#mkW', 'Mia waves 💬 Mia (softly): "Hi there"'); await page.dispatchEvent('#mkW', 'input');
   await page.click('[data-imp="go"]'); await page.waitForSelector('.impTxt', {timeout:8000});
   const c0 = chats[0], sys = c0.messages[0].content, u0 = c0.messages[1].content;
-  ok(c0.model==='huihui_ai/qwen3-abliterated:8b' && c0.format==='json' && c0.think===false && /words coach inside Reel/.test(sys), 'asks the Qwen3 model on Render with the coaching document');
+  ok(c0.model==='huihui_ai/qwen3-abliterated:14b' && c0.format==='json' && c0.think===false && /words coach inside Reel/.test(sys), 'asks the Qwen3 model on Render with the coaching document');
+  ok(FREES.length >= 1 && /unload_models/.test(FREES[0].b), 'asks Render\'s idle ComfyUI to let go of its models first (the 14B needs the card)');
   ok(/CLIP: new/.test(u0) && /LENGTH: 5/.test(u0) && /PEOPLE: Mia \(she\)/.test(u0) && /WORDS:\nMia waves ⟦1⟧/.test(u0) && !/Hi there/.test(u0), 'tells it the clip kind, length, people, and sends the 💬 line as ⟦1⟧: ' + JSON.stringify(u0.slice(0, 160)));
   const shown = await page.textContent('.impTxt'); ok(/💬 Mia \(softly\): "Hi there"/.test(shown) && /\[2s-5s\]/.test(shown), 'the suggestion shows the line back word for word');
   ok((await page.$$eval('.impCh li', l => l.length))===2, 'what it changed is listed');
