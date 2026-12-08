@@ -67,7 +67,7 @@ const OTHER = ['ColorMatch','ConditioningSetTimestepRange','ConditioningCombine'
   await page.evaluate(() => closeSheet());
   let x = await graphOf(); const A = x.sas[0] || {};
   ok(x.t.turbo===true && !x.t.fin && /ref2va/.test(x.t.model), 'the take: H3 Reference, Turbo, no finish ' + JSON.stringify(x.t));
-  ok(x.sas.length===1 && /minimax_h3_ref2va_pruned/.test(A.unet) && A.los[A.los.length - 1]==='minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors' && A.steps===6 && A.tstr===0.7 && A.noise==='RandomNoise' && x.t.tz==='clean', 'one sampler: vanilla file + ref2v turbo LoRA, ⚡ Clean by default = 0.7 at 6 steps ' + JSON.stringify([A, x.t.tz]));
+  ok(x.sas.length===1 && /minimax_h3_ref2va_pruned/.test(A.unet) && A.los[A.los.length - 1]==='minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors' && A.steps===8 && A.tstr===0.7 && A.noise==='RandomNoise' && x.t.tz==='clean', 'one sampler: vanilla file + ref2v turbo LoRA, ⚡ Clean by default = 0.7 at 8 steps ' + JSON.stringify([A, x.t.tz]));
   ok(!A.los.some(n => /fl2v/.test(n)), 'not the first/last-frame turbo LoRA');
   // ⚡ Turbo look: Fast = the old full strength at 4 steps (Jordan 2026-12-07: keep Turbo, fix it)
   await page.evaluate(() => setSheet()); await page.waitForTimeout(200);
