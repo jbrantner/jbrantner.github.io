@@ -160,6 +160,16 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   ok(s && s.state==='sent' && JSON.stringify(castPics)==='["mPic"]', 'a request with refs sends only her face picture (' + JSON.stringify(s) + ' ' + JSON.stringify(castPics) + ')');
   await tick(); const S2 = st(); const mia = S2 && S2.characters.find(c => c.name==='Mia');
   ok(mia && JSON.stringify(mia.pics.map(p => ({id:p.id, view:p.view})))==='[{"id":"mPic","view":"face"},{"id":"mPic2","view":"back"}]' && /^h3deck\//.test(mia.pics[0].file || ''), 'state.json lists her pictures with their views (' + JSON.stringify(mia && mia.pics) + ')');
+  // 🎯 op views: Claude tags pictures that have no view yet; one she set herself stays
+  await page.evaluate(() => { REEL.S().views = {mPic:'face'}; });
+  CL['inbox.json'] = JSON.stringify({v:1, reqs:[{id:'v1', at:T(), op:'views', views:{mPic:'full', mPic2:'back', nope:'face'}}]});
+  await tick(); await page.waitForTimeout(800);
+  s = await page.evaluate(() => ({v1:REEL.CL().v1, views:REEL.S().views}));
+  ok(s.v1 && s.v1.state==='done' && /tagged 1 picture, kept 1 you had set, 1 unknown/.test(s.v1.msg) && s.views.mPic==='face' && s.views.mPic2==='back', 'op views tags untagged pictures only (' + JSON.stringify(s) + ')');
+  CL['inbox.json'] = JSON.stringify({v:1, reqs:[{id:'v2', at:T(), op:'views', views:{mPic2:'sideways'}}]});
+  await tick(); await page.waitForTimeout(800);
+  s = await page.evaluate(() => REEL.CL().v2);
+  ok(s && s.state==='done' && /tagged 0 pictures, 1 unknown/.test(s.msg), 'op views skips a view Reel has no button for (' + JSON.stringify(s) + ')');
   await eng.evaluate(() => { const L = H3.S.lib.find(x => x.id==='Lmia'); L.pics = ['mPic']; delete H3.S.media.mPic2; });
   // stop one of its options
   CL['inbox.json'] = JSON.stringify({v:1, reqs:[{id:'c8', at:T(), op:'stop', takes:[w7]}]});
