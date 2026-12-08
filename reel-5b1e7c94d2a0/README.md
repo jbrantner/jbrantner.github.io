@@ -305,4 +305,5 @@ easily without me needing to give you permission every time and I can steer manu
   models, styles, LoRAs, characters, folders, every reel → clip → option (state, %, time left, PC, file path, 🤖), and every request's result.
 - ⚙ 🤖 Claude can queue shots (on by default, `S.claudeOn`). While on, the phone hands over to Render's hidden copy whenever it's put away, even
   with nothing rendering, and that copy doesn't stop when idle; it only leaves a new copy when something changed, so the phone needn't reload.
+- Render Deck's 🗂 job board (rd-ca7a819000b8/hub/) also appends to inbox.json (read-modify-write, extra fields `job`, `shot`, `by:'hub'`); a request's `job` is echoed in `done[id].job`. Reel also reads an optional `Claude\hub.json` of the same shape. Unknown fields are ignored.
 - No helper update. Test: `tests/t_claude.js`.
