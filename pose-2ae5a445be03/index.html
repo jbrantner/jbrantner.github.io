@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="pose-build" content="2026-12-02-8">
+<meta name="pose-build" content="2026-12-08-1">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#111217">
@@ -88,6 +88,22 @@ h2{margin:0;font:700 15px var(--display)}
 .char .row button{flex:0 0 84px;height:112px;padding:0;overflow:hidden;background:#ececec;border-radius:10px}
 .char .row button img{width:100%;height:100%;object-fit:cover}
 .row2{display:flex;gap:8px;flex-wrap:wrap}
+/* 🦴 trace a skeleton on a sketch */
+.trace{position:fixed;inset:0;z-index:30;background:#0b0c10;display:flex;flex-direction:column}
+.trace .tbar{display:flex;align-items:center;gap:8px;padding:calc(env(safe-area-inset-top,0px) + 8px) 10px 8px;background:var(--panel);border-bottom:1px solid var(--line)}
+.trace .ask{flex:1;font-size:15px;line-height:1.25;height:3.75em;overflow:hidden;display:flex;flex-direction:column;justify-content:center}
+.trace .ask small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--soft);font-size:13px}
+.trace .ask b{font-weight:800}
+.trace .ask i{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:6px;vertical-align:-1px;border:1px solid #000}
+.trace .view{flex:1;position:relative;overflow:hidden;touch-action:none}
+.trace .view canvas{position:absolute;inset:0;width:100%;height:100%}
+.trace .view canvas.loupe{inset:auto;width:120px;height:120px;border-radius:50%;border:2px solid #fff;box-shadow:0 2px 10px #000;pointer-events:none;left:10px;top:10px}
+.trace .bbar{display:flex;flex-wrap:wrap;gap:6px;padding:8px 10px calc(env(safe-area-inset-bottom,0px) + 10px);background:var(--panel);border-top:1px solid var(--line)}
+.trace .bbar button{flex:1;min-width:64px;font-size:14px;padding:4px 6px}
+.trace .bbar input{flex:1 1 100%;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.trace .hid{flex:1 1 100%;display:flex;flex-wrap:wrap;gap:4px;font-size:12px;color:var(--soft);align-items:center}
+.trace .hid button{flex:0 0 auto;min-height:30px;font-size:12px;min-width:0}
+.card .ed{position:absolute;left:4px;top:4px;min-height:28px;width:28px;padding:0;border-radius:50%;background:rgba(17,18,23,.8);font-size:13px}
 .toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 20px);transform:translateX(-50%);background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:8px 14px;z-index:40;font-size:14px;max-width:90vw}
 </style></head>
 <body>
@@ -120,12 +136,20 @@ h2{margin:0;font:700 15px var(--display)}
   <div class="top"><h2>Pick a pose</h2><button data-close>Done</button></div>
   <div class="row2"><button id="poseFileBtn" style="flex:1">📷 From a photo or sketch</button></div>
   <input type="file" id="poseFile" accept="image/*" hidden multiple>
+  <div class="row2"><button id="traceBtn" style="flex:1">🦴 Trace a skeleton on a sketch</button></div>
+  <input type="file" id="traceFile" accept="image/*" hidden>
   <div class="row2"><input id="poseWords" placeholder="✨ Or describe a pose: kneeling, one hand up" style="flex:1;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:8px 10px"><button id="poseMake">Make</button></div>
   <div class="row2" style="align-items:center"><div class="chips" id="poseModel"></div><select id="poseCkpt" style="flex:1;min-width:0;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:6px 8px;font-size:13px"></select></div>
   <div class="opts" id="poseMade"></div>
   <p class="note" id="poseNote">Tap a pose to use it. Mannequins, stick figures, sketches and photos all work.</p>
   <div class="grid" id="poseGrid"></div>
 </div></div>
+
+<div class="trace" id="trace" hidden>
+  <div class="tbar"><button id="trX">✕</button><div class="ask" id="trAsk"></div></div>
+  <div class="view" id="trView"><canvas id="trCan"></canvas><canvas class="loupe" id="trLoupe" width="240" height="240" hidden></canvas></div>
+  <div class="bbar" id="trBar"></div>
+</div>
 
 <div class="sheet" id="charSheet" hidden><div class="in">
   <div class="top"><h2>Pick a character</h2><button data-close>Done</button></div>
@@ -205,11 +229,11 @@ function trim(im){ const w = im.naturalWidth, h = im.naturalHeight, c = document
 
 // ---------- 🧍 poses: kept on the phone, with a copy on each PC (input/posecollage + user file posecollage_poses.json)
 const POSES_FILE = 'posecollage_poses.json';
-async function addPoseBlob(blob, name){ const u = URL.createObjectURL(blob), im = await imgOf(u);
+async function addPoseBlob(blob, name, extra){ const u = URL.createObjectURL(blob), im = await imgOf(u);
   // shrink to about 1.5 MP, white behind see-through parts (Qwen reads a white page best)
   const k = Math.min(1, Math.sqrt(1572864 / (im.naturalWidth * im.naturalHeight))), c = document.createElement('canvas'); c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
   const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im, 0, 0, c.width, c.height); URL.revokeObjectURL(u);
-  const b = await toBlob(c, 'image/jpeg', 0.92), P = {id:uid('p'), name:(name || 'Pose').replace(/\.[a-z0-9]+$/i, '').slice(0, 40), w:c.width, h:c.height, thumb:thumbOf(c), up:{}, t:Date.now()};
+  const b = await toBlob(c, 'image/jpeg', 0.92), P = {id:uid('p'), name:(name || 'Pose').replace(/\.[a-z0-9]+$/i, '').slice(0, 40), w:c.width, h:c.height, thumb:thumbOf(c), up:{}, t:Date.now()}; Object.assign(P, extra || {});
   await IDB.put('pose_' + P.id, b); S.poses.unshift(P); keep(); pushPoses(); return P; }
 async function poseBlob(P){ let b = await IDB.get('pose_' + P.id); if(b) return b;
   for(const p of pcList()){ if(!(KIT[p.url] && KIT[p.url].on)) continue; try{ const r = await fetch(viewUrl(p.url, 'pose_' + P.id + '.jpg', 'posecollage', 'input')); if(r.ok){ b = await r.blob(); await IDB.put('pose_' + P.id, b); return b; } }catch(e){} }
@@ -223,14 +247,14 @@ let PUSHING = false;
 async function pushPoses(){ if(PUSHING) return; PUSHING = true; try{
   for(const p of pcList()){ if(!(KIT[p.url] && KIT[p.url].on)) continue;
     try{ await pullPoses(p.url); for(const P of S.poses) await poseOn(p.url, P).catch(() => 0);
-      const body = JSON.stringify({v:1, t:Date.now(), gone:S.gone, poses:S.poses.map(P => ({id:P.id, name:P.name, w:P.w, h:P.h, thumb:P.thumb, t:P.t}))});
+      const body = JSON.stringify({v:1, t:Date.now(), gone:S.gone, poses:S.poses.map(P => ({id:P.id, name:P.name, w:P.w, h:P.h, thumb:P.thumb, t:P.t, skel:P.skel, kp:P.kp}))});
       await fetch(p.url + '/userdata/' + POSES_FILE + '?overwrite=true', {method:'POST', headers:{'Content-Type':'text/plain'}, body}); }catch(e){} }
   }finally{ PUSHING = false; } }
 async function pullPoses(url){ try{ const r = await fetch(url + '/userdata/' + POSES_FILE, {cache:'no-store'}); if(!r.ok) return 0; const j = await r.json(); let n = 0;
   S.gone = [...new Set((S.gone || []).concat(j.gone || []))]; S.poses = S.poses.filter(P => !S.gone.includes(P.id));
   for(const P of j.poses || []) if(!S.gone.includes(P.id) && !S.poses.some(x => x.id === P.id)){ S.poses.push(Object.assign({up:{[url]:'posecollage/pose_' + P.id + '.jpg'}}, P)); n++; }
   if(n){ S.poses.sort((a, b) => (b.t || 0) - (a.t || 0)); keep(); } return n; }catch(e){ return 0; } }
-function delPose(id){ S.poses = S.poses.filter(P => P.id !== id); S.gone.push(id); if(S.pose === id) S.pose = null; IDB.del('pose_' + id); keep(); pushPoses(); drawPoseSheet(); drawSlots(); }
+function delPose(id){ S.poses = S.poses.filter(P => P.id !== id); S.gone.push(id); if(S.pose === id) S.pose = null; IDB.del('pose_' + id); IDB.del('sketch_' + id); keep(); pushPoses(); drawPoseSheet(); drawSlots(); }
 
 // ---------- 👥 characters: Reel's (its engine's save, packed with LZW from 2026-12-01) + H3 Deck's Library + the PCs' h3reel_chars.json
 const LZTAG = '\u0001lz1';
@@ -335,8 +359,9 @@ const dwIn = (k, image) => { const req = ((k.dw || {}).input || {}).required || 
   return out; };
 function poseGraph(k, o){ const {g, add, model, clip, vae} = graphStart(k);
   const ch = [add('LoadImage', {image:o.char}), 0], pic = [add('LoadImage', {image:o.pose}), 0], gd = guideOf(o);
-  const mode = gd === 'depth' && k.depth ? 'depth' : (gd === 'skel' || gd === 'depth') && k.dw ? 'skel' : 'pic';
-  const ps = mode === 'depth' ? [add(k.depth.cls, depthIn(k, pic)), 0] : mode === 'skel' ? [add('DWPreprocessor', dwIn(k, pic)), 0] : pic;
+  // a 🦴 traced pose already is an OpenPose skeleton: it goes in as it is, with the skeleton wording
+  const mode = gd === 'traced' ? 'skel' : gd === 'depth' && k.depth ? 'depth' : (gd === 'skel' || gd === 'depth') && k.dw ? 'skel' : 'pic';
+  const ps = gd === 'traced' ? pic : mode === 'depth' ? [add(k.depth.cls, depthIn(k, pic)), 0] : mode === 'skel' ? [add('DWPreprocessor', dwIn(k, pic)), 0] : pic;
   const enc = t => [add('TextEncodeQwenImageEditPlus', {clip, prompt:t, vae, image1:ch, image2:ps}), 0];
   const blank = [add('EmptyImage', {width:o.w, height:o.h, batch_size:1, color:0xd8d8d8}), 0];
   const ks = add('KSampler', {model, seed:o.seed, steps:k.steps, cfg:k.cfg, sampler_name:'euler', scheduler:'simple', denoise:1, positive:enc((mode === 'depth' ? DEPTH_TEXT : mode === 'skel' ? SKEL_TEXT : POSE_TEXT)(o.words)), negative:enc(''), latent_image:[add('VAEEncode', {pixels:blank, vae}), 0]});
@@ -405,7 +430,7 @@ async function generate(){
   MSG = ''; const P = S.poses.find(x => x.id === S.pose), C = S.char && CHARS.find(L => L.id === S.char.id);
   if(!P) return say('Pick a pose first.'); if(!S.char) return say('Pick a character first.');
   if(!ready().length){ await scan(); if(!ready().length) return say(why() || 'No PC is ready.'); }
-  const [w, h] = sizeOf(P.w, P.h, 1), R = {id:uid('r'), guide:guideOf(S), pose:P.id, poseName:P.name, char:S.char, charName:S.char.name, words:S.words, t:Date.now(), opts:[]};
+  const [w, h] = sizeOf(P.w, P.h, 1), R = {id:uid('r'), guide:P.skel ? 'traced' : guideOf(S), pose:P.id, poseName:P.name, char:S.char, charName:S.char.name, words:S.words, t:Date.now(), opts:[]};
   for(let i = 0; i < 4; i++) R.opts.push({id:uid('o'), state:'send', seed:Math.floor(Math.random() * 1e15)});
   S.runs.push(R); S.run = S.runs.length - 1; S.pick = null; keep(); draw();
   for(const J of R.opts){ const url = pickPc(); J.pc = url; J.t = Date.now();
@@ -496,8 +521,125 @@ async function exportAll(){ if(!S.items.length) return toast('Add a character to
   for(const f of files){ const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); await new Promise(r => setTimeout(r, 400)); }
   window.__exported = files.map(f => f.name); }
 
+// ---------- 🦴 Trace a skeleton on a sketch (Jordan 2026-12-08, for storyboarding from rough thumbnail sketches: too loose for
+// scribble ControlNet or DWPose). She taps the joints in order on her sketch: hold to aim with the magnifier, lift to place,
+// ⤼ Skip anything out of view, ↶ Undo, two fingers zoom and move. Eyes and ears are placed from the head and shoulders, every dot
+// drags afterwards, 🙈 hides one. 💾 saves an 18-joint OpenPose skeleton (black page, standard colours) as a library pose, with the
+// sketch kept on the phone so ✏ can reopen it. Traced poses go to Qwen as they are (no DWPose), with the skeleton wording.
+const OP_NAMES = ['nose', 'neck', 'right shoulder', 'right elbow', 'right wrist', 'left shoulder', 'left elbow', 'left wrist', 'right hip', 'right knee', 'right ankle', 'left hip', 'left knee', 'left ankle', 'right eye', 'left eye', 'right ear', 'left ear'];
+const OP_LIMBS = [[1, 2], [1, 5], [2, 3], [3, 4], [5, 6], [6, 7], [1, 8], [8, 9], [9, 10], [1, 11], [11, 12], [12, 13], [1, 0], [0, 14], [14, 16], [0, 15], [15, 17]];
+const OP_COLS = [[255, 0, 0], [255, 85, 0], [255, 170, 0], [255, 255, 0], [170, 255, 0], [85, 255, 0], [0, 255, 0], [0, 255, 85], [0, 255, 170], [0, 255, 255], [0, 170, 255], [0, 85, 255], [0, 0, 255], [85, 0, 255], [170, 0, 255], [255, 0, 255], [255, 0, 170], [255, 0, 85]];
+const TAPS = 14; // nose .. left ankle are tapped; eyes + ears (14-17) are placed for her
+const TAP_TIP = {0:'middle of her face (Skip if turned away)', 1:'between the shoulders', 2:'her right = your left if she faces you'};
+const rgb = (c, k) => 'rgb(' + c.map(v => Math.round(v * (k || 1))).join(',') + ')';
+// OpenPose drawing (as controlnet_aux draws it: limbs at 60% colour, joints full colour), kp in picture pixels, null = not shown
+function drawOpenPose(x, kp, sc, lw, r){ x.lineCap = 'round';
+  OP_LIMBS.forEach(([a, b], i) => { const A = kp[a], B = kp[b]; if(!A || !B) return; x.strokeStyle = rgb(OP_COLS[i], 0.6); x.lineWidth = lw; x.beginPath(); x.moveTo(sc(A)[0], sc(A)[1]); x.lineTo(sc(B)[0], sc(B)[1]); x.stroke(); });
+  kp.forEach((p, i) => { if(!p) return; const [px, py] = sc(p); x.fillStyle = rgb(OP_COLS[i]); x.beginPath(); x.arc(px, py, r, 0, 7); x.fill(); }); }
+// eyes and ears from the nose, neck and shoulders (only joints not placed yet)
+function headAuto(kp, w, h){ const n = kp[0], k = kp[1], rs = kp[2], ls = kp[5], len = (a, b) => Math.hypot(b[0] - a[0], b[1] - a[1]);
+  let side = rs && ls ? [ls[0] - rs[0], ls[1] - rs[1]] : [1, 0]; const sl = Math.hypot(...side) || 1; side = [side[0] / sl, side[1] / sl];
+  let up = n && k ? [n[0] - k[0], n[1] - k[1]] : [side[1], -side[0]]; const ul = Math.hypot(...up) || 1; up = [up[0] / ul, up[1] / ul];
+  const hl = n && k ? len(n, k) : rs && ls ? len(rs, ls) * 0.6 : 0.08 * Math.max(w, h), front = rs && ls ? Math.max(0.35, Math.min(1, len(rs, ls) / (hl * 2.2))) : 1;
+  const at = (o, s, u) => [o[0] + side[0] * s + up[0] * u, o[1] + side[1] * s + up[1] * u];
+  const put = (i, p) => { if(kp[i] === undefined) kp[i] = p; };
+  if(n){ put(14, at(n, -0.22 * hl * front, 0.25 * hl)); put(15, at(n, 0.22 * hl * front, 0.25 * hl)); put(16, at(n, -0.5 * hl * front, 0.1 * hl)); put(17, at(n, 0.5 * hl * front, 0.1 * hl)); }
+  else if(k){ const c = at(k, 0, 0.6 * hl); put(14, null); put(15, null); put(16, at(c, -0.4 * hl, 0)); put(17, at(c, 0.4 * hl, 0)); }
+  else for(let i = 14; i < 18; i++) put(i, null); }
+let TR = null;
+async function traceOpen(file, name, old){ const u = URL.createObjectURL(file), im0 = await imgOf(u);
+  // the sketch at up to ~2 MP (phone photos are 12 MP)
+  const k = Math.min(1, Math.sqrt(2097152 / (im0.naturalWidth * im0.naturalHeight))), c = document.createElement('canvas'); c.width = Math.round(im0.naturalWidth * k); c.height = Math.round(im0.naturalHeight * k);
+  const cx = c.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, c.width, c.height); cx.drawImage(im0, 0, 0, c.width, c.height); URL.revokeObjectURL(u);
+  const kp = old && old.kp ? old.kp.map(p => p ? [p[0] * c.width, p[1] * c.height] : null) : new Array(18).fill(undefined);
+  TR = {img:c, w:c.width, h:c.height, kp, step:old ? TAPS : 0, hist:[], sel:-1, sketch:true, edit:old ? old.id : null, name:(old ? old.name : (name || 'Sketch').replace(/\.[a-z0-9]+$/i, '')).slice(0, 40), v:null, aim:null};
+  if(old) headAuto(TR.kp, TR.w, TR.h);
+  TRUI = ''; $('#trace').hidden = false; trUI(); trFit(); trDraw(); }
+async function traceEdit(id){ const P = S.poses.find(x => x.id === id); if(!P) return; const b = await IDB.get('sketch_' + id);
+  if(!b) return toast("This phone doesn't have that pose's sketch any more."); traceOpen(b, P.name, P).catch(x => toast(x.message)); }
+function trFit(){ const V = $('#trView'), W = V.clientWidth, H = V.clientHeight, s = Math.min(W / TR.w, H / TR.h) * 0.96; TR.v = {s, x:(W - TR.w * s) / 2, y:(H - TR.h * s) / 2}; }
+const trScr = p => [p[0] * TR.v.s + TR.v.x, p[1] * TR.v.s + TR.v.y], trImg = (sx, sy) => [(sx - TR.v.x) / TR.v.s, (sy - TR.v.y) / TR.v.s];
+const trSnap = () => { TR.hist.push({kp:TR.kp.map(p => p ? p.slice() : p), step:TR.step}); if(TR.hist.length > 80) TR.hist.shift(); };
+function trAdvance(){ while(TR.step < TAPS && TR.kp[TR.step] !== undefined) TR.step++; if(TR.step >= TAPS){ headAuto(TR.kp, TR.w, TR.h); TR.refit = true; } }
+function trDraw(){ if(!TR) return; trUI(); if(TR.refit){ TR.refit = false; trFit(); } const cv = $('#trCan'), V = $('#trView'), dpr = window.devicePixelRatio || 1, W = V.clientWidth, H = V.clientHeight;
+  if(cv.width !== Math.round(W * dpr) || cv.height !== Math.round(H * dpr)){ cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); }
+  const x = cv.getContext('2d'); x.setTransform(dpr, 0, 0, dpr, 0, 0); x.fillStyle = '#0b0c10'; x.fillRect(0, 0, W, H);
+  x.globalAlpha = TR.sketch ? 0.85 : 0.12; x.drawImage(TR.img, TR.v.x, TR.v.y, TR.w * TR.v.s, TR.h * TR.v.s); x.globalAlpha = 1;
+  drawOpenPose(x, TR.kp, trScr, 5, 7);
+  if(TR.sel >= 0 && TR.kp[TR.sel]){ const [px, py] = trScr(TR.kp[TR.sel]); x.strokeStyle = '#fff'; x.lineWidth = 2.5; x.beginPath(); x.arc(px, py, 13, 0, 7); x.stroke(); }
+  if(TR.aim){ const [px, py] = trScr(TR.aim); x.strokeStyle = rgb(OP_COLS[TR.step] || [255, 255, 255]); x.lineWidth = 2; x.beginPath(); x.arc(px, py, 14, 0, 7); x.moveTo(px - 22, py); x.lineTo(px + 22, py); x.moveTo(px, py - 22); x.lineTo(px, py + 22); x.stroke(); }
+}
+// the ask + buttons (redrawn only when they change, before the canvas is sized: a taller bar shrinks the view)
+let TRUI = '';
+function trUI(){ const placing = TR.step < TAPS, i = TR.step;
+  $('#trAsk').innerHTML = placing ? `<div><i style="background:${rgb(OP_COLS[i])}"></i><b>${i + 1} of ${TAPS}: her ${OP_NAMES[i]}</b></div><small>${esc(TAP_TIP[i] || 'hold to aim, lift to place')}</small>`
+    : TR.sel >= 0 ? `<div><i style="background:${rgb(OP_COLS[TR.sel])}"></i><b>Her ${OP_NAMES[TR.sel]}</b></div><small>Drag it into place, or 🙈 hide it</small>` : '<div><b>All joints placed</b></div><small>Drag any dot to fix it. Eyes and ears were added.</small>';
+  const hidden = placing ? [] : TR.kp.map((p, j) => p ? -1 : j).filter(j => j >= 0);
+  const key = [TR.step, TR.sel, hidden.join(), TR.hist.length > 0, TR.sketch].join('|'); if(key === TRUI) return; TRUI = key;
+  $('#trBar').innerHTML = (placing ? '' : `<input id="trName" value="${esc(TR.name)}" placeholder="Pose name">`)
+    + (hidden.length ? `<div class="hid">Hidden: ${hidden.map(j => `<button data-trshow="${j}">＋ ${OP_NAMES[j]}</button>`).join('')}</div>` : '')
+    + `<button data-tr="undo"${TR.hist.length ? '' : ' disabled'}>↶ Undo</button>`
+    + (placing ? '<button data-tr="skip">⤼ Skip</button>' : TR.sel >= 0 ? '<button data-tr="hide">🙈 Hide</button>' : '')
+    + `<button data-tr="fit">🔍 Fit</button><button data-tr="sk" aria-pressed="${TR.sketch}">${TR.sketch ? '🖼 Dim sketch' : '🖼 Show sketch'}</button>`
+    + (placing ? '' : '<button data-tr="save" class="go" style="flex:1 1 100%">💾 Save as a pose</button>');
+  const nm = $('#trName'); if(nm) nm.oninput = e => { TR.name = e.target.value; }; }
+function trLoupe(p){ const L = $('#trLoupe'); if(!p){ L.hidden = true; return; } L.hidden = false;
+  const [sx, sy] = trScr(p), V = $('#trView'); L.style.left = (sx < 150 && sy < 150 ? V.clientWidth - 130 : 10) + 'px';
+  const x = L.getContext('2d'), z = 3 * TR.v.s; x.setTransform(2, 0, 0, 2, 0, 0); x.fillStyle = '#fff'; x.fillRect(0, 0, 120, 120);
+  x.save(); x.translate(60, 60); x.scale(z, z); x.translate(-p[0], -p[1]); x.globalAlpha = TR.sketch ? 1 : 0.15; x.drawImage(TR.img, 0, 0); x.globalAlpha = 1; x.restore();
+  drawOpenPose(x, TR.kp.map((q, j) => j === TR.sel || (TR.aim && j === TR.step) ? null : q), q => [(q[0] - p[0]) * z + 60, (q[1] - p[1]) * z + 60], 3, 4);
+  x.strokeStyle = '#e0245e'; x.lineWidth = 1.5; x.beginPath(); x.moveTo(60, 48); x.lineTo(60, 72); x.moveTo(48, 60); x.lineTo(72, 60); x.stroke(); }
+// pointers: one finger = aim + place (while placing) or drag a dot / move the view; two fingers = zoom and move
+(() => { const V = $('#trView'), P = new Map(); let G = null;
+  const pos = e => { const r = V.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  const near = (sx, sy, rad) => { let best = -1, bd = rad; TR.kp.forEach((p, j) => { if(!p) return; const [px, py] = trScr(p), d = Math.hypot(px - sx, py - sy); if(d < bd){ bd = d; best = j; } }); return best; };
+  V.addEventListener('pointerdown', e => { if(!TR) return; V.setPointerCapture(e.pointerId); P.set(e.pointerId, pos(e));
+    if(P.size === 2){ const [a, b] = [...P.values()]; TR.aim = null; trLoupe(null);
+      G = {kind:'pinch', d0:Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, m0:[(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], v0:Object.assign({}, TR.v)}; trDraw(); return; }
+    if(P.size > 2) return; const [sx, sy] = pos(e), placing = TR.step < TAPS, j = near(sx, sy, placing ? 16 : 30);
+    if(j >= 0 && !placing){ G = {kind:'drag', j, s:[sx, sy], p0:TR.kp[j].slice(), moved:false}; TR.sel = j; trDraw(); trLoupe(TR.kp[j]); }
+    else if(placing){ G = {kind:'aim', s:[sx, sy], near:j}; TR.aim = trImg(sx, sy); trDraw(); trLoupe(TR.aim); }
+    else G = {kind:'pan', s:[sx, sy], v0:Object.assign({}, TR.v), moved:false}; });
+  V.addEventListener('pointermove', e => { if(!TR || !P.has(e.pointerId) || !G) return; P.set(e.pointerId, pos(e));
+    if(G.kind === 'pinch' && P.size >= 2){ const [a, b] = [...P.values()], d = Math.hypot(b[0] - a[0], b[1] - a[1]), m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      const s = Math.max(0.05, Math.min(40, G.v0.s * d / G.d0)), ip = [(G.m0[0] - G.v0.x) / G.v0.s, (G.m0[1] - G.v0.y) / G.v0.s]; TR.v = {s, x:m[0] - ip[0] * s, y:m[1] - ip[1] * s}; trDraw(); return; }
+    const [sx, sy] = pos(e);
+    if(G.kind === 'aim'){ TR.aim = trImg(sx, sy); trDraw(); trLoupe(TR.aim); }
+    else if(G.kind === 'drag'){ if(!G.moved && Math.hypot(sx - G.s[0], sy - G.s[1]) < 4) return; if(!G.moved){ G.moved = true; trSnap(); }
+      TR.kp[G.j] = [G.p0[0] + (sx - G.s[0]) / TR.v.s, G.p0[1] + (sy - G.s[1]) / TR.v.s]; trDraw(); trLoupe(TR.kp[G.j]); }
+    else if(G.kind === 'pan'){ if(Math.hypot(sx - G.s[0], sy - G.s[1]) > 6) G.moved = true; TR.v = {s:G.v0.s, x:G.v0.x + sx - G.s[0], y:G.v0.y + sy - G.s[1]}; trDraw(); } });
+  const up = e => { if(!TR || !P.has(e.pointerId)) return; P.delete(e.pointerId);
+    if(G && G.kind === 'pinch'){ if(!P.size) G = null; return; }
+    if(G && G.kind === 'aim' && TR.aim){ trSnap(); TR.kp[TR.step] = TR.aim; TR.step++; trAdvance(); }
+    if(G && G.kind === 'pan' && !G.moved) TR.sel = -1;
+    G = null; TR.aim = null; trLoupe(null); trDraw(); };
+  V.addEventListener('pointerup', up); V.addEventListener('pointercancel', e => { if(G && G.kind === 'aim') TR.aim = null; up(e); });
+  V.addEventListener('wheel', e => { if(!TR) return; e.preventDefault(); const [sx, sy] = pos(e), ip = trImg(sx, sy), s = Math.max(0.05, Math.min(40, TR.v.s * Math.exp(-e.deltaY / 400))); TR.v = {s, x:sx - ip[0] * s, y:sy - ip[1] * s}; trDraw(); }, {passive:false});
+})();
+$('#trX').onclick = () => { $('#trace').hidden = true; TR = null; };
+$('#trBar').addEventListener('click', async e => { if(!TR) return; const b = e.target.closest('button'); if(!b) return;
+  const sh = b.dataset.trshow; if(sh != null){ trSnap(); const V = $('#trView'); TR.kp[+sh] = trImg(V.clientWidth / 2, V.clientHeight / 2); TR.sel = +sh; trDraw(); return; }
+  const a = b.dataset.tr;
+  if(a === 'undo'){ const h = TR.hist.pop(); if(h){ TR.kp = h.kp; TR.step = h.step; TR.sel = -1; } }
+  else if(a === 'skip'){ trSnap(); TR.kp[TR.step] = null; TR.step++; trAdvance(); }
+  else if(a === 'hide' && TR.sel >= 0){ trSnap(); TR.kp[TR.sel] = null; TR.sel = -1; }
+  else if(a === 'fit') trFit();
+  else if(a === 'sk') TR.sketch = !TR.sketch;
+  else if(a === 'save'){ b.disabled = true; try{ await traceSave(); }catch(x){ toast("Couldn't save: " + x.message); b.disabled = false; } return; }
+  trDraw(); });
+addEventListener('resize', () => { if(TR && !$('#trace').hidden){ trFit(); trDraw(); } });
+async function traceSave(){ if(TR.kp.filter(Boolean).length < 2) return toast('Place at least two joints first');
+  const k = Math.min(1, Math.sqrt(1572864 / (TR.w * TR.h))), w = Math.round(TR.w * k), h = Math.round(TR.h * k), c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d'), th = Math.max(8, Math.round(Math.max(w, h) / 128)); x.fillStyle = '#000'; x.fillRect(0, 0, w, h);
+  drawOpenPose(x, TR.kp, p => [p[0] * k, p[1] * k], th, th * 0.6);
+  const kp = TR.kp.map(p => p ? [+(p[0] / TR.w).toFixed(4), +(p[1] / TR.h).toFixed(4)] : null), sk = await toBlob(TR.img, 'image/jpeg', 0.85);
+  const old = TR.edit && S.poses.find(P => P.id === TR.edit), name = (TR.name || '').trim() || 'Sketch pose';
+  const P = await addPoseBlob(await toBlob(c, 'image/png'), name, {skel:true, kp}); await IDB.put('sketch_' + P.id, sk);
+  if(old) delPose(old.id); S.pose = P.id;
+  keep(); window.__traced = {id:P.id, kp}; $('#trace').hidden = true; $('#poseSheet').hidden = true; TR = null; drawSlots(); toast('🦴 Saved "' + name + '" to your poses'); }
+
 // ---------- drawing the page
-async function drawSlots(){ const P = S.poses.find(x => x.id === S.pose);
+async function drawSlots(){ const P = S.poses.find(x => x.id === S.pose); drawSkel();
   $('#poseBtn').innerHTML = P ? `<img src="${esc(P.thumb)}" alt="">` : 'Pick'; $('#poseName').textContent = P ? P.name : ' ';
   $('#charName').textContent = S.char ? S.char.name : ' '; if(!S.char){ $('#charBtn').innerHTML = 'Pick'; return; } const pic = S.char.pic, th = charThumb(pic);
   $('#charBtn').innerHTML = `<img src="${esc(th)}" alt=""${th ? '' : ' style="opacity:0"'}>`; const u = await charSrc(pic); const im = $('#charBtn img'); if(u && im && S.char && S.char.pic === pic){ im.src = u; im.style.opacity = ''; } }
@@ -509,7 +651,9 @@ async function drawOpts(){ const R = S.runs[S.run], selR = S.items.find(i => i.i
     for(const J of R.opts) if(J.state === 'done'){ const img = box.querySelector(`[data-o="${J.id}"] img`); if(img) img.src = await blobUrl('opt_' + J.id, viewUrl(J.pc, J.file, J.sub)); } }
   $('#add').disabled = !(S.pick && findOpt(S.pick) && findOpt(S.pick).state === 'done'); $('#export').disabled = !S.items.length;
   $('#hint').textContent = selR ? 'A character on the canvas is selected: tap an option to swap its picture (it keeps its size and place). Tap empty canvas to deselect.' : S.items.length ? 'Drag to move, pinch (or the yellow dot) to size and turn.' : ''; }
-function drawSkel(){ const g = guideOf(S); $('#skelChips').innerHTML = [['depth', '🌗 Depth'], ['skel', '🦴 Skeleton'], ['pic', '🖼 The picture']].map(([v, t]) => `<button aria-pressed="${g === v}" data-sk="${v}">${t}</button>`).join(''); }
+function drawSkel(){ const g = guideOf(S), P = S.poses.find(x => x.id === S.pose);
+  if(P && P.skel){ $('#skelChips').innerHTML = '<span class="note">🦴 Your traced skeleton, as it is</span>'; return; }
+  $('#skelChips').innerHTML = [['depth', '🌗 Depth'], ['skel', '🦴 Skeleton'], ['pic', '🖼 The picture']].map(([v, t]) => `<button aria-pressed="${g === v}" data-sk="${v}">${t}</button>`).join(''); }
 function draw(){ drawSkel(); const m = $('#msg'); m.hidden = !MSG; m.textContent = MSG; $('#words').value = S.words; drawOpts(); drawSlots();
   $('#ratio').innerHTML = Object.keys(RATIOS).map(r => `<button aria-pressed="${S.ratio === r}" data-r="${r}">${r}</button>`).join('');
   if(!$('#poseSheet').hidden) drawPoseSheet(); drawStage(); }
@@ -518,7 +662,7 @@ function drawPoseSheet(){ const pm = S.poseModel || 'qwen';
   const cks = ckptsAll(), sel = $('#poseCkpt'); sel.hidden = pm !== 'ill';
   if(pm === 'ill'){ const cur = S.ckpt && cks.includes(S.ckpt) ? S.ckpt : cks.find(n => ILL_RE.test(base(n))) || '';
     sel.innerHTML = cks.length ? cks.map(n => `<option value="${esc(n)}"${n === cur ? ' selected' : ''}>${esc(base(n).replace(/\.safetensors$/i, ''))}</option>`).join('') : (CKBUSY ? '<option value="">Looking at the PCs…</option>' : '<option value="">No checkpoints found on the PCs that are on</option>'); }
-  $('#poseGrid').innerHTML = S.poses.length ? S.poses.map(P => `<div class="card${S.pose === P.id ? ' on' : ''}" data-p="${P.id}" role="button"><img src="${esc(P.thumb)}" alt=""><b>${esc(P.name)}</b><button class="x" data-x="${P.id}">✕</button></div>`).join('') : '';
+  $('#poseGrid').innerHTML = S.poses.length ? S.poses.map(P => `<div class="card${S.pose === P.id ? ' on' : ''}" data-p="${P.id}" role="button"><img src="${esc(P.thumb)}" alt=""><b>${esc(P.name)}</b><button class="x" data-x="${P.id}">✕</button>${P.skel ? `<button class="ed" data-ed="${P.id}" title="Edit the skeleton">✏</button>` : ''}</div>`).join('') : '';
   $('#poseMade').innerHTML = (S.made || []).map(J => `<button class="opt" data-m="${J.id}" style="background:#ececec">${J.state === 'done' ? `<img src="${esc(viewUrl(J.pc, J.file, J.sub))}" alt="">` : J.state === 'fail' ? `<span class="st bad">✕ ${esc(J.err)}</span>` : `<span class="st" style="color:#444">${esc(J.at || 'making')}</span>`}</button>`).join('');
   $('#poseNote').textContent = (S.made || []).some(J => J.state === 'done') ? 'Tap a mannequin to save it as a pose.' : S.poses.length ? 'Tap a pose to use it. ✕ removes it.' : 'No poses yet. Add a photo or sketch, or describe one.'; }
 async function drawChars(){ const box = $('#charList'); await loadChars();
@@ -536,6 +680,7 @@ document.addEventListener('click', e => { const t = e.target;
   const o = t.closest('[data-o]'); if(o){ const J = findOpt(o.dataset.o); if(!J) return;
     if(J.state === 'fail'){ return; } if(J.state !== 'done') return;
     if(S.sel) swapTo(J.id); else S.pick = J.id; keep(); drawOpts(); return; }
+  const ed = t.closest('[data-ed]'); if(ed){ e.stopPropagation(); traceEdit(ed.dataset.ed); return; }
   const x = t.closest('[data-x]'); if(x){ e.stopPropagation(); if(confirmDel(x.dataset.x)) delPose(x.dataset.x); return; }
   const p = t.closest('[data-p]'); if(p){ S.pose = p.dataset.p; keep(); $('#poseSheet').hidden = true; drawSlots(); return; }
   const m = t.closest('[data-m]'); if(m){ const J = S.made.find(j => j.id === m.dataset.m); if(J && J.state === 'done') keepMannequin(J); return; }
@@ -546,6 +691,8 @@ $('#charBtn').onclick = () => { $('#charSheet').hidden = false; $('#charList').i
 $('#poseFileBtn').onclick = () => $('#poseFile').click();
 $('#poseFile').onchange = async e => { for(const f of e.target.files){ try{ const P = await addPoseBlob(f, f.name); S.pose = P.id; }catch(x){ toast(x.message); } } e.target.value = ''; keep(); drawPoseSheet(); drawSlots(); };
 $('#poseMake').onclick = makeMannequins;
+$('#traceBtn').onclick = () => $('#traceFile').click();
+$('#traceFile').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if(f) traceOpen(f, f.name).catch(x => toast(x.message)); };
 $('#poseCkpt').onchange = e => { S.ckpt = e.target.value; keep(); };
 $('#words').oninput = e => { S.words = e.target.value; keep(); };
 $('#gen').onclick = generate;
