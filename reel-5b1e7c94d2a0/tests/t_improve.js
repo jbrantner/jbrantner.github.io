@@ -69,7 +69,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   await page.click('[data-imp="go"]'); await page.waitForSelector('.impTxt', {timeout:8000});
   const c0 = chats[0], sys = c0.messages[0].content, u0 = c0.messages[1].content;
   ok(c0.model==='huihui_ai/qwen3-abliterated:8b' && c0.format==='json' && c0.think===false && /words coach inside Reel/.test(sys), 'asks the Qwen3 model on Render with the coaching document');
-  ok(/CLIP: new/.test(u0) && /LENGTH: 5/.test(u0) && /PEOPLE: Mia/.test(u0) && /WORDS:\nMia waves ⟦1⟧/.test(u0) && !/Hi there/.test(u0), 'tells it the clip kind, length, people, and sends the 💬 line as ⟦1⟧: ' + JSON.stringify(u0.slice(0, 160)));
+  ok(/CLIP: new/.test(u0) && /LENGTH: 5/.test(u0) && /PEOPLE: Mia \(she\)/.test(u0) && /WORDS:\nMia waves ⟦1⟧/.test(u0) && !/Hi there/.test(u0), 'tells it the clip kind, length, people, and sends the 💬 line as ⟦1⟧: ' + JSON.stringify(u0.slice(0, 160)));
   const shown = await page.textContent('.impTxt'); ok(/💬 Mia \(softly\): "Hi there"/.test(shown) && /\[2s-5s\]/.test(shown), 'the suggestion shows the line back word for word');
   ok((await page.$$eval('.impCh li', l => l.length))===2, 'what it changed is listed');
   await page.click('[data-imp="use"]'); const v1 = await page.inputValue('#mkW');
@@ -84,11 +84,17 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   BUSY = true; NEXT = w => '[1s-3s] Mia turns to the door. [3s-5s] Mia walks out.';
   const cl = await page.evaluate(() => REEL.R().clips.length); ok(cl===1, 'a clip to carry on from');
 await page.evaluate(() => nextSheet()); await page.waitForTimeout(300);
-  if(await page.$('#nxW')){ await page.fill('#nxW', 'she leaves'); await page.click('[data-imp="go"]'); await page.waitForTimeout(700);
-    ok(/Waiting for Render/.test(await page.textContent('.imp')) && chats.length===2, 'waits while Render is rendering');
+  if(await page.$('#nxW')){ const nb = chats.length; await page.fill('#nxW', 'she leaves'); await page.click('[data-imp="go"]'); await page.waitForTimeout(700);
+    ok(/Waiting for Render/.test(await page.textContent('.imp')) && chats.length===nb, 'waits while Render is rendering');
     BUSY = false; await page.waitForSelector('.impTxt', {timeout:15000});
-    const u2 = chats[2].messages[1].content; ok(/CLIP: carry on/.test(u2), 'a ➕ Next is sent as a carry on');
+    const u2 = chats[nb].messages[1].content; ok(/CLIP: carry on/.test(u2), 'a ➕ Next is sent as a carry on');
+    ok(/WORDS:\nMia leaves/.test(u2), 'her "she" becomes the one character\'s name: ' + JSON.stringify(u2.slice(-40)));
     ok((await page.textContent('.impTxt')).startsWith('Mia turns to the door. [3s-5s]'), 'its leading [1s-3s] tag is dropped: ' + await page.textContent('.impTxt')); }
   else ok(false, '➕ Next sheet opened');
+  // 🔍 an example's name or a body word she didn't write → asked once more with the problems named
+  { let k = 0; NEXT = () => ++k === 1 ? 'Rook pulls Mia close, her chest heaving. [3s-5s] Mia steps back.' : 'Mia steps toward the door. [3s-5s] Mia steps back.';
+    const n0 = chats.length; await page.fill('#nxW', 'she steps back'); await page.click('[data-imp="x"]').catch(() => {}); await page.click('[data-imp="go"]'); await page.waitForSelector('.impTxt', {timeout:15000}); await page.waitForTimeout(300);
+    const fix = chats[n0 + 1]; ok(chats.length === n0 + 2 && fix && /Rook/.test(fix.messages.slice(-1)[0].content) && /chest/.test(fix.messages.slice(-1)[0].content), 'asked once more naming Rook and "chest"');
+    ok((await page.textContent('.impTxt')).startsWith('Mia steps toward the door'), 'the fixed answer is shown'); }
   await br.close(); srv.close(); console.log(fails ? fails + ' FAILED' : 'all ok'); process.exit(fails ? 1 : 0);
 })();

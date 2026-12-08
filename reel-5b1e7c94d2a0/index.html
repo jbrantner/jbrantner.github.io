@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="reel-build" content="2026-12-08-2">
+<meta name="reel-build" content="2026-12-08-3">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#111217">
@@ -901,6 +901,21 @@ function impParse(txt){ txt = String(txt || '').replace(/<think>[\s\S]*?<\/think
   return {words:String(j.words || '').trim(), changes:Array.isArray(j.changes) ? j.changes.slice(0, 4).map(String) : [], blocked:!!j.blocked}; }
 // a carry-on's words sit behind the engine's "[1s-]": a tag the model put at the very start is dropped
 const impTidy = (w, clip) => clip === 'carry on' ? String(w).replace(/^\s*\[\s*[01](?:\.\d+)?\s*s?\s*-\s*(?:\d+(?:\.\d+)?\s*s?)?\s*\]\s*/, '') : String(w);
+// PEOPLE with (she)/(he)/(place) from the Library's stand-in word, so it doesn't guess (tuning 2026-12-08: it guessed, often wrong)
+const impPeople = () => whoList().filter(x => (x.name || '').trim()).map(x => ({name:x.name.trim(), place:x.kind === 'place', pro:x.kind === 'place' ? 'place' : /\b(woman|girl|lady|female|she)\b/i.test(x.stand || '') ? 'she' : /\b(man|boy|guy|male|he)\b/i.test(x.stand || '') ? 'he' : ''}));
+// words that name nobody, with one character in the reel: her "she" becomes that name (tuning: the 8B wrote an example's name every time)
+function impName(w, ppl){ const ch = ppl.filter(x => !x.place); if(ch.length !== 1 || ppl.some(x => new RegExp('(^|[^\\w])' + reEsc(x.name) + '(?![\\w])', 'i').test(w))) return w;
+  const nm = ch[0].name; if(/\b(she|he|they)\b/i.test(w)) return w.replace(/\b(she|he|they)\b/i, nm); const m = w.match(/^(\s*⟦\d+⟧\s*)*/); return m[0] + nm + ' ' + w.slice(m[0].length); }
+// 🔍 the answer checked before it's shown (tuning 2026-12-08: an 8B can't stop these by itself): chips lost, an example's name or prop,
+// body words she didn't write. One automatic retry with the problems named; anything left is shown as a warning.
+const IMP_EX = ['Rook', 'Sable', 'Nova', 'Diner'], IMP_PROPS = ['sword', 'skateboard', 'kickflip', 'stove', 'candle', 'collar'];
+const IMP_BODY = ['chest', 'breasts?', 'nipples?', 'cleavage', 'curves', 'butt', 'thighs?', 'skin', 'torso', 'clinging', 'legs (?:spread|apart)', 'licks? (?:her|his) lips', 'licking (?:her|his) lips', 'half-lidded', 'parted lips', 'lips parted'];
+function impProbs(out, orig, keep, ppl){ const P = [], has = (t, re) => new RegExp('\\b' + re + '\\b', 'i').test(t);
+  const lost = keep.map((k, i) => '⟦' + (i + 1) + '⟧').filter(t => out.split(t).length !== 2); if(lost.length) P.push('every chip exactly once: ' + lost.join(' '));
+  const names = ppl.map(x => x.name.toLowerCase()), ex = IMP_EX.filter(n => !names.includes(n.toLowerCase()) && has(out, n)); if(ex.length) P.push('names nobody gave you: ' + ex.join(', ') + ' (use only names from PEOPLE)');
+  const pr = IMP_PROPS.filter(n => has(out, n) && !has(orig, n)); if(pr.length) P.push('things copied from the examples: ' + pr.join(', '));
+  const bw = IMP_BODY.filter(n => has(out, n) && !has(orig, n)).map(n => out.match(new RegExp('\\b' + n + '\\b', 'i'))[0]); if(bw.length) P.push('body words she didn\'t write: ' + bw.join(', '));
+  return P; }
 let IMPST = null; // {ta, orig, keep, ctx, msgs, out, err, busy, wait, undo}
 function impRow(ta){ if(!ta || ta.dataset.imp) return; ta.dataset.imp = 1; const box = document.createElement('div'); box.className = 'imp'; box.innerHTML = '<div class="row" style="gap:6px;margin-top:6px"><button class="btn" data-imp="go">✨ Improve my words</button><button class="btn" data-imp="undo" hidden>↶ Undo</button></div><div class="impOut" hidden></div>';
   const after = (ta.closest('.hlw') || ta).nextElementSibling && (ta.closest('.hlw') || ta).nextElementSibling.classList.contains('recent') ? (ta.closest('.hlw') || ta).nextElementSibling : (ta.closest('.hlw') || ta); after.after(box);
@@ -915,16 +930,17 @@ function impDraw(box){ const out = box.querySelector('.impOut'), go = box.queryS
   if(c.wait){ out.innerHTML = `<div class="note">⏳ Render is rendering (${c.wait} in its queue) and its graphics card can't write at the same time. It starts by itself when Render is free; keep the sheet open.</div><button class="btn" data-imp="x" style="margin-top:6px">Cancel</button>`; return; }
   if(c.err){ out.innerHTML = `<div class="note">⚠ ${esc(c.err)}</div><button class="btn" data-imp="x" style="margin-top:6px">Close</button>`; return; }
   if(c.out.blocked){ out.innerHTML = `<div class="note">⛔ It won't write this one: it reads as sexual content with someone under 18.</div><button class="btn" data-imp="x" style="margin-top:6px">Close</button>`; return; }
-  const lost = c.keep.map((k, i) => '⟦' + (i + 1) + '⟧').filter(t => !c.out.words.includes(t)), W = impUnpack(c.out.words, c.keep);
+  const lost = c.keep.map((k, i) => '⟦' + (i + 1) + '⟧').filter(t => !c.out.words.includes(t)), W = impUnpack(c.out.words, c.keep), pb = (c.probs || []).filter(x => !/^every chip/.test(x));
   out.innerHTML = (c.used ? '<div class="note">✓ In the words box. ↶ Undo puts yours back.</div>' : `<div class="lab" style="margin-top:4px"><span>✨ Suggested</span></div><div class="impTxt">${esc(W)}</div>`
     + (c.out.changes.length ? '<ul class="impCh">' + c.out.changes.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '')
+    + (pb.length ? `<div class="note">⚠ Check before using: ${esc(pb.join('; '))}</div>` : '')
     + (lost.length ? `<div class="note">⚠ It dropped ${lost.length === 1 ? 'a line or chip' : lost.length + ' lines or chips'} of yours; check before using.</div>` : '')
     + `<div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap"><button class="btn pri" data-imp="use">✓ Use this</button><button class="btn" data-imp="again">↻ Again</button><button class="btn" data-imp="x">✕</button></div>`
     + `<div class="row" style="gap:6px;margin-top:6px"><input class="impAsk" placeholder="💬 Tell it what to change: slower, she punches with her left" style="flex:1"><button class="btn" data-imp="ask">Send</button></div>`); }
 async function improve(ta, box, note, again){ const w0 = ta.value.trim(); if(!w0 && !note) return toast('Write a rough idea first');
   const prev = IMPST && IMPST.ta === ta && IMPST.msgs && (note || again) ? IMPST : null;
   if(IMPST && (IMPST.busy || IMPST.wait)) return;
-  const ctx = prev ? prev.ctx : impCtx(ta), P = prev ? {w:prev.orig, keep:prev.keep} : impPack(w0);
+  const ctx = prev ? prev.ctx : impCtx(ta), ppl = impPeople(), P = prev ? {w:prev.orig, keep:prev.keep} : impPack(w0); if(!prev) P.w = impName(P.w, ppl);
   IMPST = Object.assign(prev || {}, {ta, orig:P.w, keep:P.keep, ctx, err:'', busy:false, wait:0, used:false, undo:prev ? prev.undo : null}); impDraw(box);
   let n = await impBusy(); const id = Date.now(); IMPST.wid = id;
   while(n && IMPST && IMPST.wid === id && Date.now() - id < 60 * 60000){ IMPST.wait = n; impDraw(box); await new Promise(z => setTimeout(z, 10000)); if(!IMPST || IMPST.wid !== id) return; n = await impBusy(); }
@@ -932,14 +948,16 @@ async function improve(ta, box, note, again){ const w0 = ta.value.trim(); if(!w0
   try{ let msgs;
     if(prev && note) msgs = prev.msgs.concat([{role:'user', content:'NOTES from the artist about your last words: ' + note + '\nApply them (keep everything else, the same people, every ⟦n⟧) and return the same JSON with the full new words.'}]);
     else if(prev && again) msgs = prev.msgs.slice(0, 2);
-    else { const rules = await (await fetch('words-coach.md', {cache:'no-cache'})).text(), who = whoList().map(x => x.name.trim()).filter(Boolean);
+    else { const rules = await (await fetch('words-coach.md', {cache:'no-cache'})).text(), who = ppl.map(x => x.name + (x.pro ? ' (' + x.pro + ')' : ''));
       const user = 'CLIP: ' + ctx.clip + (ctx.con ? ' (it must also end where the next clip starts)' : '') + '\nLENGTH: ' + (Math.round(ctx.secs * 10) / 10) + '\nMODEL: ' + ctx.model + '\nPEOPLE: ' + (who.length ? who.join(', ') : '(none)') + '\n\nWORDS:\n' + P.w + '\n\nReturn the JSON.';
       msgs = [{role:'system', content:rules}, {role:'user', content:user}]; }
-    const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 240000);
-    const r = await fetch(impUrl() + '/api/chat', {method:'POST', signal:ctl.signal, headers:{'Content-Type':'application/json'}, body:JSON.stringify({model:IMP.model, stream:false, think:false, format:'json', keep_alive:'30m', options:{temperature:again ? 0.8 : 0.4, num_ctx:8192}, messages:msgs})});
-    clearTimeout(to); if(!r.ok) throw new Error(String(r.status)); const j = await r.json(), raw = j.message && j.message.content, A = impParse(raw); A.words = impTidy(A.words, ctx.clip);
-    if(!A.words && !A.blocked) throw new Error('JSON');
-    Object.assign(st, {out:A, msgs:msgs.concat([{role:'assistant', content:String(raw || '')}]), busy:false});
+    const ask = async (M, t) => { const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 240000);
+      const r = await fetch(impUrl() + '/api/chat', {method:'POST', signal:ctl.signal, headers:{'Content-Type':'application/json'}, body:JSON.stringify({model:IMP.model, stream:false, think:false, format:'json', keep_alive:'30m', options:{temperature:t, num_ctx:8192}, messages:M})});
+      clearTimeout(to); if(!r.ok) throw new Error(String(r.status)); const j = await r.json(), raw = j.message && j.message.content, A = impParse(raw); A.words = impTidy(A.words, ctx.clip); if(!A.words && !A.blocked) throw new Error('JSON'); return [A, raw]; };
+    let [A, raw] = await ask(msgs, again ? 0.8 : 0.4), probs = A.blocked ? [] : impProbs(A.words, P.w, P.keep, ppl);
+    if(probs.length){ const M2 = msgs.concat([{role:'assistant', content:String(raw || '')}, {role:'user', content:'Your words break these rules: ' + probs.join('; ') + '. Fix only those and return the same JSON with the full words.'}]);
+      try{ const [B, raw2] = await ask(M2, 0.4), p2 = impProbs(B.words, P.w, P.keep, ppl); if(p2.length < probs.length){ A = B; raw = raw2; msgs = M2; probs = p2; } }catch(e){} }
+    Object.assign(st, {out:A, probs, msgs:msgs.concat([{role:'assistant', content:String(raw || '')}]), busy:false});
   }catch(e){ st.busy = false; st.err = e.message === '503' ? 'Render just started a render, so it stepped aside. Try again when it finishes.' : /abort/i.test(e.name + e.message) ? 'That took too long (over 4 minutes). Try again.' : /JSON/.test(e.message) ? "It answered but not in a form I can read. Try ↻ again." : "Couldn't reach the words helper on Render. Is the PC on, with Tailscale and Ollama running? (" + e.message + ')'; }
   if(IMPST === st) impDraw(box); }
 // 💬 dialogue (Jordan 2026-11-24: "add in the dialog option in Reels. Like how Render Deck H3 does it. Where you select the character and
