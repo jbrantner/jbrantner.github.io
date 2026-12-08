@@ -3,6 +3,7 @@
 // (copied harness from t_duo.js) 🔀 Duo checkpoints (Jordan 2026-12-04: "Could I get a triprism into h3 ref please? We could probably simplify it by just specifying the
 // starting and ending model and the percent on each slider. Duo checkpoints could be a check box toggle"): ⚙ Start with / Duo checkpoints /
 // Finish with / split; any pair of H3 Reference, PRISM PIKA and TriPRISM, each on its own schedule, meeting at the same noise level. Fake PC.
+// NEW8=1: a PC with the 768p 8-step ref2v LoRA too (Clean uses it at 1.0; Fast keeps the 4-step one).
 // Run: CLIP=<a ~5 s video> NODE_PATH=$(npm root -g) node reel-5b1e7c94d2a0/tests/t_turbo.js   (from the repo root)
 const { chromium } = require('playwright');
 const path = require('path'), http = require('http'), fs = require('fs');
@@ -11,7 +12,7 @@ if(!CLIP || !fs.existsSync(CLIP)){ console.log('set CLIP to a short video'); pro
 let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if(!c) fails++; };
 const SCHEMA = {
   UNETLoader:{input:{required:{unet_name:[['minimax_h3_ref2va_pruned_int8_convrot.safetensors', 'singularityV2X10eros_prismPIKA.safetensors', 'Sulphur3_10ErosMax_SingularityV2_TriPRISM_TurboFusion_realism_int8_convrot.safetensors', 'Ultima NSFW Lv120 Hybrid pruned Turbo int8-convrot_.safetensors', 'singularityV2X10eros_prism.safetensors', 'dasiwaMinimaxH3_dasiwaHybridV4Turbo.safetensors', 'minimax\\someNewMerge_v3.safetensors', 'minimax_h3_fl2va_pruned_int8_convrot.safetensors', 'qwen_image_edit_2511_fp8mixed.safetensors', 'minimax_h3_image_pruned_w4a8.safetensors']], weight_dtype:[['default']]}}},
-  LoraLoaderModelOnly:{input:{required:{lora_name:[(process.env.NOTURBO ? [] : ['minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors']).concat(['minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors', 'MMH3-Realism-V2-HyperFlow-ref2va.safetensors', 'DetailSlider-V1.safetensors', 'glow.safetensors', 'afkj.safetensors'])], strength_model:['FLOAT', {default:1}]}}},
+  LoraLoaderModelOnly:{input:{required:{lora_name:[(process.env.NOTURBO ? [] : ['minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors'].concat(process.env.NEW8 ? ['minimax_h3_ref2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors'] : [])).concat(['minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors', 'MMH3-Realism-V2-HyperFlow-ref2va.safetensors', 'DetailSlider-V1.safetensors', 'glow.safetensors', 'afkj.safetensors'])], strength_model:['FLOAT', {default:1}]}}},
   BasicScheduler:{input:{required:{scheduler:[['simple', 'beta', 'beta57']]}}},
   MiniMaxH3MotionContext:{input:{required:{}, optional:{context_frames:['IMAGE'], context_latent:['LATENT'], audio_vae:['VAE'], context_audio:['AUDIO']}}},
   CLIPLoader:{input:{required:{clip_name:[['minimax_h3_text_encoder.safetensors']], type:[['minimax']], device:[['default']]}}},
@@ -67,7 +68,7 @@ const OTHER = ['ColorMatch','ConditioningSetTimestepRange','ConditioningCombine'
   await page.evaluate(() => closeSheet());
   let x = await graphOf(); const A = x.sas[0] || {};
   ok(x.t.turbo===true && !x.t.fin && /ref2va/.test(x.t.model), 'the take: H3 Reference, Turbo, no finish ' + JSON.stringify(x.t));
-  ok(x.sas.length===1 && /minimax_h3_ref2va_pruned/.test(A.unet) && A.los[A.los.length - 1]==='minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors' && A.steps===8 && A.tstr===0.7 && A.noise==='RandomNoise' && x.t.tz==='clean', 'one sampler: vanilla file + ref2v turbo LoRA, ⚡ Clean by default = 0.7 at 8 steps ' + JSON.stringify([A, x.t.tz]));
+  ok(x.sas.length===1 && /minimax_h3_ref2va_pruned/.test(A.unet) && (process.env.NEW8 ? A.los[A.los.length - 1]==='minimax_h3_ref2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors' && A.tstr===1 : A.los[A.los.length - 1]==='minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors' && A.tstr===0.7) && A.steps===8 && A.noise==='RandomNoise' && x.t.tz==='clean', 'one sampler: vanilla file + ref2v turbo LoRA, ⚡ Clean by default = ' + (process.env.NEW8 ? 'the 8-step LoRA at 1.0' : '0.7') + ' at 8 steps ' + JSON.stringify([A, x.t.tz]));
   ok(!A.los.some(n => /fl2v/.test(n)), 'not the first/last-frame turbo LoRA');
   // ⚡ Turbo look: Fast = the old full strength at 4 steps (Jordan 2026-12-07: keep Turbo, fix it)
   await page.evaluate(() => setSheet()); await page.waitForTimeout(200);
@@ -76,7 +77,7 @@ const OTHER = ['ColorMatch','ConditioningSetTimestepRange','ConditioningCombine'
     await page.click('#stTz button[data-tz="fast"]'); await page.waitForTimeout(200); }
   ok(await page.evaluate(() => REEL.E().look().tz)==='fast', 'tapping Fast sets it');
   await page.evaluate(() => closeSheet());
-  { const y = await graphOf(), B = y.sas[0] || {}; ok(B.steps===4 && B.tstr===1 && y.t.tz==='fast', 'Fast: turbo LoRA 1.0 at 4 steps ' + JSON.stringify([B, y.t.tz]));
+  { const y = await graphOf(), B = y.sas[0] || {}; ok(B.steps===4 && B.tstr===1 && y.t.tz==='fast' && /4step/.test(B.los[B.los.length - 1] || ''), 'Fast: turbo LoRA 1.0 at 4 steps ' + JSON.stringify([B, y.t.tz]));
     const ag2 = await page.evaluate(async id => (await REEL.E().again({take:id, words:'she waves', n:1})).ids[0], x.t.id); await page.waitForTimeout(1500);
     const tb = await eng.evaluate(id => (H3.S.takes.find(x => x.id===id) || {}).tz, ag2);
     ok(tb==='fast', '↻ again follows ⚙ (Fast now), like the model pick ' + JSON.stringify(tb)); }
@@ -110,7 +111,7 @@ const OTHER = ['ColorMatch','ConditioningSetTimestepRange','ConditioningCombine'
     await page.evaluate(k => REEL.E().setLook({model:k, finAt:0.5}), PT.key);
     const x = await graphOf(); const A = x.sas[0] || {}, B = x.sas[1] || {};
     ok(x.t.fin && /#z$/.test(x.t.fin.m) && x.t.turbo===false && /prismpika/i.test(x.t.model), 'the take: PIKA first, MiniMax Turbo finish, first model not turbo ' + JSON.stringify(x.t));
-    ok(x.sas.length===2 && /prismPIKA/.test(A.unet) && !A.los.some(n => /turbo/.test(n)) && /ref2va_pruned/.test(B.unet) && B.los.includes('minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors') && B.steps===8 && B.noise==='DisableNoise', 'PIKA from noise, then vanilla + turbo LoRA finishes on the 8-step grid ' + JSON.stringify(x.sas));
+    ok(x.sas.length===2 && /prismPIKA/.test(A.unet) && !A.los.some(n => /turbo/.test(n)) && /ref2va_pruned/.test(B.unet) && B.los.includes(process.env.NEW8 ? 'minimax_h3_ref2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors' : 'minimax_h3_ref2v_turbo_4step_v0.1_comfyui_bf16.safetensors') && B.steps===8 && B.noise==='DisableNoise', 'PIKA from noise, then vanilla + turbo LoRA finishes on the 8-step grid ' + JSON.stringify(x.sas));
     { const stg = Object.values(x.G).filter(n => n.class_type==='SamplerCustomAdvanced').map(n => (n._meta || {}).stg); ok(stg[1]==='MiniMax Turbo', 'the progress line names the finisher MiniMax Turbo ' + JSON.stringify(stg)); }
     const ag = await page.evaluate(async id => (await REEL.E().again({take:id, words:'she waves', n:1})).ids[0], x.t.id);
     const ta = await eng.evaluate(id => { const t = H3.S.takes.find(x => x.id===id) || {}; return {fin:t.fin, turbo:t.turbo}; }, ag);
