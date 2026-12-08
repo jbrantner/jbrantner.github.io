@@ -117,7 +117,7 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   const back = await page.evaluate(id => ({name:REEL.R().name, st:REEL.info(id).state, hold:REEL.RHOLD()}), id);
   ok(back.name==='Changed on Render' && back.st==='done' && !back.hold, 'back on the phone, it takes Render\'s copy over: the finished option and the change (' + JSON.stringify(back) + ')');
   // nothing going: going away doesn't hold or leave a copy
-  delete UD['h3reel_run.json'];
+  delete UD['h3reel_run.json']; await page.evaluate(() => { REEL.S().claudeOn = false; }); // (🤖 on, the phone hands over even with nothing going: t_claude.js)
   await page.evaluate(() => { Object.defineProperty(document, 'hidden', {configurable:true, get:() => true}); document.dispatchEvent(new Event('visibilitychange')); }); await page.waitForTimeout(1000);
   ok(!UD['h3reel_run.json'] && !(await page.evaluate(() => REEL.RHOLD())), 'with nothing going, going away leaves things as they are');
   await br.close(); srv.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);
