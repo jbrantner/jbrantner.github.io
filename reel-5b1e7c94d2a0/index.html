@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="reel-build" content="2026-12-08-1">
+<meta name="reel-build" content="2026-12-08-2">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#111217">
@@ -35,6 +35,7 @@ textarea{resize:vertical;min-height:84px}
 .who button.lo{color:var(--cyan);padding-left:10px}
 .hl mark.dl{background:color-mix(in srgb,#a98bff 26%,transparent);color:#e4dbff;box-shadow:0 0 0 2px color-mix(in srgb,#a98bff 26%,transparent)}
 .who button.dlb{color:#c9b8ff;padding-left:10px}
+.imp .impOut{margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--panel2)}.impTxt{white-space:pre-wrap;font-size:14px;line-height:1.45}.impCh{margin:6px 0 0;padding-left:18px;font-size:12px;color:var(--soft)}
 .dlbox{margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:12px;background:var(--panel2)}
 .dlbox .who button{padding-left:10px}.dlbox .who button:has(img){padding-left:5px}
 .dlbox input{margin-top:4px}.dlbox .pv{font-size:12.5px;color:var(--dim);margin-top:8px;word-break:break-word}
@@ -871,7 +872,7 @@ function chipBox(ta){ if(!ta || ta.parentNode.classList.contains('hlw')) return;
 function recentWords(){ const out = []; for(const c of clips().slice().reverse()){ const W = c.tw || {}; for(const id of (c.takes || []).slice().reverse()){ const w = String(W[id]!=null ? W[id] : c.words || '').trim(); if(w && !out.includes(w)) out.push(w); } } return out.slice(0, 6); }
 function recentWire(ta){ const R0 = recentWords(); if(!R0.length || !ta) return; const box = document.createElement('div'); box.className = 'recent'; box.innerHTML = '<span class="note">🕘 Used before</span>' + R0.map((w, k) => `<button class="rw" data-rw="${k}">${esc(w.length > 60 ? w.slice(0, 58) + '…' : w)}</button>`).join('');
   (ta.closest('.hlw') || ta).after(box); box.onclick = e => { const b = e.target.closest('[data-rw]'); if(!b) return; ta.value = R0[+b.dataset.rw]; ta.dispatchEvent(new Event('input', {bubbles:true})); ta.focus(); }; }
-function whoWire(sel, ta){ chipBox(ta); recentWire(ta); const box = $('#who'); const g = $('[data-golib]'); if(g) g.onclick = () => { closeSheet(); setTab('lib'); };
+function whoWire(sel, ta){ chipBox(ta); recentWire(ta); impRow(ta); IMPST = null; const box = $('#who'); const g = $('[data-golib]'); if(g) g.onclick = () => { closeSheet(); setTab('lib'); };
   const sync = () => { const ids = named(ta.value).map(x => x.id); sel.splice(0, sel.length, ...ids); if(box) $$('#who [data-w]').forEach(b => b.classList.toggle('on', ids.includes(b.dataset.w))); };
   ta.addEventListener('input', sync); sync(); if(!box) return;
   dlgWire(ta);
@@ -879,6 +880,68 @@ function whoWire(sel, ta){ chipBox(ta); recentWire(ta); const box = $('#who'); c
     const p = ta.selectionStart != null && document.activeElement===ta ? ta.selectionStart : (ta.selectionEnd != null && ta.dataset.touched ? ta.selectionEnd : ta.value.length);
     const pre = ta.value.slice(0, p), post = ta.value.slice(p), a = pre && !/\s$/.test(pre) ? ' ' : '', z = post && /^\s/.test(post) ? '' : ' ';
     ta.value = pre + a + x.name + z + post; const q = (pre + a + x.name + z).length; ta.focus(); try{ ta.setSelectionRange(q, q); }catch(e){} ta.dataset.touched = 1; ta.dispatchEvent(new Event('input')); }; }
+// ✨ Improve my words (Jordan 2026-12-08: "do I just need to have my prompts improved by AI?" … "Yes go ahead"): her rough words go to the
+// local LLM on Render that H3 Deck's 🔎 Check prompt uses (Ollama, abliterated Qwen3 8B, Tailscale :8443, steps aside while ComfyUI renders),
+// coached by words-coach.md next to this page (MiniMax H3's format + our lessons + before/after examples; changes without an app update).
+// It comes back as Reel words (names, timing tags), shown before/after: ✓ Use this / ↻ Again / 💬 tell it what to change; ↶ Undo after use.
+// 💬 lines and 🧩 {LoRA} chips go out as ⟦n⟧ and come back word for word; a carry-on's words start at 1 s (the engine writes the first second).
+const IMP = {model:'huihui_ai/qwen3-abliterated:8b', port:8443};
+const impPc = () => { const l = E && E.pcs ? E.pcs() : []; return (l.find(p => /render/i.test(p.name)) || l[0] || {url:''}).url; };
+const impUrl = () => window.IMP_URL || impPc().replace(/:\d+$/, '') + ':' + IMP.port;
+async function impBusy(){ if(window.IMP_URL) return 0; try{ const r = await fetch(impPc() + '/queue', {cache:'no-store'}); const q = await r.json(); return (q.queue_running || []).length + (q.queue_pending || []).length; }catch(e){ return 0; } }
+// what kind of clip this box makes, read from its sheet
+function impCtx(ta){ const id = ta.id, card = ta.closest('#card') || document, len = card.querySelector('input[type=range][id$="L"]'), secs = len ? +len.value : 5;
+  const ff = (card.querySelector('#ffPrev') || {}).hidden === false, link = card.querySelector('#rdLink [data-k="1"].on'), con = card.querySelector('#nxCon [data-c="1"].on');
+  const clip = id === 'nxW' ? 'carry on' : id === 'rdW' ? (ff ? 'first frame' : link ? 'carry on' : 'redo') : ff ? 'first frame' : 'new';
+  return {clip, secs, con:!!con, model:String((E && E.look ? E.look().model : '') || '').replace(/#.*$/, '') || 'MiniMax H3'}; }
+// 💬 lines and {LoRA} chips → ⟦n⟧ (kept word for word), and back
+function impPack(w){ const keep = []; w = String(w).replace(DLG(), m => { keep.push(m); return '⟦' + keep.length + '⟧'; }).replace(/\{[^{}\n]+\}/g, m => { keep.push(m); return '⟦' + keep.length + '⟧'; }); return {w, keep}; }
+const impUnpack = (w, keep) => String(w).replace(/⟦\s*(\d+)\s*⟧/g, (m, n) => keep[n - 1] != null ? keep[n - 1] : m);
+function impParse(txt){ txt = String(txt || '').replace(/<think>[\s\S]*?<\/think>/g, ''); const a = txt.indexOf('{'), b = txt.lastIndexOf('}'); if(a < 0 || b < a) throw new Error('JSON'); const j = JSON.parse(txt.slice(a, b + 1));
+  return {words:String(j.words || '').trim(), changes:Array.isArray(j.changes) ? j.changes.slice(0, 4).map(String) : [], blocked:!!j.blocked}; }
+// a carry-on's words sit behind the engine's "[1s-]": a tag the model put at the very start is dropped
+const impTidy = (w, clip) => clip === 'carry on' ? String(w).replace(/^\s*\[\s*[01](?:\.\d+)?\s*s?\s*-\s*(?:\d+(?:\.\d+)?\s*s?)?\s*\]\s*/, '') : String(w);
+let IMPST = null; // {ta, orig, keep, ctx, msgs, out, err, busy, wait, undo}
+function impRow(ta){ if(!ta || ta.dataset.imp) return; ta.dataset.imp = 1; const box = document.createElement('div'); box.className = 'imp'; box.innerHTML = '<div class="row" style="gap:6px;margin-top:6px"><button class="btn" data-imp="go">✨ Improve my words</button><button class="btn" data-imp="undo" hidden>↶ Undo</button></div><div class="impOut" hidden></div>';
+  const after = (ta.closest('.hlw') || ta).nextElementSibling && (ta.closest('.hlw') || ta).nextElementSibling.classList.contains('recent') ? (ta.closest('.hlw') || ta).nextElementSibling : (ta.closest('.hlw') || ta); after.after(box);
+  box.onclick = e => { const b = e.target.closest('[data-imp]'); if(!b) return; const k = b.dataset.imp;
+    if(k === 'go' || k === 'again') improve(ta, box, null, k === 'again'); else if(k === 'ask'){ const n = (box.querySelector('.impAsk') || {}).value; if(n && n.trim()) improve(ta, box, n.trim()); }
+    else if(k === 'use'){ const S0 = IMPST; if(!S0 || !S0.out) return; S0.undo = ta.value; ta.value = impUnpack(S0.out.words, S0.keep); ta.dispatchEvent(new Event('input', {bubbles:true})); S0.used = true; impDraw(box); }
+    else if(k === 'undo'){ if(IMPST && IMPST.undo != null){ ta.value = IMPST.undo; ta.dispatchEvent(new Event('input', {bubbles:true})); IMPST.undo = null; IMPST.used = false; impDraw(box); } }
+    else if(k === 'x'){ IMPST = null; impDraw(box); } }; }
+function impDraw(box){ const out = box.querySelector('.impOut'), go = box.querySelector('[data-imp="go"]'), un = box.querySelector('[data-imp="undo"]'), c = IMPST;
+  un.hidden = !(c && c.undo != null); go.disabled = !!(c && (c.busy || c.wait)); go.textContent = c && c.wait ? '⏳ Waiting for Render…' : c && c.busy ? '✨ Writing… (up to a minute)' : '✨ Improve my words';
+  if(!c || (!c.out && !c.err && !c.wait)){ out.hidden = true; return; } out.hidden = false;
+  if(c.wait){ out.innerHTML = `<div class="note">⏳ Render is rendering (${c.wait} in its queue) and its graphics card can't write at the same time. It starts by itself when Render is free; keep the sheet open.</div><button class="btn" data-imp="x" style="margin-top:6px">Cancel</button>`; return; }
+  if(c.err){ out.innerHTML = `<div class="note">⚠ ${esc(c.err)}</div><button class="btn" data-imp="x" style="margin-top:6px">Close</button>`; return; }
+  if(c.out.blocked){ out.innerHTML = `<div class="note">⛔ It won't write this one: it reads as sexual content with someone under 18.</div><button class="btn" data-imp="x" style="margin-top:6px">Close</button>`; return; }
+  const lost = c.keep.map((k, i) => '⟦' + (i + 1) + '⟧').filter(t => !c.out.words.includes(t)), W = impUnpack(c.out.words, c.keep);
+  out.innerHTML = (c.used ? '<div class="note">✓ In the words box. ↶ Undo puts yours back.</div>' : `<div class="lab" style="margin-top:4px"><span>✨ Suggested</span></div><div class="impTxt">${esc(W)}</div>`
+    + (c.out.changes.length ? '<ul class="impCh">' + c.out.changes.map(x => '<li>' + esc(x) + '</li>').join('') + '</ul>' : '')
+    + (lost.length ? `<div class="note">⚠ It dropped ${lost.length === 1 ? 'a line or chip' : lost.length + ' lines or chips'} of yours; check before using.</div>` : '')
+    + `<div class="row" style="gap:6px;margin-top:6px;flex-wrap:wrap"><button class="btn pri" data-imp="use">✓ Use this</button><button class="btn" data-imp="again">↻ Again</button><button class="btn" data-imp="x">✕</button></div>`
+    + `<div class="row" style="gap:6px;margin-top:6px"><input class="impAsk" placeholder="💬 Tell it what to change: slower, she punches with her left" style="flex:1"><button class="btn" data-imp="ask">Send</button></div>`); }
+async function improve(ta, box, note, again){ const w0 = ta.value.trim(); if(!w0 && !note) return toast('Write a rough idea first');
+  const prev = IMPST && IMPST.ta === ta && IMPST.msgs && (note || again) ? IMPST : null;
+  if(IMPST && (IMPST.busy || IMPST.wait)) return;
+  const ctx = prev ? prev.ctx : impCtx(ta), P = prev ? {w:prev.orig, keep:prev.keep} : impPack(w0);
+  IMPST = Object.assign(prev || {}, {ta, orig:P.w, keep:P.keep, ctx, err:'', busy:false, wait:0, used:false, undo:prev ? prev.undo : null}); impDraw(box);
+  let n = await impBusy(); const id = Date.now(); IMPST.wid = id;
+  while(n && IMPST && IMPST.wid === id && Date.now() - id < 60 * 60000){ IMPST.wait = n; impDraw(box); await new Promise(z => setTimeout(z, 10000)); if(!IMPST || IMPST.wid !== id) return; n = await impBusy(); }
+  if(!IMPST || IMPST.wid !== id) return; IMPST.wait = 0; IMPST.busy = true; impDraw(box); const st = IMPST;
+  try{ let msgs;
+    if(prev && note) msgs = prev.msgs.concat([{role:'user', content:'NOTES from the artist about your last words: ' + note + '\nApply them (keep everything else, the same people, every ⟦n⟧) and return the same JSON with the full new words.'}]);
+    else if(prev && again) msgs = prev.msgs.slice(0, 2);
+    else { const rules = await (await fetch('words-coach.md', {cache:'no-cache'})).text(), who = whoList().map(x => x.name.trim()).filter(Boolean);
+      const user = 'CLIP: ' + ctx.clip + (ctx.con ? ' (it must also end where the next clip starts)' : '') + '\nLENGTH: ' + (Math.round(ctx.secs * 10) / 10) + '\nMODEL: ' + ctx.model + '\nPEOPLE: ' + (who.length ? who.join(', ') : '(none)') + '\n\nWORDS:\n' + P.w + '\n\nReturn the JSON.';
+      msgs = [{role:'system', content:rules}, {role:'user', content:user}]; }
+    const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 240000);
+    const r = await fetch(impUrl() + '/api/chat', {method:'POST', signal:ctl.signal, headers:{'Content-Type':'application/json'}, body:JSON.stringify({model:IMP.model, stream:false, think:false, format:'json', keep_alive:'30m', options:{temperature:again ? 0.8 : 0.4, num_ctx:8192}, messages:msgs})});
+    clearTimeout(to); if(!r.ok) throw new Error(String(r.status)); const j = await r.json(), raw = j.message && j.message.content, A = impParse(raw); A.words = impTidy(A.words, ctx.clip);
+    if(!A.words && !A.blocked) throw new Error('JSON');
+    Object.assign(st, {out:A, msgs:msgs.concat([{role:'assistant', content:String(raw || '')}]), busy:false});
+  }catch(e){ st.busy = false; st.err = e.message === '503' ? 'Render just started a render, so it stepped aside. Try again when it finishes.' : /abort/i.test(e.name + e.message) ? 'That took too long (over 4 minutes). Try again.' : /JSON/.test(e.message) ? "It answered but not in a form I can read. Try ↻ again." : "Couldn't reach the words helper on Render. Is the PC on, with Tailscale and Ollama running? (" + e.message + ')'; }
+  if(IMPST === st) impDraw(box); }
 // 💬 dialogue (Jordan 2026-11-24: "add in the dialog option in Reels. Like how Render Deck H3 does it. Where you select the character and
 // type the line and it prompts it correctly"): 💬 ＋ Line opens a small form (who says it, what they say, how, 🎙 off-screen voice) and puts
 // the line in the words as  💬 Mia (softly): "Did you bring it?"  , one chip. The engine turns each one into H3 Deck's own <Dialogue k>
