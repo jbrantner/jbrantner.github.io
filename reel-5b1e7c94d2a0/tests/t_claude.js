@@ -170,6 +170,17 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   await tick(); await page.waitForTimeout(800);
   s = await page.evaluate(() => REEL.CL().v2);
   ok(s && s.state==='done' && /tagged 0 pictures, 1 unknown/.test(s.msg), 'op views skips a view Reel has no button for (' + JSON.stringify(s) + ')');
+  // ✂ op trim: takes a picture off her card, never her last one
+  await eng.evaluate(() => { H3.S.lib.find(x => x.id==='Lmia').reel = true; });
+  CL['inbox.json'] = JSON.stringify({v:1, reqs:[{id:'t1', at:T(), op:'trim', drop:{Mia:['mPic2', 'nope'], Nobody:['x']}}]});
+  await tick(); await page.waitForTimeout(800);
+  s = await page.evaluate(() => ({t1:REEL.CL().t1, view:REEL.S().views.mPic2})); let pics = await eng.evaluate(() => H3.S.lib.find(x => x.id==='Lmia').pics);
+  ok(s.t1 && s.t1.state==='done' && /Mia: took off 1/.test(s.t1.msg) && /Nobody: not in the Library/.test(s.t1.msg) && JSON.stringify(pics)==='["mPic"]' && s.view===undefined, 'op trim takes the picture off her card (' + JSON.stringify(s) + ' ' + JSON.stringify(pics) + ')');
+  CL['inbox.json'] = JSON.stringify({v:1, reqs:[{id:'t2', at:T(), op:'trim', drop:{Mia:['mPic']}}]});
+  await tick(); await page.waitForTimeout(800);
+  s = await page.evaluate(() => REEL.CL().t2); pics = await eng.evaluate(() => H3.S.lib.find(x => x.id==='Lmia').pics);
+  ok(s && /no pictures left, skipped/.test(s.msg) && JSON.stringify(pics)==='["mPic"]', 'op trim never takes her last picture (' + JSON.stringify(s) + ')');
+  await eng.evaluate(() => { delete H3.S.lib.find(x => x.id==='Lmia').reel; });
   await eng.evaluate(() => { const L = H3.S.lib.find(x => x.id==='Lmia'); L.pics = ['mPic']; delete H3.S.media.mPic2; });
   // stop one of its options
   CL['inbox.json'] = JSON.stringify({v:1, reqs:[{id:'c8', at:T(), op:'stop', takes:[w7]}]});
