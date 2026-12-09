@@ -1,5 +1,5 @@
 // ⚡ MiniMax Turbo (Jordan 2026-12-07: "just do what you need to in order to get minimax vanilla turbo working"): ⚙ Start with offers
-// H3 Reference + the official ref2v 4-step turbo LoRA, alone, on its own 4 steps; only when a PC has the LoRA. Fake PC.
+// H3 Reference + the official ref2v turbo LoRA (Clean: the 8-step v1.0 768p one when a PC has it; Fast: the 4-step one); only when a PC has a LoRA. Fake PC.
 // (copied harness from t_duo.js) 🔀 Duo checkpoints (Jordan 2026-12-04: "Could I get a triprism into h3 ref please? We could probably simplify it by just specifying the
 // starting and ending model and the percent on each slider. Duo checkpoints could be a check box toggle"): ⚙ Start with / Duo checkpoints /
 // Finish with / split; any pair of H3 Reference, PRISM PIKA and TriPRISM, each on its own schedule, meeting at the same noise level. Fake PC.
