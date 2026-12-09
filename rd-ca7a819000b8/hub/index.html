@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="hub-build" content="2026-12-08-6">
+<meta name="hub-build" content="2026-12-09-1">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#120d2e">
@@ -336,9 +336,27 @@ function frameAt(url){ return new Promise((ok, no) => { const v = document.creat
   v.onseeked = () => { try{ const c = document.createElement('canvas'), s = 320 / Math.max(v.videoWidth, v.videoHeight); c.width = Math.round(v.videoWidth * s); c.height = Math.round(v.videoHeight * s);
     c.getContext('2d').drawImage(v, 0, 0, c.width, c.height); const u = c.toDataURL('image/jpeg', 0.72); clearTimeout(tm); v.removeAttribute('src'); v.load(); ok(u); }catch(e){ clearTimeout(tm); no(e); } };
   v.onerror = () => { clearTimeout(tm); no(new Error('no video')); }; v.src = url; }); }
+// 📶 live steps (Jordan 2026-12-09: "I'd like to see it render in progress like it does in reel … an update every time it does a new step"):
+// state.json comes every ~20 s, so while a video is rendering the board also asks each PC's Render Deck helper for the running job's step
+// (GET /renderdeck/progress, every 2 s) and matches it to the take's ComfyUI jobs (t.pids, from Reel)
+let PROG = {}, PROGT = 0;
+const liveOf = t => { for(const u in PROG){ const g = PROG[u]; if(g && g.prompt_id && g.max && (t.pids || []).includes(g.prompt_id)) return g; } return null; };
+function liveH(t){ const g = liveOf(t), pct = Math.round(t.pct || 0);
+  return g ? `<span class="spin">● Step ${g.value}/${g.max}</span><div class="bar"><i style="width:${Math.round(100 * g.value / g.max)}%;transition:width .4s"></i></div><span class="sm">${pct}% of the video</span>`
+    : `<span class="spin">● ${pct}%</span><div class="bar"><i style="width:${pct}%"></i></div>`; }
+const working = () => { const ts = []; for(const r of Object.values((ST && ST.reels) || {})) for(const c of r.clips || []) for(const t of c.takes || []) if(t.state==='working') ts.push(t); return ts; };
+async function progTick(){ const ts = working().filter(t => (t.pids || []).length);
+  if(document.hidden || VIEW.at!=='board' || !ts.length){ PROG = {}; return; }
+  await Promise.all(S.pcs.filter(p => ONLINE[p.url]!==false).map(async p => { try{ const c = new AbortController(), tm = setTimeout(() => c.abort(), 4000);
+      const r = await fetch(p.url + '/renderdeck/progress', {cache:'no-store', signal:c.signal}); clearTimeout(tm); PROG[p.url] = r.ok ? await r.json() : null; }catch(e){ PROG[p.url] = null; } }));
+  // (only the step text and bar change in place, so the board and its videos don't redraw every 2 s)
+  for(const el of document.querySelectorAll('.vid.wip[data-tid]')){ const t = ts.find(x => x.id===el.dataset.tid); if(!t) continue; const tmp = document.createElement('div'); tmp.innerHTML = liveH(t);
+    const sp = el.querySelector('.spin'), ns = tmp.querySelector('.spin'); if(sp && ns) sp.textContent = ns.textContent;
+    const bi = el.querySelector('.bar i'), nb = tmp.querySelector('.bar i'); if(bi && nb){ bi.style.width = nb.style.width; bi.style.transition = 'width .4s'; }
+    const sm = el.querySelector('.sm'), nm = tmp.querySelector('.sm'); if(nm && !sm) el.querySelector('.bar').after(nm); else if(sm && !nm) sm.remove(); else if(sm) sm.textContent = nm.textContent; } }
 function vidH(v, k){ if(v.wait) return `<div class="vid wip"><span class="spin">⏳ Waiting</span><span>Reel picks it up in ~20 s</span></div>`;
   if(v.err) return `<div class="vid bad">⚠ ${esc(v.err)}</div>`; const t = v.t, lab = (v.q.shot ? 'Shot ' + v.q.shot : 'Clip ' + (v.clip ? v.clip.n : '')) + (t.up ? ' ⬆' : '') + (t.by==='claude' && v.q.by!=='hub' ? ' 🤖' : '');
-  if(t.state==='working') return `<div class="vid wip"><span class="spin">● ${Math.round(t.pct || 0)}%</span><div class="bar"><i style="width:${Math.round(t.pct || 0)}%"></i></div><span>${esc(t.left || 'rendering')}${t.pc ? ' · ' + esc(t.pc) : ''}</span><span class="lab">${esc(lab)}</span></div>`;
+  if(t.state==='working') return `<div class="vid wip" data-tid="${esc(t.id)}">${liveH(t)}<span>${esc(t.left || 'rendering')}${t.pc ? ' · ' + esc(t.pc) : ''}</span><span class="lab">${esc(lab)}</span></div>`;
   if(t.state==='failed' || t.state==='gone') return `<div class="vid bad">${t.state==='gone' ? 'Removed in Reel' : '✕ ' + esc(t.err || 'Didn\'t work')}<span class="lab">${esc(lab)}</span></div>`;
   if(!t.file) return `<div class="vid wip"><span>Finishing…</span><span class="lab">${esc(lab)}</span></div>`;
   const th = thumbFor(t.file);
@@ -383,9 +401,10 @@ function play(v){ const o = document.createElement('div'); o.className = 'ov';
 render(); pcsBar();
 (async () => { await ping(); await sync(); await poll(); })();
 setInterval(() => { if(!document.hidden) poll(); }, 15000);
+setInterval(() => { if(!PROGT){ PROGT = 1; progTick().finally(() => PROGT = 0); } }, 2000);
 setInterval(() => { if(!document.hidden) sync(); }, 30000);
 setInterval(() => { if(!document.hidden) ping(); }, 60000);
 document.addEventListener('visibilitychange', () => { if(!document.hidden){ ping().then(sync).then(poll); } });
-window.HUB = {viewsFor, S:() => S, ST:() => ST, sync, poll, render, renderNow, reqOf, videosOf, statusOf, go, wordsOf, pump};
+window.HUB = {viewsFor, progTick, S:() => S, ST:() => ST, sync, poll, render, renderNow, reqOf, videosOf, statusOf, go, wordsOf, pump};
 </script>
 </body></html>

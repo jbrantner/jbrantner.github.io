@@ -990,6 +990,7 @@ async function ping(url){
       openSocket(url); drawAll(); }
     const q = await getJ(url + '/queue', null, 6000); p.queue = q; p.load = (q.queue_running || []).length + (q.queue_pending || []).length;
     const rn = (q.queue_running || [])[0]; if(rn && rn[1]) p.running = rn[1]; // also when the app opened after it started (no execution_start seen)
+    if(rn && rn[1]) liveFill(url, rn[1]);
   }catch(e){ if(p.online){ p.online = false; drawAll(); } p.online = false; markDown(url, true);
     if(!p.oi){ try{ p.oi = JSON.parse(localStorage.getItem('h3oi:' + url) || 'null'); }catch(e2){} } }
   drawDots();
@@ -997,6 +998,13 @@ async function ping(url){
 const pingAll = () => Promise.all(S.pcs.map(p => ping(p.url)));
 // live progress: ComfyUI's websocket (steps of the running piece, and its preview pictures when it sends them)
 const LIVE = {}; // prompt id -> {v, max, node, t0, pt, ps, img}
+// 📶 (Jordan 2026-12-09: "I'd like to see it render in progress like it does in reel … an update every time it does a new step") ComfyUI sends
+// steps only to the copy that queued the job, so a job the phone queued showed no steps in Render's hidden copy (or the reverse). The Render
+// Deck helper keeps the running job's latest step for anyone: GET /renderdeck/progress. Used only when the websocket gave nothing lately.
+async function liveFill(url, pid){ const L0 = LIVE[pid]; if(L0 && (L0.done || Date.now() - (L0.pt || 0) < 6000)) return;
+  try{ const g = await getJ(url + '/renderdeck/progress', null, 4000); if(!g || g.prompt_id!==pid || !g.max) return; const L = LIVE[pid] = LIVE[pid] || {};
+    if(L.pt && Date.now() - L.pt < 6000) return; if(L.pn!==g.node){ L.pn = g.node; L.ps = Date.now() - (g.ago || 0) * 1000; }
+    if(!L.t0 && g.secs) L.t0 = Date.now() - g.secs * 1000; L.v = g.value; L.max = g.max; L.pt = Date.now() - (g.ago || 0) * 1000; drawLive(); }catch(e){} }
 function openSocket(url){
   const p = pcOf(url); if(p.ws && p.ws.readyState < 2) return;
   let w; try{ w = p.ws = new WebSocket(url.replace(/^http/, 'ws') + '/ws?clientId=' + CID); }catch(e){ return; }
@@ -7630,7 +7638,7 @@ if(ENGINE){
       // failed with why, so ↻ Try again re-sends it, instead of sitting at 100% for ever
       const noVid = !fl && t.state==='done', err = t.state==='failed' || noVid ? ((t.pieces || []).map(p => p.err).find(Boolean) || t.upErr || t.joinErr || (noVid ? 'it finished on ' + pcName(t.pc) + ' but no video came back' : 'stopped')) : '';
       return {state:fl && t.state!=='working' ? 'done' : t.state==='failed' || noVid ? 'failed' : 'working', url:fl ? viewUrl(t.pc, fl) : '', secs:fl ? takeFrames(t) / FPS : +t.seconds || 0,
-        w:t.w, h:t.h, big:!!(t.up && +t.up.scale > 1), px:(() => { try{ const d = t.up && +t.up.scale > 1 ? upDims(t) : t; return (d.w || 0) * (d.h || 0); }catch(e){ return (t.w || 0) * (t.h || 0); } })(), pcUrl:t.pc || '', file:fl ? {filename:fl.filename, subfolder:fl.subfolder || '', type:fl.type || 'output'} : null, pct:Math.round(progress(t) * 100), left:timeLeft(t), step:(() => { try{ return H3.stepOf(t); }catch(e){ return ''; } })(), pc:pcName(t.pc), words:t.prompt || '', err, cut:(t.state==='failed' || noVid) && isCut(t)}; },
+        w:t.w, h:t.h, big:!!(t.up && +t.up.scale > 1), px:(() => { try{ const d = t.up && +t.up.scale > 1 ? upDims(t) : t; return (d.w || 0) * (d.h || 0); }catch(e){ return (t.w || 0) * (t.h || 0); } })(), pcUrl:t.pc || '', file:fl ? {filename:fl.filename, subfolder:fl.subfolder || '', type:fl.type || 'output'} : null, pct:Math.round(progress(t) * 100), left:timeLeft(t), step:(() => { try{ return H3.stepOf(t); }catch(e){ return ''; } })(), pc:pcName(t.pc), pids:t.state==='working' ? [...(t.pieces || []).filter(p => p.pid && p.state!=='done').map(p => p.pid), t.upPid, t.joinPid].filter(Boolean) : [], words:t.prompt || '', err, cut:(t.state==='failed' || noVid) && isCut(t)}; },
     retry:async id => { const t = deckTake(id); if(!t) return false; try{ return !!(await retryTake(t)); }catch(e){ return false; } },
     // ✍ a new clip from words (and Library characters)
     // 🖼 (Jordan 2026-11-22: "In reels let's have a way to set the first frame") a picture Reel already cut to the clip's shape
