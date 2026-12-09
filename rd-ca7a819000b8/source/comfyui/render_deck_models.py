@@ -93,6 +93,63 @@ def _auto_sync():
 routes = PromptServer.instance.routes
 
 
+# ---------- 📶 live step progress for anyone (Jordan 2026-12-08: "I'd like to see it render in progress like it does in reel … an update
+# every time it does a new step") ComfyUI sends a job's step-by-step progress only to the copy that queued it (its clientId), so the Render
+# Deck board, or Render's hidden Reel after the phone queued the job, saw it stuck at 2 %. The helper keeps the running job's latest step
+# (from ComfyUI's own messages) and GET /renderdeck/progress hands it to anyone who asks.
+LIVE = {'prompt_id': None, 'value': 0, 'max': 0, 'node': None, 'start': 0.0, 't': 0.0, 'done': {}}
+
+
+def _live_note(event, data):
+    try:
+        if not isinstance(data, dict):
+            return
+        now = time.time()
+        pid = data.get('prompt_id')
+        if event == 'execution_start' and pid:
+            LIVE.update(prompt_id=pid, value=0, max=0, node=None, start=now, t=now)
+        elif event == 'progress' and pid:
+            if LIVE['prompt_id'] != pid:
+                LIVE.update(prompt_id=pid, start=now)
+            LIVE.update(value=int(data.get('value') or 0), max=int(data.get('max') or 0), node=data.get('node'), t=now)
+        elif event == 'executing' and pid and data.get('node') is None:
+            LIVE['done'][pid] = now
+            for k in [k for k, v in LIVE['done'].items() if now - v > 3600]:
+                del LIVE['done'][k]
+            if LIVE['prompt_id'] == pid:
+                LIVE.update(prompt_id=None, value=0, max=0, node=None, t=now)
+        elif event in ('execution_error', 'execution_interrupted') and pid and LIVE['prompt_id'] == pid:
+            LIVE.update(prompt_id=None, value=0, max=0, node=None, t=now)
+    except Exception:
+        pass
+
+
+def _live_hook():
+    ps = PromptServer.instance
+    if getattr(ps, '_rd_live', False) or not hasattr(ps, 'send_sync'):
+        return
+    orig = ps.send_sync
+
+    def send_sync(event, data, sid=None):
+        _live_note(event, data)
+        return orig(event, data, sid)
+    ps.send_sync = send_sync
+    ps._rd_live = True
+
+
+try:
+    _live_hook()
+except Exception as e:
+    print('[Render Deck 📶]', e)
+
+
+@routes.get('/renderdeck/progress')
+async def live_progress(request):
+    now = time.time()
+    return web.json_response({'progress': 1, 'prompt_id': LIVE['prompt_id'], 'value': LIVE['value'], 'max': LIVE['max'], 'node': LIVE['node'],
+                              'secs': round(now - LIVE['start'], 1) if LIVE['prompt_id'] else 0, 'ago': round(now - LIVE['t'], 1) if LIVE['t'] else None})
+
+
 def _token():
     t = os.environ.get('CIVITAI_API_TOKEN', '').strip()
     p = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'civitai_token.txt')

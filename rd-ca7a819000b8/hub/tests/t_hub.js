@@ -9,6 +9,7 @@ const RENDER = 'https://jordo-desktop.tailadee9a.ts.net', MAIN = 'https://jordo-
   const root = path.join(__dirname, '..', '..', '..');
   const srv = http.createServer((q, r) => { const f = path.join(root, decodeURIComponent(q.url.split('?')[0]).replace(/\/$/, '/index.html'));
     fs.readFile(f, (e, b) => { if(e){ r.writeHead(404); r.end(); return; } r.writeHead(200, {'Content-Type':/\.html$/.test(f) ? 'text/html' : /\.png$/.test(f) ? 'image/png' : 'application/octet-stream'}); r.end(b); }); }).listen(8061);
+  let PROG = {progress:1, prompt_id:null, value:0, max:0}; // the Render Deck helper's 📶 running step
   const FILES = {}; // Claude/<name> on the shared output folder
   FILES['state.json'] = {v:1, t:Date.now(), pcs:[{name:'Render', online:true, busy:false}], characters:[{name:'Mae', pics:[{id:'m1', view:'back', file:'h3deck/h3deck_m1.png'}, {id:'m2', view:'face', file:'h3deck/h3deck_m2.png'}]}, {name:'Flame girl', pics:[]}],
     models:[{key:'tri', name:'TriPRISM'}, {key:'mm', name:'H3 Reference'}], reels:[{id:'r1', name:'Breakfast', clips:[]}], done:{}};
@@ -16,6 +17,7 @@ const RENDER = 'https://jordo-desktop.tailadee9a.ts.net', MAIN = 'https://jordo-
   page.on('pageerror', e => { console.log('PAGE ERROR', e.message); fails++; });
   await ctx.route(MAIN + '/**', rt => rt.abort());
   await ctx.route(RENDER + '/**', async rt => { const u = new URL(rt.request().url()), p = u.pathname, H = {'Access-Control-Allow-Origin':'*'};
+    if(p==='/renderdeck/progress') return rt.fulfill({status:200, headers:H, contentType:'application/json', body:JSON.stringify(PROG)});
     if(p==='/system_stats') return rt.fulfill({status:200, headers:H, contentType:'application/json', body:'{}'});
     if(p==='/view' && u.searchParams.get('subfolder')==='Claude'){ const f = FILES[u.searchParams.get('filename')]; return f ? rt.fulfill({status:200, headers:H, body:JSON.stringify(f)}) : rt.fulfill({status:404, headers:H, body:''}); }
     if(p==='/view') return rt.fulfill({status:200, headers:H, contentType:'video/webm', body:process.env.CLIP && fs.existsSync(process.env.CLIP) ? fs.readFileSync(process.env.CLIP) : ''});
@@ -72,6 +74,14 @@ const RENDER = 'https://jordo-desktop.tailadee9a.ts.net', MAIN = 'https://jordo-
   await page.evaluate(() => HUB.poll()); await page.waitForTimeout(300);
   ok(await page.locator('.vid.wip').count()===2 && /40%/.test(await page.locator('.vid.wip').first().textContent()), 'board shows two WIP videos with %');
   ok(await page.locator('.st.sent').count()===1, 'status: Rendering');
+  // 📶 live steps: the take lists its ComfyUI job ids; the board asks the PC for the running step every 2 s and updates in place
+  st.reels[0].clips[0].takes[0].pids = ['p-a']; await page.evaluate(() => HUB.poll()); await page.waitForTimeout(300);
+  PROG = {progress:1, prompt_id:'p-a', value:7, max:20}; await page.evaluate(() => HUB.progTick());
+  const w1 = page.locator('.vid.wip').first(); ok(/Step 7\/20/.test(await w1.textContent()) && /40% of the video/.test(await w1.textContent()), '📶 shows the running step (' + await w1.textContent() + ')');
+  ok(await w1.locator('.bar i').evaluate(e => e.style.width)==='35%', '📶 the bar follows the steps');
+  PROG.value = 8; await page.evaluate(() => HUB.progTick()); ok(/Step 8\/20/.test(await w1.textContent()), '📶 the next step comes in without waiting for Reel');
+  ok(!/Step/.test(await page.locator('.vid.wip').nth(1).textContent()), "📶 the other take (not running) keeps its plain %");
+  PROG = {progress:1, prompt_id:null, value:0, max:0}; await page.evaluate(() => HUB.progTick()); ok(!/Step/.test(await w1.textContent()) && /40%/.test(await w1.textContent()), '📶 between jobs it goes back to the %');
   ok(FILES['inbox.json'].reqs.length===1, 'carry-on waits for shot 1');
   st.reels[0].clips[0].takes = [{id:'t1', state:'done', pct:100, file:'Comfy_UI_Output/Output_Render/H3Deck/h3_x/a.mp4', secs:5}, {id:'t2', state:'working', pct:60}];
   await page.evaluate(() => HUB.poll()); await page.waitForTimeout(500);
