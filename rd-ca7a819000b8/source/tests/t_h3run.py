@@ -105,6 +105,30 @@ async def main():
     ok((await c2.get('/renderdeck/h3app/sw.js')).status == 404 and (await c2.get('/renderdeck/h3app/a%2F..%2Fx')).status == 404, 'h3app: no service worker, no path out')
     await c2.close()
     await cl.close()
+    # 🧹 an old hidden browser still on the profile (Render 2026-12-08: one from 12-05 made every new copy hand over to it and quit)
+    killed = []
+
+    class P:
+        def __init__(self, pid, cmd):
+            self.pid, self.info = pid, {'cmdline': cmd}
+
+        def kill(self):
+            killed.append(self.pid)
+    prof = H._h3r_prof()
+    real = sys.modules.get('psutil')
+    sys.modules['psutil'] = types.SimpleNamespace(process_iter=lambda attrs: [
+        P(1, ['msedge.exe', '--headless=new', '--user-data-dir=' + prof, 'https://x/renderdeck/h3app/?worker=1&wid=wOld']),
+        P(2, ['msedge.exe', '--type=renderer', '"--user-data-dir=' + prof.upper() + '"']),
+        P(3, ['msedge.exe', '--user-data-dir=C:/Users/me/AppData/Local/Microsoft/Edge/User Data']),
+        P(4, None)])
+    n = H._end_profile(prof)
+    H._h3r_close()
+    if real is not None:
+        sys.modules['psutil'] = real
+    else:
+        del sys.modules['psutil']
+    ok(n == 2 and killed[:2] == [1, 2] and 3 not in killed, 'an old hidden browser on the profile (and its parts) is ended, her own Edge is not: %s' % killed)
+    ok(len(killed) == 4, 'closing the hidden copy also ends anything it left on the profile: %s' % killed)
 
 
 asyncio.run(main())

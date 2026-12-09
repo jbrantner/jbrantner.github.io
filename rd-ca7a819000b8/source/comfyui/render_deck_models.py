@@ -1621,6 +1621,28 @@ def _p3d_browser():
     return None
 
 
+def _end_profile(prof, why=''):
+    """🧹 ends every browser process still using this hidden profile (Render 2026-12-08: a hidden Edge left from 12-05 kept the
+    profile, so each new hidden copy just handed its address to that old one and quit: the helper reopened it every 30 s for hours
+    and the phone-away work, the 🤖 inbox included, never ran). Returns how many it ended."""
+    n = 0
+    try:
+        import psutil
+        key = ('--user-data-dir=' + prof).lower()
+        for p in psutil.process_iter(['cmdline']):
+            try:
+                if any((a or '').replace('"', '').lower() == key for a in (p.info.get('cmdline') or [])):
+                    p.kill()
+                    n += 1
+            except Exception:
+                pass
+    except Exception as e:
+        print('[Render Deck 🌙]', e)
+    if n:
+        print('[Render Deck 🌙] ended', n, 'old hidden browser process(es)' + (': ' + why if why else ''))
+    return n
+
+
 def _p3d_open(job):
     import subprocess
     exe = _p3d_browser()
@@ -1630,6 +1652,7 @@ def _p3d_open(job):
     url = job['farm'].rstrip('/') + '/renderdeck/app/?worker=1&farm=' + quote(job['farm'], safe='')
     # its own browser profile, in ComfyUI's user folder (inside custom_nodes ComfyUI tried to load it as a node pack)
     prof = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'user', 'render_deck_worker_profile')
+    _end_profile(prof, 'before opening the 3D one')
     args = [exe, '--headless=new', '--no-first-run', '--no-default-browser-check', '--mute-audio', '--disable-background-timer-throttling',
             '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--enable-unsafe-swiftshader', '--user-data-dir=' + prof, url]
     _p3d['proc'] = subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
@@ -2547,6 +2570,10 @@ def _h3r_alive():
     return bool(H3RUN.get('wid')) and time.time() - _h3r['seen'] < 30
 
 
+def _h3r_prof():
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'user', 'render_deck_h3_worker_profile')
+
+
 def _h3r_open():
     import subprocess
     exe = _p3d_browser()
@@ -2554,7 +2581,8 @@ def _h3r_open():
         return False
     wid = 'w' + uuid.uuid4().hex[:10]
     url = H3RUN['farm'].rstrip('/') + '/renderdeck/h3app/?worker=1&wid=' + wid
-    prof = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'user', 'render_deck_h3_worker_profile')
+    prof = _h3r_prof()
+    _end_profile(prof, 'before opening a new hidden copy')
     # (it reaches the other PC by its Tailscale address too: no local-network prompt, which a hidden browser can't answer)
     args = [exe, '--headless=new', '--no-first-run', '--no-default-browser-check', '--mute-audio', '--disable-background-timer-throttling',
             '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--autoplay-policy=no-user-gesture-required',
@@ -2576,6 +2604,7 @@ def _h3r_close(why=''):
             p.terminate()
         except Exception:
             pass
+    _end_profile(_h3r_prof())  # (and anything it left running)
     if H3RUN.get('wid'):
         H3RUN['wid'] = ''
         _h3r_save()
