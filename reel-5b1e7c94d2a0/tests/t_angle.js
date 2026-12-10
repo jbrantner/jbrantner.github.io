@@ -88,5 +88,29 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   // ↻ Redo on the cut doesn't turn it into a carry-on
   const pl = await page.evaluate(() => REEL.redoPlan(1).how);
   ok(/same settings again/i.test(pl), '↻ Redo makes the cut again, it doesn\'t carry on from clip 1 (' + pl + ')');
+  // ↻ Redo's sheet on the cut opens with 🎬 new angle on, low angle picked, the words without the cut line (Jordan 2026-12-10)
+  await page.evaluate(() => REEL.go(1)); await page.waitForTimeout(300);
+  await page.click('#redoBtn'); await page.waitForTimeout(1500);
+  const rs = await page.evaluate(() => ({an:(document.querySelector('#rdAn .on') || {}).dataset, ang:(document.querySelector('#anSeg .on') || {}).textContent, w:document.querySelector('#rdW').value, link:!!document.querySelector('#rdLink'), pic:!(document.querySelector('#anPic') || {}).hidden}));
+  ok(rs.an && rs.an.n==='1' && rs.ang==='Low angle' && rs.w==='Mia lifts the cup and blows on it.' && !rs.link && rs.pic, 'redo on the cut: 🎬 on, Low angle, plain words, end frame shown (' + JSON.stringify(rs) + ')');
+  await page.click('#anSeg [data-a="ots"]'); await page.fill('#rdW', 'Mia sets the cup down.');
+  n0 = graphs().length; await page.click('#rdGo'); await page.waitForTimeout(3500);
+  ok(graphs().length > n0, 'the redo cut is sent (' + (graphs().length - n0) + ')');
+  const t2 = await eng.evaluate(() => { const t = H3.S.takes[0]; return {prompt:t.prompt, imgs:t.imgs, first:t.first || null}; });
+  ok(/cuts to a over-the-shoulder shot of the same moment, in <Ref Image 1>/.test(t2.prompt) && /sets the cup down/.test(t2.prompt) && (t2.imgs || []).some(r => r.rk===1) && !t2.first, 'redo: over-the-shoulder cut with the end frame as <Ref Image 1> (' + JSON.stringify(t2.prompt.slice(0, 160)) + ')');
+  await finish();
+  // ↻ Redo on a ➕ Next carry-on: 🎬 off by default; switched on, it makes a cut and unlinks the clip
+  await page.evaluate(() => REEL.go(REEL.clips().length - 1)); await page.waitForTimeout(300);
+  await page.click('#nextBtn'); await page.waitForTimeout(300); await page.fill('#nxW', 'Mia walks to the window.');
+  await page.click('#nxGo'); await page.waitForTimeout(3000); await finish();
+  const ci = await page.evaluate(() => REEL.clips().findIndex(c => c.kind==='next')); await page.evaluate(i => REEL.go(i), ci); await page.waitForTimeout(300);
+  await page.click('#redoBtn'); await page.waitForTimeout(600);
+  const r0 = await page.evaluate(() => ({an:(document.querySelector('#rdAn .on') || {}).dataset, link:!!document.querySelector('#rdLink')}));
+  ok(r0.an && r0.an.n==='0' && r0.link, 'redo on a carry-on: 🎬 offered, off by default (' + JSON.stringify(r0) + ')');
+  await page.click('#rdAn [data-n="1"]'); await page.waitForTimeout(400);
+  ok(await page.evaluate(() => document.querySelector('#rdW').value==='Mia walks to the window.' && !document.querySelector('#rdLink') && !!document.querySelector('#anSeg')), 'switched on: angle chips, words kept, link row hidden');
+  n0 = graphs().length; await page.click('#rdGo'); await page.waitForTimeout(3500);
+  const t3 = await eng.evaluate(() => { const t = H3.S.takes[0]; return {prompt:t.prompt, imgs:t.imgs}; }), c3 = await page.evaluate(i => { const c = REEL.clips()[i]; return {link:c.link, ref:!!c.ref, n:c.takes.length}; }, ci);
+  ok(graphs().length > n0 && /same moment, in <Ref Image 1>/.test(t3.prompt) && /walks to the window/.test(t3.prompt) && c3.link===false && c3.ref && c3.n===4, 'carry-on redone as a cut, clip unlinked (' + JSON.stringify(c3) + ')');
   await br.close(); srv.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);
 })();
