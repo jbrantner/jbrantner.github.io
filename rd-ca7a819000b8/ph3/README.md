@@ -46,3 +46,9 @@ references named in the request) or make a new one. Copyright (c) 2026 Jordan Br
   type qwen_image with pictures, batched with `BatchImagesNode` into images.image1), system prompts copied unchanged into `qwi-prompts.js`, sampling on
   (temp 1, top_k 20, top_p 0.95, presence 1.5 t2i / 0 i2i), thinking off (on can use up the 4096 tokens). One picture: "Picture 1" becomes "the picture" (no tags).
   Files from Comfy-Org/Qwen-Image-2.1. Licence: Qwen Research (non-commercial). Test: `ph3/tests/t_ph3_qwen.js`.
+- 👤 Load a character (Jordan 2026-12-10): under the pictures (edits, and 📷 Qwen 2.1 new pictures). Lists Reel's characters (this phone's
+  Reel/H3 Deck saves + every PC's userdata `h3reel_chars.json`, where Character Creator's ⬆ Save as a character lands too; deleted ones and
+  places left out). Tapping one adds all its pictures, named on their tiles. Tap any picture to switch it on or off: off ones stay in the list,
+  dimmed, aren't sent and get no number (Picture 1, 2, … count only the ones on; Picture 1 = the first one on). Each model's cap counts only
+  pictures that are on (P-H3 9, H3 Image 16, Qwen 2.1 10); a load that goes over starts the rest switched off. A character's picture goes to
+  ComfyUI as Reel's own copy in that PC's `input/h3deck` (sent there first if the PC hasn't got it). Test: `ph3/tests/t_ph3_chars.js`.
