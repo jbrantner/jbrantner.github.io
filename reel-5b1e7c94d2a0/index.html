@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8">
-<meta name="reel-build" content="2026-12-10-1">
+<meta name="reel-build" content="2026-12-10-2">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#111217">
@@ -1107,7 +1107,11 @@ const lfSides = r => { const o = (r && r.lfirst) || {}, k = Object.keys(o); retu
 // So each send waits for the one before it to be sent (2 min at most, so one stuck send can't hold the rest up). Only the sending waits: the
 // renders themselves still run side by side on the PCs.
 let EQ = Promise.resolve(), SENDPICK = null; // SENDPICK: 🎯 {library id: [picture ids]} for the send being made now (the 🤖 inbox's refs)
-function eOne(fn){ const run = EQ.then(() => fn()); EQ = Promise.race([run.then(() => {}, () => {}), new Promise(ok => setTimeout(ok, 120000))]); return run; }
+// 📤 SENDING = sends not through yet (Jordan 2026-12-10, Main video part 3: she put the phone away while ➕ Next was still sending; the hand-off
+// to the hidden copy on Render was saved mid-send, and when she came back the phone took that copy and reloaded, so the clip and both of its
+// finished options never reached her reel). Putting Reel away waits for the send to finish before handing over (see the phone's visibilitychange)
+let SENDING = 0; const sendDone = () => { SENDING = Math.max(0, SENDING - 1); if(!SENDING && typeof hideLater==='function') setTimeout(hideLater, 1500); }; // (after the send's clip / options are in)
+function eOne(fn){ SENDING++; const run = EQ.then(() => fn()); run.then(sendDone, sendDone); EQ = Promise.race([run.then(() => {}, () => {}), new Promise(ok => setTimeout(ok, 120000))]); return run; }
 async function send(btn, fn, okMsg, L, rr){ const r0 = rr || R(), lf = lfSides(r0), lt = ltOf(r0), at = [cl(L ? L.attrs : r0.attrs), cl(L ? L.fit : r0.fit), cl(r0.art), L && L.scene!=null ? L.scene : r0.scene==null ? 'auto' : r0.scene, cl(L ? L.doff : r0.doff), SENDPICK ? cl(SENDPICK) : {}];
   if(L){ r0.attrs = cl(L.attrs); r0.fit = cl(L.fit); r0.doff = cl(L.doff); if(L.scene!=null) r0.shotScene = L.scene; else delete r0.shotScene; if(slOn(L).length) r0.shotSl = cl(slOn(L)); else delete r0.shotSl; }
   btn.disabled = true; const was = btn.textContent; btn.textContent = 'Sending…'; let r = null;
@@ -2961,7 +2965,7 @@ stampReels(); draw(); boot();
 // from that copy. Back on the phone, the hidden copy saves its copy and stops, and the phone takes that copy over (one reload).
 // In the hidden copy RW is its id; there it checks in every 5 s and stops when told to or after 2 min with nothing to do.
 const RW = window.REEL_WORKER || '', RUNF = '/userdata/h3reel_run.json';
-let RHOLD = false, RUNOK = false, HIDE_AT = 0, RUNSIG = '', RIDLE = 0, RSTOP = false;
+let RHOLD = false, RUNOK = false, HIDE_AT = 0, HIDE_WAIT = false, RUNSIG = '', RIDLE = 0, RSTOP = false;
 // 🧠 (Jordan 2026-12-01: "two brains") Render is the home of the hidden copy; when Render can't be reached the phone hands over to Main instead
 const homeOf = ps => ps.find(x => /render|desktop/i.test((x.name || '') + ' ' + x.url)) || ps[0];
 function runHost(){ if(RW) return location.origin; let ps = []; try{ ps = E.pcs().filter(p => p.on); }catch(e){} const h = homeOf(ps); if(h && h.online!==false) return h.url; const o = ps.find(p => p.online); return ((o || h) || {}).url || ''; }
@@ -3009,8 +3013,8 @@ else if(!LAB){ // the phone
     RUNOK = !!await rpost(u + '/renderdeck/h3run/beat', {who:'phone', want:w, farm:u}); if(RUNOK && w) pushRun('phone');
     for(const o of runPeers()) rpost(o + '/renderdeck/h3run/beat', {who:'phone', want:false, farm:o}); }, 15000); // (🧠 so only one PC opens a hidden copy)
   document.addEventListener('visibilitychange', async () => { if(!READY) return; const u = runHost(); if(!u) return;
-    if(document.hidden){ if(RHOLD) return; const w = reelWork() || clWant(); HIDE_AT = Date.now(); if(!RUNOK || !w) return; holdAll(true); pushRun('phone', true); rpost(u + '/renderdeck/h3run/beat', {who:'phone', want:w, farm:u, away:true}); return; }
-    if(!RHOLD) return;
+    if(document.hidden){ if(RHOLD) return; if(SENDING){ HIDE_WAIT = true; return; } const w = reelWork() || clWant(); HIDE_AT = Date.now(); if(!RUNOK || !w) return; holdAll(true); pushRun('phone', true); rpost(u + '/renderdeck/h3run/beat', {who:'phone', want:w, farm:u, away:true}); return; }
+    HIDE_WAIT = false; if(!RHOLD) return;
     // 🧠 the hidden copy may be on Render or on Main (Main took over while Render was away): each PC's copy is asked to stop, and the newest one taken
     const hosts = [u].concat(runPeers()); let best = null, bestU = '';
     for(const h of hosts){ let st = await rpost(h + '/renderdeck/h3run/beat', {who:'phone', want:h===u, farm:h, back:true}, 6000);
@@ -3020,6 +3024,9 @@ else if(!LAB){ // the phone
       if(j && j.by==='worker' && +j.t > HIDE_AT && j.ls && j.ls[KEY] && (!best || +j.t > +best.t)){ best = j; bestU = h; } }
     if(best){ try{ sessionStorage.setItem('reel_adopt', bestU); }catch(e){} location.reload(); return; }
     holdAll(false); RUNOK = !!await rpost(u + '/renderdeck/h3run/beat', {who:'phone', want:reelWork() || clWant(), farm:u}); }); }
+// (a send was still going when Reel was put away: the hand-off happens once it's through, if Reel is still away; on the hidden copy it's nothing)
+function hideLater(){ if(!HIDE_WAIT || RW || LAB) return; HIDE_WAIT = false; if(!document.hidden || RHOLD || !READY) return; const u = runHost(); if(!u) return;
+  const w = reelWork() || clWant(); HIDE_AT = Date.now(); if(!RUNOK || !w) return; holdAll(true); pushRun('phone', true); rpost(u + '/renderdeck/h3run/beat', {who:'phone', want:w, farm:u, away:true}); }
 if((() => { try{ const a = sessionStorage.getItem('reel_adopted'); sessionStorage.removeItem('reel_adopted'); return a; }catch(e){ return null; } })()) setTimeout(() => toast('🌙 Picked up where Render left off', 5000), 1500);
 // 🤖 Claude inbox (Jordan 2026-12-08: "a way to collaborate with you … you can queue videos and I can see them being rendered as though I did
 // them myself. So you can steer easily without me needing to give you permission every time and I can steer manually"). A Claude chat puts
@@ -3093,7 +3100,8 @@ async function clDo(q){ const op = q.op || 'new', tag = {by:'claude', req:q.id};
   if(op==='upscale') return clUp(q, tag);
   if(op==='views') return clViews(q);
   if(op==='trim') return clTrim(q);
-  if(!['new', 'next', 'more'].includes(op)) throw new Error('op is new, next, more, upscale, views, trim or stop');
+  if(op==='adopt') return clAdopt(q, tag);
+  if(!['new', 'next', 'more'].includes(op)) throw new Error('op is new, next, more, upscale, views, trim, adopt or stop');
   const r = clReel(q, op==='new'); if(!r) throw new Error('No reel called "' + (q.reel || '') + '"' + (op==='new' ? '' : ' (op new makes one)'));
   const cs = r.clips, words = clStr(q.words), n = clamp(Math.round(+q.n || S.n || 2), 1, 4), secs = clamp(+q.secs || 5, 1, 5);
   const who = clWho(q, r), lset = clLookSet(q), btn = document.createElement('button');
@@ -3115,6 +3123,20 @@ async function clDo(q){ const op = q.op || 'new', tag = {by:'claude', req:q.id};
   const nc = clAddClip(r, at, Object.assign({kind, words, who, look:cl(L)}, tag)); addTakes(nc, ids, Object.assign(meta, {look:cl(L)}, tag), words); clFx(q, nc, ids, r);
   if(target && op==='next') target.link = false; save();
   return {state:'sent', reel:r.name, reelId:r.id, clip:r.clips.indexOf(nc) + 1, clipId:nc.id, takes:ids, msg:mk}; }
+// 🧷 adopt (Jordan 2026-12-10: "the most recent video I made with next rendered in Dropbox but not in the reel app … could you restore the new
+// clips in reel?"): finished videos already in the shared output folders go into a reel as the options of a clip, with nothing rendered.
+// {reel, after: clip number it carries on from (a new ➕ clip goes in after it) | clip: number of a clip they become more options of, words,
+//  folders: ['Output_Render/H3Deck/h3_…_abcd', …]}
+async function clAdopt(q, tag){ const r = clReel(q, false); if(!r) throw new Error('No reel called "' + (q.reel || '') + '"'); if(!E || !E.adopt) throw new Error('This engine has no adopt');
+  const cs = r.clips, words = clStr(q.words), fs = [].concat(q.folders || []); if(!fs.length) throw new Error('folders is empty');
+  let c = null, at = 0, meta = {};
+  if(q.clip!=null){ c = cs[+q.clip - 1]; if(!c) throw new Error('No clip ' + q.clip + ' (the reel has ' + cs.length + ')'); }
+  else { const i = q.after!=null ? +q.after - 1 : cs.length - 1, P = cs[i]; if(!P) throw new Error('No clip ' + q.after + ' (the reel has ' + cs.length + ')'); at = i + 1; if(P.pick) meta.after = P.pick; }
+  const x = await E.adopt(fs, words); if(!x || x.err || !(x.ids || []).length) throw new Error((x && x.err) || 'Nothing found');
+  const ids = x.ids.filter(id => !clFind(id)); if(!ids.length) return {state:'done', msg:'already in the reel'};
+  if(!c){ const P = cs[at - 1]; c = clAddClip(r, at, Object.assign({kind:'next', words, who:cl((P && P.who) || []), look:cl(P ? lookOf(P) : {}), link:true}, tag)); }
+  addTakes(c, ids, Object.assign(meta, tag, {found:true}), words || null); if(!c.pick) c.pick = ids[0]; save(); refresh();
+  return {state:'sent', reel:r.name, reelId:r.id, clip:r.clips.indexOf(c) + 1, clipId:c.id, takes:ids, msg:'🧷 ' + ids.length + ' finished video' + (ids.length===1 ? '' : 's') + ' brought in' + (x.errs && x.errs.length ? ' (' + x.errs.join('; ') + ')' : '')}; }
 // ⬆ an upscale of a clip's option in use (or of one option): ⬆ AFKJ Upscale's settings, or ⬆ Upscale's with this request's strength/model/LoRAs.
 // Its sending code works on the open reel, so on the phone it waits until that reel is open (or the phone is put away); the hidden copy on
 // Render opens the reel for the moment it sends
