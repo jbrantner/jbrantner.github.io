@@ -35,3 +35,15 @@ Tap a part to keep or discard it; name + description; ⬆ Save as a character wr
 H3 Deck's engine pick her up from there (Reel looks every minute). Saving again updates the same character. For 2 days the app puts her back
 if Reel wrote its copy over the file before reading her in. ⬇ Kept parts saves the see-through PNGs to the phone.
 Test: `NODE_PATH=$(npm root -g) node cc-4a2d87b53451/tests/t_split.js`
+
+## 📷 Qwen 2.1, realistic sheets (2026-12-09)
+Jordan: "add it as an option in that app for a character turn around… accepts 1 character reference photo". The Model list puts
+📷 Qwen 2.1 (realistic) first under Realistic when a PC has Qwen-Image 2.1 Turbo (the ✨ P-H3 page's files); every visit still starts on Bismuth.
+Picked: the 📷 Reference photo box shows (one photo, kept on the phone in IndexedDB `ref_<id>`, sent to each PC once) and the LoRA box hides.
+Job (as the P-H3 page's, Comfy-Org template image_qwen_image_2_1_turbo_*): `UNETLoader` qwen_image_2.1_turbo_int8_convrot → `QwenImage21Cache` →
+`CFGGuider` CFG 1 ← `TextEncodeQwenImage21` (qwen3vl_8b int8, type qwen_image; the photo as `images.image_1` at ~1 MP + VAE; empty negative);
+euler + Turbo 8-step `ManualSigmas`; `EmptyLatentImage` 1920×1088; `VAEDecode` with the texture-fix VAE when present; saves
+`RenderDeck/charcreator/sheet_qwen`. Prompt = sentences (`qwenPromptOf`): a realistic studio turnaround sheet, the woman/man/character (or
+"the person from the reference picture, with exactly the same face, hair, body and outfit") + her words, three full-body views left to right
+front / side profile / behind, same person, white seamless background, soft even light, no text, real skin and fabric. A photo alone is enough
+(no words needed). No LoRAs or Fix faces on Qwen. Test: `NODE_PATH=$(npm root -g) node cc-4a2d87b53451/tests/t_cc_qwen.js`

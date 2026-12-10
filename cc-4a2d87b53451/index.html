@@ -111,7 +111,13 @@ select{padding:8px}
   <div class="row"><span class="lbl">Who</span><div class="chips" id="subj"></div></div>
   <div class="row"><span class="lbl">Model</span><select id="ckpt" style="flex:1;width:auto;min-width:0"></select></div>
 
-  <div class="box">
+  <div class="box" id="refBox" hidden>
+    <div class="row"><h2 style="flex:1">📷 Reference photo <span class="note">(optional)</span></h2><button id="refAdd" style="min-height:34px;font-size:14px">＋ Pick a photo</button></div>
+    <div id="refPic"></div>
+    <input type="file" id="refFile" accept="image/*" hidden>
+  </div>
+
+  <div class="box" id="loraBox">
     <div class="row"><h2 style="flex:1">LoRAs</h2><button id="addLora" style="min-height:34px;font-size:14px">＋ Add a LoRA</button></div>
     <div id="loras"></div>
   </div>
@@ -160,6 +166,21 @@ const SHEET = 'character sheet, reference sheet, multiple views, turnaround, fro
 const TAIL = 'simple background, white background, flat lighting, same character, consistent outfit';
 const NEG = 'worst quality, low quality, bad quality, lowres, displeasing, very displeasing, old, early, nsfw, bad anatomy, bad hands, extra digits, fewer digits, jpeg artifacts, signature, username, watermark, logo, text, comic, monochrome, greyscale, different outfits, dynamic pose, cropped';
 const SUBJ = [['auto', 'Auto'], ['1girl', 'Girl'], ['1boy', 'Boy'], ['1other', 'Other']];
+// ---------- 📷 Qwen 2.1 (Jordan 2026-12-09: "add it as an option in that app for a character turn around… accepts 1 character reference photo"):
+// Qwen-Image 2.1 Turbo, the realistic model on the ✨ P-H3 page. Sentences, not tags. 16:9 at 2 MP (1920x1088), Turbo 8 steps, CFG 1, euler.
+// One optional reference photo of the character goes in as images.image_1 (about 1 MP). No LoRAs, no Fix faces (both Illustrious-only here).
+const QWEN = '__qwen__', QWEN_FIX = {w:1920, h:1088};
+const QSIGMAS = '1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0';
+const isQwen = it => (it && it.ckpt || CKPT) === QWEN;
+function qwenPromptOf(it){ const subj = subjectOf(it.desc || '', it.subj), d = clean(it.desc);
+  // (with a photo and nothing saying who, "person": the photo shows who it is)
+  const guess = it.ref && (!it.subj || it.subj === 'auto') && !/\b(1girl|girl|woman|female|lady|she|her)\b/i.test(it.desc || '') && subj === '1girl';
+  const who = guess ? 'person' : subj === '1boy' ? 'man' : subj === '1other' ? 'character' : 'woman';
+  const looks = it.ref ? 'the ' + who + ' from the reference picture, with exactly the same face, hair, body and outfit as in that picture' + (d ? ', ' + d : '') : 'a ' + who + (d ? ': ' + d : '');
+  return 'A realistic character turnaround reference sheet, photographed in a studio. One wide picture shows ' + looks + ', three times side by side, full body from head to toe, '
+    + 'standing straight in a relaxed neutral pose with arms slightly away from the body: on the left seen from the front facing the camera, in the middle seen from the side in profile, '
+    + 'on the right seen from behind. All three views are the same person with an identical face, hairstyle, body and outfit. Plain seamless white studio background, soft even lighting, '
+    + 'no props, no text or labels. A real photograph with natural skin texture, real fabric detail and sharp focus.'; }
 // who she described: her pick, else guessed from her words (a girl unless the words say a man/boy)
 function subjectOf(desc, pick){ if(pick && pick !== 'auto') return pick; const d = ' ' + String(desc).toLowerCase() + ' ';
   if(/\b1girl\b|\b(girl|woman|female|lady|she|her|princess|queen|maid|witch|nun|mother|sister|daughter|goddess|actress)\b/.test(d)) return '1girl';
@@ -188,7 +209,7 @@ const NOT_STILL_LORA = /minimax|h3|pika|wan|ltx|qwen|moss|flux|hunyuan|lightning
 async function getJson(u){ const r = await fetch(u, {cache:'no-store'}); if(!r.ok) throw new Error(r.status); return r.json(); }
 async function kitOf(url){
   const [ck, lo] = await Promise.all([getJson(url + '/models/checkpoints'), getJson(url + '/models/loras').catch(() => [])]);
-  const oi = {}; await Promise.all(['FaceDetailer', 'UltralyticsDetectorProvider', 'SAMLoader', ...SPLIT_NODES].map(async c => { try{ oi[c] = (await getJson(url + '/object_info/' + c))[c] || null; }catch(e){ oi[c] = null; } }));
+  const oi = {}; await Promise.all(['FaceDetailer', 'UltralyticsDetectorProvider', 'SAMLoader', ...SPLIT_NODES, ...QWEN_NODES].map(async c => { try{ oi[c] = (await getJson(url + '/object_info/' + c))[c] || null; }catch(e){ oi[c] = null; } }));
   // Fix faces' two files as this PC names them (as Render Deck's faceFiles): no face model = Fix faces is skipped, not a failed render
   let face = null;
   if(oi.FaceDetailer && oi.UltralyticsDetectorProvider){ const dl = comboIn(oi.UltralyticsDetectorProvider, 'model_name'), sl = comboIn(oi.SAMLoader, 'model_name');
@@ -198,13 +219,21 @@ async function kitOf(url){
   const ckl = Array.isArray(ck) ? ck : [], sam3 = ckl.find(n => /sam3/i.test(base(n))) || '', bgs = comboIn(oi.LoadBackgroundRemovalModel, 'bg_removal_name').filter(n => /birefnet/i.test(base(n)));
   const split = {sam3, bg:bgs.find(n => /general/i.test(base(n))) || bgs[0] || '', oi:{SAM3_Detect:oi.SAM3_Detect}};
   split.lacks = [!sam3 && 'SAM 3.1 (sam3.1_multiplex_fp16 in models/checkpoints)', !oi.SAM3_Detect && 'the SAM3_Detect node', !split.bg && 'BiRefNet (the background remover)', !(oi.RemoveBackground && oi.MaskToImage && oi.PreviewImage) && 'the RemoveBackground / MaskToImage nodes (update ComfyUI)'].filter(Boolean);
-  return {on:true, ckpts:ckl, loras:Array.isArray(lo) ? lo : [], face, split}; }
+  // 📷 Qwen 2.1's files as this PC names them (as the ✨ P-H3 page): Turbo model, Qwen3-VL 8B encoder, its VAE (+ texture-fix VAE)
+  const un = comboIn(oi.UNETLoader, 'unet_name'), cl = comboIn(oi.CLIPLoader, 'clip_name'), va = comboIn(oi.VAELoader, 'vae_name'), pk = (l, re, pref) => { const m = l.filter(x => re.test(x.replace(/\\/g, '/'))); return m.find(x => (pref || /^$/).test(x)) || m[0] || ''; };
+  const qwen = {ok:!!(oi.TextEncodeQwenImage21 && oi.QwenImage21Cache && oi.CFGGuider && oi.ManualSigmas && oi.SamplerCustomAdvanced), scale:!!oi.ImageScaleToTotalPixels,
+    unet:pk(un, /qwen_image_2\.1_turbo[^/]*\.safetensors$/i, /int8/i), te:pk(cl, /qwen3vl_8b/i, /int8/i), vae:pk(va, /(^|\/)qwen_image_2\.1_vae/i), tfix:pk(va, /texture_fix_vae_for_qwen_image_2\.1/i)};
+  qwen.lacks = [!qwen.ok && 'the Qwen-Image 2.1 nodes (update ComfyUI)', !qwen.unet && 'Qwen-Image 2.1 Turbo', !qwen.te && 'its Qwen3-VL 8B text encoder', !qwen.vae && 'its VAE'].filter(Boolean);
+  return {on:true, ckpts:ckl, loras:Array.isArray(lo) ? lo : [], face, split, qwen}; }
+const QWEN_NODES = ['UNETLoader', 'CLIPLoader', 'VAELoader', 'TextEncodeQwenImage21', 'QwenImage21Cache', 'CFGGuider', 'ManualSigmas', 'SamplerCustomAdvanced', 'ImageScaleToTotalPixels'];
+const hasQwen = k => !!(k && k.on && k.qwen && !k.qwen.lacks.length);
 async function scan(){ await Promise.all(pcList().map(async p => { try{ KIT[p.url] = await kitOf(p.url); }catch(e){ KIT[p.url] = {on:false}; } })); drawPcs(); drawCkpts(); drawLoras(); }
 const onPcs = () => pcList().filter(p => KIT[p.url] && KIT[p.url].on);
 // the LoRA file as this PC names it (it may sit in a subfolder)
 const loraOn = (k, file) => (k.loras || []).find(n => n === file) || (k.loras || []).find(n => base(n).toLowerCase() === base(file).toLowerCase()) || '';
 const ckptOn = (k, file) => (k.ckpts || []).find(n => n === file) || (k.ckpts || []).find(n => base(n) === base(file)) || '';
 function lacks(url, it){ const k = KIT[url]; if(!k || !k.on) return ['is off'];
+  if(isQwen(it)) return k.qwen ? k.qwen.lacks : ['Qwen-Image 2.1'];
   return [!ckptOn(k, it.ckpt) && base(it.ckpt).replace(/\.safetensors$/i, ''), ...it.loras.filter(l => l.on && !loraOn(k, l.file)).map(l => base(l.file).replace(/\.safetensors$/i, ''))].filter(Boolean); }
 const readyFor = it => onPcs().filter(p => !lacks(p.url, it).length);
 function drawPcs(){ $('#pcs').innerHTML = pcList().map(p => { const k = KIT[p.url]; return `<span class="${k && k.on ? (k.face ? 'on' : 'half') : ''}" title="${k && k.on && !k.face ? 'Fix faces is missing its face model here' : ''}">${esc(p.name)}</span>`; }).join(''); }
@@ -239,6 +268,26 @@ function graphOf(it, k){
   const sv = add('SaveImage', {filename_prefix:'RenderDeck/charcreator/sheet', images:out}, 'Save');
   return {g, sv, faces:!!k.face}; }
 
+// 📷 Qwen 2.1's job, as Comfy-Org's template image_qwen_image_2_1_turbo_t2i / _image_edit (the same graph as the ✨ P-H3 page's)
+function qwenGraphOf(it, k, ref){
+  const g = {}; let n = 0; const add = (cls, inputs, title) => { const id = String(++n); g[id] = {class_type:cls, inputs, _meta:{title:title || cls}}; return id; };
+  const model = [add('QwenImage21Cache', {model:[add('UNETLoader', {unet_name:k.qwen.unet, weight_dtype:'default'}, 'Model'), 0], device:'auto', dtype:'default'}, 'Model cache'), 0];
+  const clip = [add('CLIPLoader', {clip_name:k.qwen.te, type:'qwen_image', device:'default'}, 'Text encoder'), 0], vae = [add('VAELoader', {vae_name:k.qwen.vae}, 'VAE'), 0];
+  const ci = {clip, prompt:qwenPromptOf(it), negative_prompt:'', resolution:0};
+  if(ref){ let im = [add('LoadImage', {image:ref}, 'Reference photo'), 0]; if(k.qwen.scale) im = [add('ImageScaleToTotalPixels', {image:im, upscale_method:'lanczos', megapixels:1, resolution_steps:32}, 'Reference size'), 0];
+    ci.vae = vae; ci['images.image_1'] = im; }
+  const enc = add('TextEncodeQwenImage21', ci, 'Prompt');
+  const s = add('SamplerCustomAdvanced', {noise:[add('RandomNoise', {noise_seed:it.seed}, 'Seed'), 0], guider:[add('CFGGuider', {model, positive:[enc, 0], negative:[enc, 1], cfg:1}, 'Guider'), 0],
+    sampler:[add('KSamplerSelect', {sampler_name:'euler'}, 'Sampler'), 0], sigmas:[add('ManualSigmas', {sigmas:QSIGMAS}, 'Steps'), 0],
+    latent_image:[add('EmptyLatentImage', {width:QWEN_FIX.w, height:QWEN_FIX.h, batch_size:1}, 'Blank canvas'), 0]}, 'Painting');
+  const out = [add('VAEDecode', {samples:[s, 0], vae:k.qwen.tfix ? [add('VAELoader', {vae_name:k.qwen.tfix}, 'Texture-fix VAE'), 0] : vae}, 'Decode'), 0];
+  const sv = add('SaveImage', {filename_prefix:'RenderDeck/charcreator/sheet_qwen', images:out}, 'Save');
+  return {g, sv, faces:true}; }
+// the reference photo goes up to each PC once (its name there is kept on the photo)
+async function upRef(url, R){ if(!R) return ''; if(R.up && R.up[url]) return R.up[url]; const b = await IDB.get('ref_' + R.id); if(!b) throw new Error('This phone lost the reference photo. Pick it again.');
+  const fd = new FormData(); fd.append('image', b, 'cc_ref_' + R.id + '.jpg'); fd.append('overwrite', 'true');
+  const r = await fetch(url + '/upload/image', {method:'POST', body:fd}); if(!r.ok) throw new Error('Sending the reference photo to ' + pcName(url) + ' failed (' + r.status + ').');
+  const j = await r.json(); (R.up = R.up || {})[url] = (j.subfolder ? j.subfolder + '/' : '') + j.name; return R.up[url]; }
 async function send(url, g){ const r = await fetch(url + '/prompt', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({prompt:g, client_id:CID})}), j = await r.json().catch(() => ({}));
   if(!r.ok || !j.prompt_id) throw new Error(pcName(url) + ' turned it down: ' + JSON.stringify(j.node_errors && Object.keys(j.node_errors).length ? j.node_errors : j.error || j).slice(0, 300)); return j.prompt_id; }
 
@@ -275,7 +324,7 @@ async function picUrl(J){ if(URLS[J.id]) return URLS[J.id]; const b = await IDB.
   return ''; }
 
 // ---------- the Library also lives on each PC (user file), so another phone or a cleared phone gets it back
-const libRec = J => ({id:J.id, desc:J.desc, subj:J.subj, ckpt:J.ckpt, loras:J.loras, seed:J.seed, pc:J.pc, file:J.file, sub:J.sub, t:J.t, state:'done'});
+const libRec = J => ({id:J.id, desc:J.desc, subj:J.subj, ckpt:J.ckpt, ref:J.ref ? {id:J.ref.id, w:J.ref.w, h:J.ref.h} : undefined, loras:J.loras, seed:J.seed, pc:J.pc, file:J.file, sub:J.sub, t:J.t, state:'done'});
 let PUSH = null;
 function pushLib(){ clearTimeout(PUSH); PUSH = setTimeout(async () => { const body = JSON.stringify({items:S.items.filter(J => J.state === 'done').map(libRec), gone:S.gone.slice(-500)});
   await Promise.all(onPcs().map(p => fetch(p.url + '/userdata/' + LIBFILE + '?overwrite=true', {method:'POST', body}).catch(() => 0))); }, 600); }
@@ -288,17 +337,18 @@ async function pullLib(){ let n = 0; await Promise.all(onPcs().map(async p => { 
 let RR = 0;
 async function create(){
   MSG = ''; const desc = $('#desc').value.trim(); S.desc = desc;
-  if(!desc) return say('Describe your character first.');
+  if(!desc && !(CKPT === QWEN && S.ref)) return say('Describe your character first' + (CKPT === QWEN ? ', or pick a reference photo.' : '.'));
   if(!onPcs().length){ await scan(); if(!onPcs().length) return say("Your PCs can't be reached right now. Is Tailscale on, with ComfyUI running?"); }
   if(!CKPT) return say('No Illustrious model found on the PCs that are on.');
-  const spec = {desc, subj:S.subj, ckpt:CKPT, loras:S.loras.filter(l => l.on).map(l => ({file:l.file, words:l.words, str:l.str, on:true}))};
+  const Q = CKPT === QWEN, spec = {desc, subj:S.subj, ckpt:CKPT, loras:Q ? [] : S.loras.filter(l => l.on).map(l => ({file:l.file, words:l.words, str:l.str, on:true}))};
+  if(Q && S.ref) spec.ref = {id:S.ref.id, w:S.ref.w, h:S.ref.h, thumb:S.ref.thumb};
   const ready = readyFor(spec);
   if(!ready.length){ const p = onPcs()[0]; return say(pcName(p.url) + ' is missing ' + lacks(p.url, spec).join(', ') + '. Pick another model, or take that LoRA out.'); }
   const made = [];
   for(let i = 0; i < S.count; i++){ const url = ready[(RR++) % ready.length].url, J = Object.assign({id:uid('c'), state:'send', seed:Math.floor(Math.random() * 1e15), pc:url, t:Date.now() + i}, JSON.parse(JSON.stringify(spec)));
     S.items.unshift(J); made.push(J); }
   S.sel = made[0].id; keep(); draw(); window.scrollTo({top:0, behavior:'smooth'});
-  for(const J of made){ try{ const G = graphOf(J, KIT[J.pc]); J.sv = G.sv; J.titles = Object.fromEntries(Object.entries(G.g).map(([id, n]) => [id, n._meta.title]));
+  for(const J of made){ try{ const G = isQwen(J) ? qwenGraphOf(J, KIT[J.pc], J.ref ? await upRef(J.pc, S.ref && S.ref.id === J.ref.id ? S.ref : J.ref) : '') : graphOf(J, KIT[J.pc]); J.sv = G.sv; J.titles = Object.fromEntries(Object.entries(G.g).map(([id, n]) => [id, n._meta.title]));
       if(!G.faces) toast('Fix faces was skipped on ' + pcName(J.pc) + ': its face model is missing.', 5000);
       listen(J.pc); J.pid = await send(J.pc, G.g); J.state = 'wait'; J.at = 'Sent to ' + pcName(J.pc); keep(); watch(J); }
     catch(e){ J.state = 'fail'; J.err = e.message; keep(); } draw(); }
@@ -323,10 +373,16 @@ async function drawLib(){ const box = $('#lib'), L = S.items;
   $('#libEmpty').hidden = !!L.length; $('#libn').textContent = L.length ? ((n => n + (n === 1 ? ' sheet' : ' sheets'))(L.filter(J => J.state === 'done').length)) : '';
   box.innerHTML = L.map(J => `<button class="card ${J.state === 'done' ? '' : J.state === 'fail' ? 'fail' : 'wait'}${J.id === S.sel ? ' on' : ''}" data-id="${J.id}">${J.state === 'done' ? '<img alt="">' : J.state === 'fail' ? '<span class="st">✕ failed</span>' : '<span class="st">' + esc(J.at || 'Making…') + '</span><span class="bar" style="width:' + Math.round((J.pct || 0) * 100) + '%"></span>'}</button>`).join('');
   for(const J of L.filter(J => J.state === 'done')){ const u = await picUrl(J), im = box.querySelector(`.card[data-id="${J.id}"] img`); if(im && u) im.src = u; } }
-function drawCkpts(){ const l = allCkpts(), s = $('#ckpt');
-  if(!CKPT || !l.includes(CKPT)) CKPT = l.find(n => /bismuth/i.test(base(n))) || l[0] || '';
-  s.innerHTML = l.length ? l.map(n => `<option value="${esc(n)}"${n === CKPT ? ' selected' : ''}>${esc(base(n).replace(/\.safetensors$/i, ''))}</option>`).join('')
-    : `<option value="">${Object.keys(KIT).length ? 'No Illustrious models found on the PCs that are on' : 'Looking at the PCs…'}</option>`; }
+function drawCkpts(){ const l = allCkpts(), s = $('#ckpt'), q = onPcs().some(p => hasQwen(KIT[p.url]));
+  if(!CKPT || (CKPT === QWEN ? !q : !l.includes(CKPT))) CKPT = l.find(n => /bismuth/i.test(base(n))) || l[0] || (q ? QWEN : '');
+  s.innerHTML = (q ? `<optgroup label="Realistic"><option value="${QWEN}"${CKPT === QWEN ? ' selected' : ''}>📷 Qwen 2.1 (realistic)</option></optgroup>` : '')
+    + (l.length ? (q ? '<optgroup label="Illustrious (anime)">' : '') + l.map(n => `<option value="${esc(n)}"${n === CKPT ? ' selected' : ''}>${esc(base(n).replace(/\.safetensors$/i, ''))}</option>`).join('') + (q ? '</optgroup>' : '')
+    : q ? '' : `<option value="">${Object.keys(KIT).length ? 'No Illustrious models found on the PCs that are on' : 'Looking at the PCs…'}</option>`);
+  drawModelBits(); }
+// Qwen shows the reference photo box and hides the LoRAs (they're Illustrious ones)
+function drawModelBits(){ const Q = CKPT === QWEN; $('#refBox').hidden = !Q; $('#loraBox').hidden = Q; drawRef(); drawFixed(); }
+function drawRef(){ $('#refPic').innerHTML = S.ref ? `<div class="row"><img src="${esc(S.ref.thumb)}" alt="Reference photo" style="height:96px;border-radius:8px;border:1px solid var(--line)"><span class="note" style="flex:1">Their face, hair, body and outfit are copied into all three views. Your words can add or change things.</span><button class="x" id="refDel" title="Take it out">✕</button></div>`
+    : '<p class="note">One photo of the character (any angle). Leave it empty to make someone new from your words.</p>'; $('#refAdd').textContent = S.ref ? '↺ Change' : '＋ Pick a photo'; }
 function drawLoras(){ const have = new Set(allLoras().map(n => base(n).toLowerCase())), known = onPcs().length > 0;
   $('#loras').innerHTML = S.loras.length ? S.loras.map((l, i) => { const miss = known && !have.has(base(l.file).toLowerCase());
     return `<div class="lora${l.on ? '' : ' off'}" data-i="${i}"><div class="nm${miss ? ' miss' : ''}" title="${esc(l.file)}">${esc(base(l.file).replace(/\.safetensors$/i, ''))}${miss ? ' (not on your PCs)' : ''}</div><button class="x" data-l="del" title="Take it out">✕</button>
@@ -341,6 +397,7 @@ function draw(){ const m = $('#msg'); m.hidden = !MSG; m.textContent = MSG;
   $('#count').innerHTML = [1, 2, 4].map(c => `<button aria-pressed="${S.count === c}" data-c="${c}">${c}×</button>`).join('');
   drawFixed(); drawView(); drawLib(); }
 function drawFixed(){ const who = subjectOf($('#desc').value, S.subj);
+  if(CKPT === QWEN){ $('#fixed').textContent = 'Qwen 2.1: realistic photo sheet, 16:9 (1920×1088), 8 steps, white background, front/side/back views' + (S.ref ? ', copying your reference photo.' : '.') + (S.subj === 'auto' && $('#desc').value.trim() ? ' Auto reads it as a ' + (who === '1boy' ? 'man' : who === '1other' ? 'character' : 'woman') + '.' : ''); return; }
   $('#fixed').textContent = 'Always: 16:9 (1344×768), 28 steps, Finishing pass, Fix faces, white background, front/side/back views.' + (S.subj === 'auto' && $('#desc').value.trim() ? ' Auto reads it as ' + who + '.' : ''); }
 
 // ---------- events
@@ -348,7 +405,18 @@ $('#desc').value = S.desc;
 $('#desc').addEventListener('input', () => { S.desc = $('#desc').value; keep(); drawFixed(); });
 $('#subj').addEventListener('click', e => { const b = e.target.closest('[data-s]'); if(!b) return; S.subj = b.dataset.s; keep(); draw(); });
 $('#count').addEventListener('click', e => { const b = e.target.closest('[data-c]'); if(!b) return; S.count = +b.dataset.c; keep(); draw(); });
-$('#ckpt').addEventListener('change', e => { CKPT = e.target.value; });
+$('#ckpt').addEventListener('change', e => { CKPT = e.target.value; drawModelBits(); });
+$('#refAdd').addEventListener('click', () => $('#refFile').click());
+$('#refPic').addEventListener('click', e => { if(!e.target.closest('#refDel')) return; if(S.ref) IDB.del('ref_' + S.ref.id); S.ref = null; keep(); drawRef(); drawFixed(); });
+$('#refFile').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if(!f) return;
+  try{ const r = await shrinkRef(f), id = uid('r'); await IDB.put('ref_' + id, r.blob); S.ref = {id, w:r.w, h:r.h, thumb:r.thumb}; keep(); drawRef(); drawFixed(); }catch(x){ toast(x.message || "Couldn't read that photo"); } });
+// the photo is shrunk on the phone to about 2 MP (Qwen reads it at about 1 MP) and kept as a JPEG
+function shrinkRef(file){ return new Promise((ok, no) => { const u = URL.createObjectURL(file), im = new Image();
+  im.onload = () => { const k = Math.min(1, Math.sqrt(2097152 / (im.naturalWidth * im.naturalHeight))), w = Math.round(im.naturalWidth * k), h = Math.round(im.naturalHeight * k);
+    const c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').drawImage(im, 0, 0, w, h); URL.revokeObjectURL(u);
+    const t = document.createElement('canvas'), z = 240 / Math.max(w, h); t.width = Math.round(w * z); t.height = Math.round(h * z); t.getContext('2d').drawImage(c, 0, 0, t.width, t.height);
+    c.toBlob(b => b ? ok({blob:b, w, h, thumb:t.toDataURL('image/jpeg', 0.8)}) : no(new Error("Couldn't read that photo.")), 'image/jpeg', 0.92); };
+  im.onerror = () => { URL.revokeObjectURL(u); no(new Error("Couldn't open that photo.")); }; im.src = u; }); }
 $('#go').addEventListener('click', create);
 $('#lib').addEventListener('click', e => { const c = e.target.closest('.card'); if(!c) return; S.sel = c.dataset.id; keep(); draw(); window.scrollTo({top:0, behavior:'smooth'}); });
 $('#loras').addEventListener('input', e => { const r = e.target.closest('.lora'); if(!r) return; const l = S.loras[+r.dataset.i], k = e.target.dataset.l;
@@ -368,7 +436,7 @@ $('#vtools').addEventListener('click', async e => { const b = e.target.closest('
   if(v === 'save') saveIt(J);
   if(v === 'split') splitSheet(J);
   if(v === 'words'){ $('#desc').value = S.desc = J.desc; S.subj = J.subj || 'auto'; keep(); draw(); $('#desc').focus(); toast('Description is back in the box'); }
-  if(v === 'again'){ $('#desc').value = S.desc = J.desc; S.subj = J.subj || 'auto'; if(allCkpts().includes(J.ckpt)) CKPT = J.ckpt; drawCkpts(); create(); }
+  if(v === 'again'){ $('#desc').value = S.desc = J.desc; S.subj = J.subj || 'auto'; if(allCkpts().includes(J.ckpt) || (J.ckpt === QWEN && onPcs().some(p => hasQwen(KIT[p.url])))) CKPT = J.ckpt; drawCkpts(); create(); }
   if(v === 'del'){ S.items = S.items.filter(x => x.id !== J.id); S.gone.push(J.id); IDB.del('pic_' + J.id); S.sel = (S.items.find(x => x.state === 'done') || S.items[0] || {}).id || null; keep(); pushLib(); draw(); toast('Taken out of the Library (the PC keeps its copy)'); } });
 // tap the viewport = full screen (Jordan 2026-12-02)
 $('#view').addEventListener('click', async () => { const J = sel(); if(!J || J.state !== 'done') return; const u = await picUrl(J); if(!u) return; $('#fullImg').src = u; $('#full').classList.remove('zoom'); $('#full').hidden = false; });
