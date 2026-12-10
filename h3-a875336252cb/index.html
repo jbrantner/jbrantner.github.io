@@ -6701,6 +6701,27 @@ async function findLost(list){ const want = {}; (list || []).forEach(x => { if(x
     if(!deckTake(t.id)){ S.takes.push(t); n++; } }
   if(n){ S.takes.sort((a, b) => (b.t || 0) - (a.t || 0)); save(); try{ drawTakes(); }catch(e){} }
   return n; }
+// 🧷 (Reel, Jordan 2026-12-10: "the most recent video I made with next rendered in Dropbox but not in the reel app") finished videos a PC
+// made that never reached a clip: dirs = their folders in the shared output ('Output_Render/H3Deck/h3_<UTC yyyymmddHHMM>_<4 letters>').
+// A take already on the list (e.g. marked "not sent" when the phone was put away mid-send, though ComfyUI had it) gets its video and is done;
+// one not on the list is made from the folder, its id worked out the way findLost does (uid = 't' + the time it was made + 4 letters)
+async function adoptDirs(dirs, words){ const ons = S.pcs.filter(p => pcOf(p.url).online), ids = [], errs = []; if(!ons.length) return {err:'No PC can be reached'};
+  for(const d0 of [].concat(dirs || [])){ const d = String(d0 || '').replace(/\\/g, '/').replace(/\/+$/, ''), m = /^(Output_[A-Za-z0-9_]+)\/H3Deck\/(h3_(\d{12})_([A-Za-z0-9]{4}))$/.exec(d);
+    if(!m){ errs.push(d0 + ': not an Output_*/H3Deck/h3_… folder'); continue; } const name = m[2], fn = 'piece_01_00001_.mp4', file = {filename:fn, subfolder:d, type:'output'};
+    let pc = ''; const own = /Render/i.test(m[1]) ? 'Render' : /Main/i.test(m[1]) ? 'Main' : '';
+    for(const p of ons.slice().sort((a, b) => (pcName(b.url)===own) - (pcName(a.url)===own))){ try{ const q = await fetch(p.url + '/view?filename=' + fn + '&subfolder=' + encodeURIComponent(d) + '&type=output', {method:'HEAD', cache:'no-store'}); if(q.ok){ pc = p.url; break; } }catch(e){} }
+    if(!pc){ errs.push(name + ': no finished video there'); continue; }
+    let w = 864, hgt = 480, F = 121; try{ const v = await vidMeta(viewUrl(pc, file)); if(v){ w = v.w || w; hgt = v.h || hgt; if(v.dur) F = Math.max(1, Math.round(v.dur * FPS)); } }catch(e){}
+    const mine = pcName(pc)===own ? pc : (S.pcs.find(p => pcName(p.url)===own) || {}).url || pc;
+    let t = S.takes.find(x => x.name===name);
+    if(t){ const p0 = (t.pieces || [])[0] || {}; t.pieces = [Object.assign(p0, {start:0, gen:F, deliv:F, state:'done', err:'', file})]; Object.assign(t, {state:'done', pc:mine, final:null, joinPid:null, w, h:hgt, seconds:F / FPS, t1:Date.now(), found:true}); ids.push(t.id); continue; }
+    const y = m[3], ms = Date.UTC(+y.slice(0, 4), +y.slice(4, 6) - 1, +y.slice(6, 8), +y.slice(8, 10), +y.slice(10, 12)), id = 't' + ms.toString(36) + m[4];
+    t = {}; try{ t = JSON.parse(JSON.stringify(snapshot0())); }catch(e){} const wd = String(words || '');
+    Object.assign(t, {id, t:ms, name, dir:'H3Deck/' + name, pc:mine, state:'done', w, h:hgt, seconds:F / FPS, prompt:wd, found:true, reviewed:true, redo:null, lead:null, cont:null, contFile:null, up:null, upImgs:[], final:null, sm:null, smoothed:null, fl:false, first:null, carry:null, combo:null, k4:null,
+      pieces:[{start:0, gen:F, deliv:F, ctx:0, prompt:wd, state:'done', pid:'', file}]});
+    S.takes.push(t); ids.push(id); }
+  if(ids.length){ S.takes.sort((a, b) => (b.t || 0) - (a.t || 0)); save(); try{ drawTakes(); }catch(e){} }
+  return ids.length ? {ids, errs} : {err:errs.join('; ') || 'Nothing found'}; }
 function deckTake(id){ let t = id && S.takes.find(x => x.id===id); if(t || !id) return t;
   try{ const k = (JSON.parse(localStorage.getItem('h3edit') || '{}').keep || {})[id]; if(k && !k.recovered){ t = JSON.parse(JSON.stringify(k)); S.takes.push(t); save(); drawTakes(); return t; } if(k) return k; }catch(e){} return null; }
 const takeFile = t => t && (t.final || ((t.pieces || []).length===1 && (!t.cont || ownCarry(t)) ? t.pieces[0].file : null));
@@ -7629,7 +7650,7 @@ if(ENGINE){
     picUrl:id => mediaUrl(id),
     picFile:id => { for(const [k, v] of Object.entries(S.up || {})) if(k.split('|')[0]===id) return v; return ''; }, // 🎯 where a picture is in the PCs' input folder (h3deck/h3deck_<id>.png), for the hub's thumbnails
     // a take's state for the Reel: where its video is, how long, how far along
-    findLost,
+    findLost, adopt:adoptDirs,
     // 🌙 (Reel's hand-over to Render) anything still to follow; hold = stop following the takes (another copy has them)
     work:() => { try{ return runWork(); }catch(e){ return false; } }, hold:v => { HOLD = !!v; if(!v) tickSoon(0); },
     info:id => { const t = deckTake(id); if(!t) return {state:'gone'}; const fl = takeFile(t);
