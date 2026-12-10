@@ -16,7 +16,7 @@ let fail = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); i
     CLIPLoader:{input:{required:{clip_name:[['qwen3vl.safetensors', 'p-h3-image_text_encoder_int8_convrot.safetensors', 'p-h3-image_prompt_upsampler_w4a8.safetensors', 'qwen3vl_32b_minimax_h3_nvfp4_awq.safetensors', 'qwen3.5_9b_w4a8_gptq.safetensors']]}}},
     VAELoader:{input:{required:{vae_name:[['p-h3-image_vae_int8_convrot.safetensors'].concat(have.ivae ? ['minimax_h3_image_vae_fp16.safetensors'] : [])]}}}});
   const pe = fs.readFileSync(path.join(__dirname, '..', 'h3i-prompts.js'), 'utf8');
-  await page.route('https://app.test/**', r => /h3i-prompts\.js$/.test(r.request().url()) ? r.fulfill({contentType:'text/javascript', body:pe}) : r.fulfill({contentType:'text/html', body:html}));
+  await page.route('https://app.test/**', r => /h3i-prompts\.js$/.test(r.request().url()) ? r.fulfill({contentType:'text/javascript', body:pe}) : /qwi-prompts\.js$/.test(r.request().url()) ? r.fulfill({contentType:'text/javascript', body:require('fs').readFileSync(require('path').join(__dirname, '..', 'qwi-prompts.js'), 'utf8')}) : r.fulfill({contentType:'text/html', body:html}));
   await page.route(/fonts\.googleapis|rdh3-fresh|icon-tape/, r => r.fulfill({status:200, body:''}));
   let mainOn = false, hosts = [];
   const handler = async r => { const u = new URL(r.request().url()); if(/jordo-main/.test(u.host) && !mainOn) return r.abort();

@@ -33,7 +33,7 @@ let fail = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); i
     if(u.pathname==='/queue') return r.fulfill({contentType:'application/json', body:JSON.stringify({queue_running:q.run.map(x => [0, x]), queue_pending:q.pend.map(x => [0, x])})});
     if(u.pathname==='/view') return r.fulfill({contentType:'image/png', body:PNG});
     r.fulfill({status:404, body:''}); };
-  await page.route('https://app.test/**', r => /h3i-prompts\.js$/.test(r.request().url()) ? r.fulfill({contentType:'text/javascript', body:pe}) : r.fulfill({contentType:'text/html', body:html}));
+  await page.route('https://app.test/**', r => /h3i-prompts\.js$/.test(r.request().url()) ? r.fulfill({contentType:'text/javascript', body:pe}) : /qwi-prompts\.js$/.test(r.request().url()) ? r.fulfill({contentType:'text/javascript', body:require('fs').readFileSync(require('path').join(__dirname, '..', 'qwi-prompts.js'), 'utf8')}) : r.fulfill({contentType:'text/html', body:html}));
   await page.route(/fonts\.googleapis|rdh3-fresh|icon-tape/, r => r.fulfill({status:200, body:''}));
   await page.route('https://jordo-desktop.tailadee9a.ts.net/**', handler); await page.route('https://jordo-main.tailadee9a.ts.net/**', handler);
   await page.addInitScript(() => { window.PH3_POLL = 50; window.PH3_MOVE = 300; });
