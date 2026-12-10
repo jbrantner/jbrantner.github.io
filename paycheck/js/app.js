@@ -111,9 +111,9 @@ function heroCard() {
   if (state.bank == null) return `<div class="vl-hero pp-panel mh-have"><div class="mh-cu"><span class="vl-k">What's in your bank?</span><span class="vl-sub">Check your bank app and type what you see. This tab takes out the bills still coming before payday.</span></div><div class="pc-row"><button class="big" data-act="bank">Type my bank balance</button></div></div>`;
   const Z = money(), ago = state.bankAt ? Math.floor((Date.now() - new Date(state.bankAt)) / 36e5) : 0;
   const agoTxt = ago < 1 ? 'just now' : ago < 24 ? `${ago} hour${ago === 1 ? '' : 's'} ago` : `${Math.floor(ago / 24)} day${ago < 48 ? '' : 's'} ago`;
-  const fill = state.bank > 0 ? Math.min(1, Z.left / state.bank) : 0;
-  return `<div class="vl-hero pp-panel mh-have"><div class="mh-cu"><span class="vl-k">Left until payday <small>${wkTxt(Z.P.end)}</small></span>`
-    + `<span class="vl-total num">${mSplit(Z.left)}</span><span class="mh-bar" aria-hidden="true"><i style="width:${(fill * 100).toFixed(1)}%"></i></span>`
+  const fill = Z.left > 0 ? Math.min(1, Z.free / Z.left) : 0; // share of what's left that isn't sorted yet
+  return `<div class="vl-hero pp-panel mh-have"><div class="mh-cu"><span class="vl-k">Free to spend until payday <small>${wkTxt(Z.P.end)}</small></span>`
+    + `<span class="vl-total num">${mSplit(Z.free)}</span><span class="mh-bar" aria-hidden="true"><i style="width:${(fill * 100).toFixed(1)}%"></i></span>`
     + `<div class="pc-mini pc-mini2"><div>In your bank<b class="num">${m(state.bank)}</b></div><div>Bills still coming<b class="num">${m(Z.comingAmt)}</b></div></div>`
     + (Z.short ? `<span class="pc-old">Bills still coming need ${m(Z.short)} more than your bank has. Nothing here is safe to spend yet.</span>` : '')
     + (Z.P.early ? `<span class="pc-since">Your ${dayTxt(Z.P.payday)} paycheck is in, so this runs to ${dayTxt(Z.P.end)}.</span>` : '')
