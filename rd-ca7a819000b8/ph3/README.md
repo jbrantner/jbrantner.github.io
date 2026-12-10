@@ -36,3 +36,11 @@ references named in the request) or make a new one. Copyright (c) 2026 Jordan Br
   texts (`h3i-prompts.js`, copied unchanged) → `TextGenerateV2` (qwen3.5_9b_w4a8_gptq, thinking on, 8192) → `JsonExtractString` expanded_caption.
   Sizes 4 / 8 / 16 MP (it falls apart under ~4 MP), up to 16 pictures. Files from Comfy-Org/MiniMax-H3-Image. Its licence (not the H3 video one) excludes the USA/EU/UK/Korea.
 - Test: `NODE_PATH=$(npm root -g) node ph3/tests/t_ph3.js` (a stand-in ComfyUI checks the job).
+- 📷 Qwen 2.1 (Jordan 2026-12-09: one realistic model for characters, with reference pictures): a model chip for Alibaba's Qwen-Image 2.1 Turbo
+  (7B, Sept 2026). Job as Comfy-Org's templates image_qwen_image_2_1_turbo_t2i / _turbo_image_edit: `UNETLoader` qwen_image_2.1_turbo_int8_convrot →
+  `QwenImage21Cache` → `CFGGuider` CFG 1 ← `TextEncodeQwenImage21` (qwen3vl_8b_int8_convrot, type qwen_image; `images.image_N` + VAE when there are
+  pictures; empty negative; resolution 0) ; `KSamplerSelect` euler + `ManualSigmas` (Turbo 8-step) → `SamplerCustomAdvanced` on the encoder's latent
+  (edits: Picture 1 scaled to the size picked) or an `EmptyLatentImage` (new picture) → `VAEDecode` (texture-fix VAE when present and the 🧵 switch is
+  on) → `SaveImage` RenderDeck/ph3/qwi. New pictures take up to 10 reference pictures too (scaled to ~1 MP each). "Picture N" in the words becomes
+  `<imageN>`. Sizes 1 / 2 / 4 MP (2 default). No Auto prompt (the Qwen 3.5 9B enhancers don't fit 16 GB RAM next to the 8B encoder) and no LoRAs yet.
+  Files from Comfy-Org/Qwen-Image-2.1. Licence: Qwen Research (non-commercial). Test: `ph3/tests/t_ph3_qwen.js`.
