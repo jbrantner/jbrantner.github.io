@@ -29,6 +29,10 @@ h2{margin:0;font:600 15px var(--display)}
 .pic b{position:absolute;left:4px;top:3px;font:600 11px var(--display);background:rgba(0,0,0,.6);border-radius:5px;padding:1px 4px}
 .pic.one{border-color:var(--accent)}
 .pic .x{position:absolute;right:2px;top:2px;min-height:0;width:24px;height:24px;padding:0;border-radius:50%;font-size:12px;background:rgba(0,0,0,.65)}
+.pic.off img{opacity:.28;filter:grayscale(1)}.pic.off b{background:rgba(0,0,0,.8);color:var(--soft)}
+.pic i{position:absolute;left:0;right:0;bottom:0;font:700 10px Nunito,sans-serif;font-style:normal;background:rgba(0,0,0,.6);padding:1px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chl{display:flex;flex-direction:column;gap:8px;max-height:50vh;overflow:auto}.chl .ch{display:flex;gap:8px;align-items:center;text-align:left;padding:6px;min-height:0}.chl .ch span{flex:1;min-width:0}.chl .ch small{display:block;color:var(--soft);font-size:12px}
+.chl .strip{display:flex;gap:3px;flex:0 0 auto}.chl .strip img{width:34px;height:34px;object-fit:cover;border-radius:6px;background:var(--bg)}
 .pic.add{display:flex;align-items:center;justify-content:center;font-size:26px;color:var(--soft)}
 .tog{display:flex;align-items:center;gap:10px;justify-content:space-between}
 .tog span{flex:1}.tog small{display:block;color:var(--soft);font-size:12px}
@@ -117,7 +121,7 @@ const isI = () => S.model==='h3i', isQ = () => S.model==='qwi', filesOf = m => m
 const MNAME = () => isI() ? 'H3 Image' : isQ() ? 'Qwen 2.1' : 'P-H3', MVER = () => isI() ? '0.45.0' : isQ() ? 'a build from Sept 2026, with the Qwen-Image 2.1 nodes,' : '0.44.0';
 const picMax = () => isI() ? 16 : isQ() ? 10 : 9;
 // pictures go with the job: always for edits; 📷 Qwen 2.1 also takes them as references for a new picture
-const sendsPics = () => S.mode==='edit' || (isQ() && S.pics.length > 0);
+const sendsPics = () => S.mode==='edit' || (isQ() && S.pics.some(p => !p.off));
 const defMp = m => ((MODELS[m] || MODELS.ph3).mps.find(x => x[1]==='default') || [4])[0];
 const SIGMAS = '1.0, 0.984753, 0.967905, 0.951688, 0.925372, 0.881923, 0.810083, 0.528718, 0.0';
 const RATIOS = [['1:1', 1], ['4:3', 4/3], ['3:4', 3/4], ['3:2', 3/2], ['2:3', 2/3], ['16:9', 16/9], ['9:16', 9/16]];
@@ -217,12 +221,88 @@ function shrink(file){ return new Promise((ok, no) => { const u = URL.createObje
 function thumbOf(src){ const c = document.createElement('canvas'), w = src.width || src.naturalWidth, h = src.height || src.naturalHeight, k = 240 / Math.max(w, h); c.width = Math.round(w * k); c.height = Math.round(h * k); c.getContext('2d').drawImage(src, 0, 0, c.width, c.height); return c.toDataURL('image/jpeg', 0.8); }
 const BLOBS = {}; // (picture blobs this visit, by id; a picture already on a PC is sent again from there)
 async function upload(url, p){ if(p.up && p.up[url]) return p.up[url];
+  if(p.ch){ const f = await charOn(url, p); (p.up = p.up || {})[url] = f; keep(); return f; }
   let blob = BLOBS[p.id]; if(!blob && p.src){ const r = await fetch(viewOf(p.src)); if(!r.ok) throw new Error('Picture ' + p.n + ' is no longer on ' + pcName(p.src.pc) + '. Pick it again.'); blob = await r.blob(); }
   if(!blob) throw new Error('This phone forgot Picture ' + p.n + '. Pick it again.');
   const fd = new FormData(); fd.append('image', blob, 'ph3_' + p.id + '.jpg'); fd.append('overwrite', 'true');
   const r = await fetch(url + '/upload/image', {method:'POST', body:fd}); if(!r.ok) throw new Error('Sending Picture ' + p.n + ' failed (' + r.status + ').');
   const j = await r.json(); (p.up = p.up || {})[url] = (j.subfolder ? j.subfolder + '/' : '') + j.name; keep(); return p.up[url]; }
-const numbered = () => S.pics.forEach((p, i) => p.n = i + 1);
+// pictures switched off (Jordan 2026-12-10: load a character, then pick which of its pictures get used) stay in the list but aren't sent
+// and get no number: Picture 1, 2, … count only the ones on
+const onPics = () => S.pics.filter(p => !p.off);
+const picCap = () => S.mode==='edit' ? picMax() : 10, PIC_ALL = 30;
+const numbered = () => { let n = 0; S.pics.forEach(p => p.n = p.off ? 0 : ++n); };
+// ---- 👤 Load a character (Jordan 2026-12-10): Reel's characters (its engine save, LZW-packed, + H3 Deck's Library on this phone, and every
+// PC's userdata h3reel_chars.json, where Character Creator's ⬆ Save as a character lands too). Same loader as 🧍 Pose Collage.
+const LZTAG = '\u0001lz1';
+function unLZ(s){ if(!s || !s.startsWith(LZTAG)) return s; const MAX = 0xF7B0, un = c => c < 0xD800 ? c - 0x40 : c - 0x840, pre = new Int32Array(MAX), byt = new Uint8Array(MAX), fst = new Uint8Array(MAX), len = new Int32Array(MAX);
+  for(let i = 0; i < 256; i++){ pre[i] = -1; byt[i] = i; fst[i] = i; len[i] = 1; }
+  let next = 256, prev = -1, o = 0, buf = new Uint8Array(Math.max(1024, s.length * 4));
+  for(let i = LZTAG.length; i < s.length; i++){ const code = un(s.charCodeAt(i));
+    if(prev >= 0 && next < MAX){ pre[next] = prev; fst[next] = fst[prev]; len[next] = len[prev] + 1; byt[next] = code < next ? fst[code] : fst[prev]; next++; }
+    const L = len[code]; if(o + L > buf.length){ const nb = new Uint8Array(Math.max(buf.length * 2, o + L)); nb.set(buf); buf = nb; }
+    for(let j = L - 1, c = code; j >= 0; j--){ buf[o + j] = byt[c]; c = pre[c]; } o += L; prev = code; }
+  return new TextDecoder().decode(buf.subarray(0, o)); }
+const readSave = k => { try{ return JSON.parse(unLZ(localStorage.getItem(k)) || '{}') || {}; }catch(e){ return {}; } };
+const tmo = (u, o, ms) => { const c = new AbortController(), t = setTimeout(() => c.abort(), ms || 8000); return fetch(u, Object.assign({cache:'no-store', signal:c.signal}, o || {})).finally(() => clearTimeout(t)); };
+let CHARS = null, MEDIA = {}, UP = {}, CHOPEN = false, CHLOAD = '';
+async function loadChars(){
+  const e = readSave('h3reel_engine'), d = readSave('h3deck'), seen = new Set(), out = []; MEDIA = Object.assign({}, d.media || {}, e.media || {}); UP = Object.assign({}, d.up || {}, e.up || {});
+  const gone = new Set(e.goneChars || []);
+  const addL = L => { if(!L || L.kind && L.kind!=='char' || seen.has(L.id) || !(L.pics || []).length) return; seen.add(L.id); out.push(L); };
+  (e.lib || []).forEach(addL); (d.lib || []).forEach(addL);
+  await Promise.all(deckServers().map(async s => { try{ const r = await tmo(s.url + '/userdata/h3reel_chars.json', null, 6000); if(!r.ok) return; const j = await r.json();
+    (j.gone || []).forEach(g => gone.add(g)); Object.entries(j.media || {}).forEach(([k, v]) => { if(!MEDIA[k]) MEDIA[k] = v; }); Object.entries(j.up || {}).forEach(([k, v]) => { if(!UP[k]) UP[k] = v; });
+    (j.lib || []).forEach(addL); }catch(x){} }));
+  CHARS = out.filter(L => !gone.has(L.id)).sort((a, b) => String(a.name).localeCompare(String(b.name), undefined, {sensitivity:'base'})); return CHARS; }
+// a character picture: Reel/H3 Deck keep it in IndexedDB 'h3deck' (store 'media') and each PC has a copy in input/h3deck
+function idbH3(id){ return new Promise(ok => { try{ const r = indexedDB.open('h3deck'); r.onupgradeneeded = () => { try{ r.transaction.abort(); }catch(e){} ok(null); };
+  r.onsuccess = () => { const db = r.result; if(!db.objectStoreNames.contains('media')){ db.close(); return ok(null); } const g = db.transaction('media').objectStore('media').get(id); g.onsuccess = () => { ok(g.result || null); db.close(); }; g.onerror = () => { ok(null); db.close(); }; };
+  r.onerror = () => ok(null); }catch(e){ ok(null); } }); }
+const extOf = id => (((MEDIA[id] || {}).name || '').match(/\.[a-z0-9]+$/i) || ['.png'])[0].toLowerCase();
+const inputFile = (url, id) => UP[id + '|' + url] || 'h3deck/h3deck_' + id + extOf(id);
+const inputView = (url, nm) => { const i = nm.lastIndexOf('/'); return viewOf({pc:url, file:nm.slice(i + 1), sub:i > 0 ? nm.slice(0, i) : '', type:'input'}); };
+async function charBlob(id){ let b = await idbH3(id); if(b && b.size) return b;
+  const m = MEDIA[id] || {}, tries = (m.url ? [m.url] : []).concat(deckServers().map(s => inputView(s.url, inputFile(s.url, id))));
+  for(const u of tries){ try{ const r = await tmo(u); if(r.ok){ const x = await r.blob(); if(x.size && /^image\//.test(x.type || 'image/')) return x; } }catch(e){} }
+  return null; }
+// the picture's file on that PC: the copy Reel already put there, else send it (into input/h3deck, as Reel does)
+async function charOn(url, p){ const id = p.ch; if(!CHARS) await loadChars().catch(() => 0);
+  const own = inputFile(url, id); try{ const r = await tmo(inputView(url, own), {method:'HEAD'}, 6000); if(r.ok) return own; }catch(e){}
+  const m = MEDIA[id] || {}; if(m.remote && /\[output\]$/.test(m.remote)) return m.remote;
+  const b = BLOBS[p.id] || await charBlob(id); if(!b) throw new Error("Couldn't find " + (p.chName || 'the character') + "'s Picture " + p.n + ' on this phone or the PCs.');
+  const fd = new FormData(); fd.append('image', b, 'h3deck_' + id + extOf(id)); fd.append('subfolder', 'h3deck'); fd.append('overwrite', 'true');
+  const r = await fetch(url + '/upload/image', {method:'POST', body:fd}); if(!r.ok) throw new Error('Sending Picture ' + p.n + ' failed (' + r.status + ').');
+  const j = await r.json(); return (j.subfolder ? j.subfolder + '/' : '') + j.name; }
+function blobInfo(b){ return new Promise((ok, no) => { const u = URL.createObjectURL(b), im = new Image();
+  im.onload = () => { let th = ''; try{ th = thumbOf(im); }catch(e){} URL.revokeObjectURL(u); ok({w:im.naturalWidth, h:im.naturalHeight, thumb:th}); };
+  im.onerror = () => { URL.revokeObjectURL(u); no(new Error("Couldn't open a picture.")); }; im.src = u; }); }
+// load: every picture of the character goes in after the ones already there, switched on while there's room (each model's cap), the rest off
+async function addChar(cid){ const L = (CHARS || []).find(x => x.id===cid); if(!L || CHLOAD) return; CHLOAD = cid; draw();
+  let added = 0, miss = 0, offd = 0;
+  try{ for(const mid of L.pics || []){ if(S.pics.length >= PIC_ALL) break; if(S.pics.some(p => p.ch===mid)) continue;
+      const b = await charBlob(mid); if(!b){ miss++; continue; }
+      let inf; try{ inf = await blobInfo(b); }catch(e){ miss++; continue; }
+      const id = 'c' + Math.random().toString(36).slice(2, 10); BLOBS[id] = b;
+      const off = onPics().length >= picCap(); if(off) offd++;
+      S.pics.push({id, ch:mid, chName:L.name || 'Character', w:inf.w, h:inf.h, thumb:inf.thumb || (MEDIA[mid] || {}).thumb || '', off}); added++; }
+  }finally{ CHLOAD = ''; } CHOPEN = false; keep(); numbered(); draw();
+  const nums = S.pics.filter(p => p.chName===L.name && !p.off).map(p => p.n);
+  say(!added ? (miss ? "Couldn't find " + (L.name || 'that character') + "'s pictures on this phone or the PCs." : (L.name || 'That character') + ' is already loaded.')
+    : 'Loaded ' + (L.name || 'the character') + (nums.length ? ': Picture' + (nums.length > 1 ? 's ' + nums[0] + '–' + nums[nums.length - 1] : ' ' + nums[0]) : '') + '. Tap a picture to switch it on or off.'
+      + (offd ? ' ' + offd + ' started off (' + MNAME() + ' takes ' + picCap() + ').' : '') + (miss ? ' ' + miss + " couldn't be found." : ''), !added && miss > 0); }
+function togglePic(i){ const p = S.pics[i]; if(!p) return;
+  if(p.off && onPics().length >= picCap()){ say(MNAME() + ' takes ' + picCap() + ' pictures' + (S.mode==='edit' ? '' : ' for a new picture') + '. Switch one off first.', true); return; }
+  p.off = !p.off; keep(); draw(); }
+function charHtml(){ if(!CHOPEN) return `<button id="chbtn">👤 Load a character</button>`;
+  if(!CHARS) return `<div class="chl"><p class="note">Looking for characters…</p></div>`;
+  return `<div class="chl"><div class="row"><span class="lbl" style="flex:3">Tap a character to load all its pictures</span><button id="chclose">Close</button></div>`
+    + (CHARS.length ? CHARS.map(L => `<button class="ch" data-char="${esc(L.id)}" ${CHLOAD ? 'disabled' : ''}><span>${esc(L.name || 'Character')}<small>${CHLOAD===L.id ? 'Loading…' : (L.pics || []).length + ' picture' + ((L.pics || []).length > 1 ? 's' : '')}</small></span><span class="strip">${(L.pics || []).slice(0, 4).map(id => `<img alt="" data-th="${esc(id)}" src="${esc((MEDIA[id] || {}).thumb || '')}">`).join('')}</span></button>`).join('')
+      : `<p class="note">No characters with pictures found. Make one in Reel or Character Creator first.</p>`) + `</div>`; }
+// thumbnails Reel didn't keep a small copy of come from the phone or the PCs
+const THS = {};
+function fillThumbs(){ document.querySelectorAll('[data-th]').forEach(im => { if(im.getAttribute('src')) return; const id = im.dataset.th;
+  (THS[id] = THS[id] || charBlob(id).then(b => b ? URL.createObjectURL(b) : '')).then(u => { if(u) im.src = u; }); }); }
 // ---- the ComfyUI job
 // the words around the prompt: LoRA trigger words + 🎨 style first, ✨ quality words last. A written prompt (a node's output) gets them joined on
 // with StringConcatenate so the writer can't drop them; plain words get them as text
@@ -341,7 +421,8 @@ async function poll(J){ let t0 = Date.now(), url = J.pc, pid = J.pid;
 // ✨ Make it: N pictures (Jordan 2026-11-13: "a batch number so it knows how many to generate"), each its own job with its own seed,
 // dealt round the PCs that have P-H3 (Render, Main…); each PC's ComfyUI queue takes its share one after another
 async function make(){ if(BUSY) return; const text = S.prompt.trim(); BAD = false;
-  if(!text){ say('Say what you want first.', true); return; } if(S.mode==='edit' && !S.pics.length){ say('Add Picture 1, the one to change.', true); return; }
+  if(!text){ say('Say what you want first.', true); return; } if(S.mode==='edit' && !onPics().length){ say(S.pics.length ? 'Switch on Picture 1, the one to change.' : 'Add Picture 1, the one to change.', true); return; }
+  numbered(); if(sendsPics() && onPics().length > picCap()){ say(MNAME() + ' takes ' + picCap() + ' pictures; ' + onPics().length + ' are on. Switch some off.', true); return; }
   BUSY = true; const MN = MNAME(); say('Looking for PCs with ' + MN + '…');
   try{ await scan(); const pcs = readyPcs();
     if(!pcs.length && myLoras().length){ const k0 = bestPc(), lack = k0 && !k0.off && k0.ok && !missingOf(k0).length ? myLoras().filter(x => !loraOn(k0, x.name)) : [];
@@ -355,10 +436,10 @@ async function make(){ if(BUSY) return; const text = S.prompt.trim(); BAD = fals
     const load = {}; await Promise.all(pcs.map(async k => load[k.url] = await lineOf(k.url))); const plan = [];
     for(let i = 0; i < n; i++){ const k = pcs.reduce((a, b) => load[b.url] < load[a.url] ? b : a); plan.push(k); load[k.url]++; }
     const use = [...new Set(plan)];
-    if(sendsPics()) for(const k of use){ pics[k.url] = []; for(const p of S.pics){ say('Sending Picture ' + p.n + ' to ' + pcName(k.url) + '…'); pics[k.url].push(await upload(k.url, p)); } }
+    if(sendsPics()) for(const k of use){ pics[k.url] = []; for(const p of onPics()){ say('Sending Picture ' + p.n + ' to ' + pcName(k.url) + '…'); pics[k.url].push(await upload(k.url, p)); } }
     const seed0 = S.keepSeed && S.seed ? S.seed : Math.floor(Math.random() * 2 ** 48);
-    let w = 0, h = 0, ratio = S.ratio; if(S.mode==='make') [w, h] = canvasOf(S.ratio, S.mp); else { const p = S.pics[0], f = Math.sqrt(S.mp * 1048576 / (p.w * p.h)); ratio = nearRatio(p.w, p.h); w = Math.max(32, Math.round(p.w * f / 32) * 32); h = Math.max(32, Math.round(p.h * f / 32) * 32); }
-    const recPics = sendsPics() ? S.pics.map(p => ({id:p.id, n:p.n, w:p.w, h:p.h, thumb:p.thumb, up:p.up, src:p.src})) : [], t0 = Date.now(), batch = 'b' + t0.toString(36);
+    let w = 0, h = 0, ratio = S.ratio; if(S.mode==='make') [w, h] = canvasOf(S.ratio, S.mp); else { const p = onPics()[0], f = Math.sqrt(S.mp * 1048576 / (p.w * p.h)); ratio = nearRatio(p.w, p.h); w = Math.max(32, Math.round(p.w * f / 32) * 32); h = Math.max(32, Math.round(p.h * f / 32) * 32); }
+    const recPics = sendsPics() ? onPics().map(p => ({id:p.id, n:p.n, w:p.w, h:p.h, thumb:p.thumb, up:p.up, src:p.src, ch:p.ch, chName:p.chName})) : [], t0 = Date.now(), batch = 'b' + t0.toString(36);
     for(let i = 0; i < n; i++){ const k = plan[i], seed = (seed0 + i) % 2 ** 48, o = {text, auto:S.auto, mode:S.mode, tex:S.qtex!==false, ratio, mp:S.mp, w, h, seed, loras:myLoras(), style:styleText(), qual:qualText()}, {g, sv, pv} = graphOf()(k, Object.assign({pics:pics[k.url] || []}, o));
       window.LASTG = g; say('Starting ' + (i + 1) + ' of ' + n + ' on ' + pcName(k.url) + '…'); listen(k.url);
       S.jobs.push({pc:k.url, pid:await send(k.url, g), sv, pv, t0, i, n, batch, free:!S.pc, o, cls:Object.fromEntries(Object.entries(g).map(([j, x]) => [j, x.class_type])),
@@ -461,18 +542,21 @@ function loraHtml(){ if(isQ()) return `<p class="note">🧩 LoRAs work with ✨ 
       <label>Strength <b>${(+x.str).toFixed(2)}</b><input type="range" min="0" max="2" step="0.05" value="${+x.str}" data-lstr="${i}"></label>
       <input type="text" data-lwords="${i}" placeholder="Trigger words (optional), put first in the prompt" value="${esc(x.words || '')}"></div>`).join('')}
     <button id="addlora">🧩 ＋ Add a LoRA</button>`; }
+// a picture tile: tap it to switch it on/off (off = dimmed, not sent); ✕ takes it off the list; a character's pictures carry its name
+const picTile = (p, i, one) => `<div class="pic${one ? ' one' : ''}${p.off ? ' off' : ''}" data-tog="${i}" role="button" aria-pressed="${!p.off}" aria-label="${p.off ? 'Off' : 'Picture ' + p.n}${p.chName ? ', ' + esc(p.chName) : ''}. Tap to switch ${p.off ? 'on' : 'off'}"><img src="${esc(p.thumb)}" alt=""><b>${p.off ? 'off' : p.n}</b>${p.chName ? `<i>${esc(p.chName)}</i>` : ''}<button class="x" data-del="${i}" aria-label="Remove this picture">✕</button></div>`;
+const picFoot = () => (S.pics.length ? `<div class="lbl">${onPics().length} of ${picCap()} on · tap a picture to switch it on or off</div>` : '') + charHtml();
 function draw(){ const el = $('#app'); numbered(); const r = curRec(), J = S.jobs.length;
   const M = MODELS[S.model] || MODELS.ph3; if(!M.mps.some(x => x[0]===S.mp)) S.mp = defMp(S.model);
   let h = `<div class="card"><div class="chips" role="group" aria-label="Model">${Object.entries(MODELS).map(([id, m]) => `<button data-model="${id}" aria-pressed="${S.model===id}">${m.name}</button>`).join('')}</div>
     ${isI() ? `<p class="note">MiniMax's own H3 Image model: 6 steps, up to 16 pictures. It needs 4 MP or more to look right.</p>` : ''}
     ${isQ() ? `<p class="note">Qwen-Image 2.1 Turbo: realistic, 8 steps, up to 10 pictures, in edits and new pictures. Say "Picture 2" etc. in the request to use one.</p>` : ''}
     <div class="chips" role="group" aria-label="What to do"><button data-mode="edit" aria-pressed="${S.mode==='edit'}">✏ Edit a picture</button><button data-mode="make" aria-pressed="${S.mode==='make'}">🎨 New picture</button></div>`;
-  if(S.mode==='edit'){ h += `<div class="lbl">Picture 1 is the one that changes. Pictures 2–${picMax()} are references; name them in the request ("the jacket from Picture 2").</div><div class="pics">`
-      + S.pics.map((p, i) => `<div class="pic${i ? '' : ' one'}"><img src="${esc(p.thumb)}" alt="Picture ${p.n}"><b>${p.n}</b><button class="x" data-del="${i}" aria-label="Remove Picture ${p.n}">✕</button></div>`).join('')
-      + (S.pics.length < picMax() ? `<button class="pic add" id="addpic" aria-label="Add a picture">＋</button>` : '') + `</div>`; }
+  if(S.mode==='edit'){ h += `<div class="lbl">Picture 1 (the first one switched on) is the one that changes. Up to ${picMax() - 1} more are references; name them in the request ("the jacket from Picture 2").</div><div class="pics">`
+      + S.pics.map((p, i) => picTile(p, i, p.n===1)).join('')
+      + (S.pics.length < PIC_ALL ? `<button class="pic add" id="addpic" aria-label="Add a picture">＋</button>` : '') + `</div>` + picFoot(); }
   else { if(isQ()) h += `<div class="lbl">Reference pictures (optional, up to 10): a character, an outfit, a place. Name them in the request ("the woman in Picture 1").</div><div class="pics">`
-      + S.pics.map((p, i) => `<div class="pic"><img src="${esc(p.thumb)}" alt="Picture ${p.n}"><b>${p.n}</b><button class="x" data-del="${i}" aria-label="Remove Picture ${p.n}">✕</button></div>`).join('')
-      + (S.pics.length < 10 ? `<button class="pic add" id="addpic" aria-label="Add a reference picture">＋</button>` : '') + `</div>`;
+      + S.pics.map((p, i) => picTile(p, i, false)).join('')
+      + (S.pics.length < PIC_ALL ? `<button class="pic add" id="addpic" aria-label="Add a reference picture">＋</button>` : '') + `</div>` + picFoot();
     h += `<div class="lbl">Shape</div><div class="chips" role="group">${RATIOS.map(([k]) => `<button data-ratio="${k}" aria-pressed="${S.ratio===k}">${k}</button>`).join('')}</div>`; }
   h += `<textarea id="prompt" placeholder="${S.mode==='edit' ? 'What to change, e.g. make it night time, keep everything else the same' : 'What to draw: start with what the picture is, then the details'}">${esc(S.prompt)}</textarea>
     <div class="lbl">Size ${S.mode==='make' ? '(' + canvasOf(S.ratio, S.mp).join('×') + ')' : '(Picture 1 is drawn at this size)'}</div>
@@ -490,14 +574,17 @@ function draw(){ const el = $('#app'); numbered(); const r = curRec(), J = S.job
   if(r) h += resultHtml(r);
   if(S.lib.length) h += `<div class="card"><h2>📚 Made here (${S.lib.length})</h2><div class="lib">${S.lib.map(x => `<button data-open="${x.id}" aria-label="Open"><img loading="lazy" src="${esc(viewOf(x))}" alt=""></button>`).join('')}</div>
     ${r ? '<button id="forget">🗑 Take this one off the list</button>' : ''}</div>`;
-  el.innerHTML = h; showProg(); wire(); }
+  el.innerHTML = h; showProg(); wire(); fillThumbs(); }
 function wire(){ const on = (s, f, ev) => { const e = $(s); if(e) e[ev || 'onclick'] = f; };
-  $('#app').onclick = e => { const b = e.target.closest('button'); if(!b) return; const d = b.dataset;
+  $('#app').onclick = e => { const b = e.target.closest('button'); if(!b){ const t = e.target.closest('[data-tog]'); if(t) togglePic(+t.dataset.tog); return; } const d = b.dataset;
+    if(d.char){ addChar(d.char); return; }
     if(d.art!==undefined){ S.art = d.art; keep(); draw(); return; }
     if(d.qw){ if(d.qw==='_def') S.qw = PQ_DEF.slice(); else qwTap(d.qw); keep(); draw(); return; }
     if(d.model){ if(d.model!==S.model) S.mp = defMp(d.model); S.model = d.model; NEED = null; keep(); draw(); afterScan(); } else if(d.mode){ S.mode = d.mode; keep(); draw(); } else if(d.ratio){ S.ratio = d.ratio; keep(); draw(); } else if(d.mp){ S.mp = +d.mp; keep(); draw(); } else if(d.count){ S.count = +d.count; keep(); draw(); }
     else if(d.pc!==undefined){ S.pc = d.pc; NEED = null; keep(); draw(); } else if(d.del!==undefined){ S.pics.splice(+d.del, 1); keep(); draw(); }
     else if(d.open){ S.cur = d.open; keep(); draw(); scrollTo({top:$('#res') ? $('#res').closest('.card').offsetTop - 8 : 0, behavior:'smooth'}); } };
+  on('#chbtn', () => { CHOPEN = true; draw(); loadChars().catch(() => { CHARS = []; }).then(() => { if(CHOPEN) draw(); }); });
+  on('#chclose', () => { CHOPEN = false; draw(); });
   on('#addpic', () => $('#file').click()); on('#make', make); on('#getb', getFiles);
   on('#qon', () => { S.qon = !S.qon; keep(); draw(); });
   on('#qtex', () => { S.qtex = S.qtex===false; keep(); draw(); });
@@ -514,11 +601,11 @@ function wire(){ const on = (s, f, ev) => { const e = $(s); if(e) e[ev || 'oncli
 // ✏ Edit this: the result becomes Picture 1 (it's already on that PC); the references stay
 function useIt(){ const r = curRec(); if(!r) return; const img = $('#resimg');
   const p = {id:'r' + Date.now().toString(36), w:img && img.naturalWidth || 1024, h:img && img.naturalHeight || 1024, thumb:img && img.complete && img.naturalWidth ? (() => { try{ return thumbOf(img); }catch(e){ return viewOf(r); } })() : viewOf(r), src:{pc:r.pc, file:r.file, sub:r.sub, type:'output'}};
-  S.pics = [p].concat(S.pics.slice(1)); S.mode = 'edit'; S.prompt = ''; keep(); draw(); scrollTo({top:0, behavior:'smooth'}); }
+  const p1 = onPics()[0]; S.pics = [p].concat(S.pics.filter(x => x!==p1)); S.mode = 'edit'; S.prompt = ''; keep(); draw(); scrollTo({top:0, behavior:'smooth'}); }
 function again(){ const r = curRec(); if(!r) return; S.model = r.model || 'ph3'; S.mode = r.mode; S.prompt = r.prompt; S.auto = r.auto; S.mp = r.mp || S.mp; if(!r.model || r.model==='ph3') S.loras = (r.loras || []).map(x => Object.assign({}, x)); if(r.art!=null){ S.art = r.art; S.qon = !!r.qon; S.qw = (r.qw || PQ_DEF).slice(); } if(r.mode==='make') S.ratio = r.ratio;
   if(r.pics && r.pics.length) S.pics = r.pics.map(p => Object.assign({}, p)); keep(); draw(); make(); }
 $('#file').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if(!f) return;
-  try{ const s = await shrink(f), id = Math.random().toString(36).slice(2, 10); BLOBS[id] = s.blob; S.pics.push({id, w:s.w, h:s.h, thumb:s.thumb}); keep(); draw(); }catch(x){ say(x.message, true); } };
+  try{ const s = await shrink(f), id = Math.random().toString(36).slice(2, 10); BLOBS[id] = s.blob; const off = onPics().length >= picCap() && (S.mode==='edit' || isQ()); S.pics.push({id, w:s.w, h:s.h, thumb:s.thumb, off}); keep(); draw(); if(off) say('Added switched off: ' + MNAME() + ' takes ' + picCap() + '. Switch another off to use it.'); }catch(x){ say(x.message, true); } };
 draw();
 // a job that was running when the page closed carries on
 if(S.jobs.length) finishAll();
