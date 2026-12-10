@@ -42,5 +42,7 @@ references named in the request) or make a new one. Copyright (c) 2026 Jordan Br
   pictures; empty negative; resolution 0) ; `KSamplerSelect` euler + `ManualSigmas` (Turbo 8-step) → `SamplerCustomAdvanced` on the encoder's latent
   (edits: Picture 1 scaled to the size picked) or an `EmptyLatentImage` (new picture) → `VAEDecode` (texture-fix VAE when present and the 🧵 switch is
   on) → `SaveImage` RenderDeck/ph3/qwi. New pictures take up to 10 reference pictures too (scaled to ~1 MP each). "Picture N" in the words becomes
-  `<imageN>`. Sizes 1 / 2 / 4 MP (2 default). No Auto prompt (the Qwen 3.5 9B enhancers don't fit 16 GB RAM next to the 8B encoder) and no LoRAs yet.
+  `<imageN>`. Sizes 1 / 2 / 4 MP (2 default). No LoRAs yet. Auto prompt (2026-12-09): Qwen's own Qwen 3.5 9B enhancers → `TextGenerateV2` (t2i file + type stable_diffusion with no pictures; i2i file +
+  type qwen_image with pictures, batched with `BatchImagesNode` into images.image1), system prompts copied unchanged into `qwi-prompts.js`, sampling on
+  (temp 1, top_k 20, top_p 0.95, presence 1.5 t2i / 0 i2i), thinking off (on can use up the 4096 tokens). One picture: "Picture 1" becomes "the picture" (no tags).
   Files from Comfy-Org/Qwen-Image-2.1. Licence: Qwen Research (non-commercial). Test: `ph3/tests/t_ph3_qwen.js`.

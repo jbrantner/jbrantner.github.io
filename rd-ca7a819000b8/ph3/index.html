@@ -60,6 +60,7 @@ details{font-size:13px;color:var(--soft)}details pre{white-space:pre-wrap;font:1
 </main>
 <input type="file" id="file" accept="image/*" hidden>
 <script src="h3i-prompts.js"></script>
+<script src="qwi-prompts.js"></script>
 <script>
 // ✨ P-H3 Image (Jordan 2026-11-09: "let's try the better one… make a quick app UI for me to use the workflow").
 // Pruna's P-H3-Image (MiniMax H3 fine-tuned for still pictures) in one ComfyUI job, built like Comfy-Org's own templates
@@ -100,12 +101,14 @@ const FILES_I = {
   vae:{label:'H3 Image VAE', gb:1.2, kind:'vae', url:CO + 'vae/minimax_h3_image_vae_fp16.safetensors'}};
 // 📷 Qwen-Image 2.1 Turbo (Jordan 2026-12-09: one realistic model for the Characters app, with reference pictures). Alibaba's 7B still-picture
 // model (Sept 2026), one checkpoint for new pictures and edits, up to 10 pictures. Comfy-Org/Qwen-Image-2.1 int8 files (Render: 8 GB VRAM / 16 GB RAM);
-// the Qwen 3.5 9B prompt enhancers are left out (too big next to the 8B encoder in 16 GB RAM), so no Auto prompt here.
+// Auto prompt (Jordan 2026-12-09 "Yeah let's try it"): Qwen's own Qwen 3.5 9B prompt enhancers, t2i for plain new pictures, i2i when there are pictures.
 const CQ = 'https://huggingface.co/Comfy-Org/Qwen-Image-2.1/resolve/main/';
 const FILES_Q = {
   unet:{label:'Qwen-Image 2.1 Turbo (int8)', gb:7.3, kind:'diffusion_models', url:CQ + 'diffusion_models/qwen_image_2.1_turbo_int8_convrot.safetensors'},
   te:{label:'Qwen3-VL 8B text encoder (int8)', gb:9.4, kind:'text_encoders', url:CQ + 'text_encoders/qwen3vl_8b_int8_convrot.safetensors'},
-  vae:{label:'Qwen-Image 2.1 VAE', gb:0.7, kind:'vae', url:CQ + 'vae/qwen_image_2.1_vae_bf16.safetensors'}};
+  vae:{label:'Qwen-Image 2.1 VAE', gb:0.7, kind:'vae', url:CQ + 'vae/qwen_image_2.1_vae_bf16.safetensors'},
+  pt:{label:'Qwen 2.1 prompt writer (new pictures)', gb:9.5, kind:'text_encoders', url:CQ + 'text_encoders/qwen3.5_9b_qwen_image_2.1_pe_t2i.int8_convrot.safetensors'},
+  pi:{label:'Qwen 2.1 prompt writer (pictures in)', gb:9.5, kind:'text_encoders', url:CQ + 'text_encoders/qwen3.5_9b_qwen_image_2.1_pe_i2i.int8_convrot.safetensors'}};
 // Comfy-Org's template "Manual Sigmas (Qwen-Image-2.1-Turbo 8-step schedule)"
 const QSIGMAS = '1.0, 0.978453, 0.95418, 0.926626, 0.89508, 0.845148, 0.704534, 0.414568, 0';
 const MODELS = {ph3:{name:'✨ P-H3', mps:[[2, 'quick'], [4, 'default'], [8, 'best, slow']]}, h3i:{name:'🆕 H3 Image', mps:[[4, 'default'], [8, ''], [16, 'best, very slow']]},
@@ -168,7 +171,7 @@ const optsOf = spec => !spec ? [] : Array.isArray(spec[0]) ? spec[0] : spec[0]==
 const comboIn = (def, f) => { const i = def && def.input || {}; return optsOf((i.required || {})[f] || (i.optional || {})[f]); };
 async function nodeDefs(url, list){ const r = await fetch(url + '/object_info', {cache:'no-store'}); if(!r.ok) throw new Error(r.status); const j = await r.json(); return Object.fromEntries(list.map(c => [c, j[c] || null])); }
 async function kitOf(url){ const d = await nodeDefs(url, ['PH3ImageConditioning', 'TextGenerateV2', 'MiniMaxH3SigmaShift', 'ManualSigmas', 'UNETLoader', 'LoraLoaderModelOnly', 'CLIPLoader', 'VAELoader', 'ImageScaleToTotalPixels',
-    'MiniMaxH3ImageConditioning', 'JsonExtractString', 'ConditioningZeroOut', 'KSampler', 'StringConcatenate', 'TextEncodeQwenImage21', 'QwenImage21Cache', 'CFGGuider', 'EmptyLatentImage']);
+    'MiniMaxH3ImageConditioning', 'JsonExtractString', 'ConditioningZeroOut', 'KSampler', 'StringConcatenate', 'TextEncodeQwenImage21', 'QwenImage21Cache', 'CFGGuider', 'EmptyLatentImage', 'BatchImagesNode', 'PrimitiveStringMultiline']);
   const unets = comboIn(d.UNETLoader, 'unet_name'), loras = comboIn(d.LoraLoaderModelOnly, 'lora_name'), clips = comboIn(d.CLIPLoader, 'clip_name'), vaes = comboIn(d.VAELoader, 'vae_name');
   const pick = (l, re, pref) => { const m = l.filter(n => re.test(n.replace(/\\/g, '/'))); for(const p of pref || []){ const f = m.find(n => p.test(n)); if(f) return f; } return m[0] || ''; };
   const own = pick(unets, /p-h3-image_[^/]*\.safetensors$/i, [/int8/i, /w4a8/i]);
@@ -178,13 +181,14 @@ async function kitOf(url){ const d = await nodeDefs(url, ['PH3ImageConditioning'
     up:pick(clips, /qwen3\.?5.*9b/i, [/w4a8/i, /int8/i]), vae:pick(vaes, /minimax_h3_image_vae/i), cat:!!d.StringConcatenate};
   // 📷 Qwen 2.1's own kit (k.qwi): Turbo model, Qwen3-VL 8B encoder, its VAE (+ the texture-fix VAE when it's there)
   const qwi = {ok:!!(d.TextEncodeQwenImage21 && d.QwenImage21Cache && d.CFGGuider && d.ManualSigmas && d.EmptyLatentImage), scale:!!d.ImageScaleToTotalPixels, cat:!!d.StringConcatenate,
-    unet:pick(unets, /qwen_image_2\.1_turbo[^/]*\.safetensors$/i, [/int8/i]), te:pick(clips, /qwen3vl_8b/i, [/int8/i]), vae:pick(vaes, /(^|\/)qwen_image_2\.1_vae/i), tfix:pick(vaes, /texture_fix_vae_for_qwen_image_2\.1/i)};
+    unet:pick(unets, /qwen_image_2\.1_turbo[^/]*\.safetensors$/i, [/int8/i]), te:pick(clips, /qwen3vl_8b/i, [/int8/i]), vae:pick(vaes, /(^|\/)qwen_image_2\.1_vae/i), tfix:pick(vaes, /texture_fix_vae_for_qwen_image_2\.1/i),
+    pt:pick(clips, /qwen_image_2\.1_pe_t2i/i), pi:pick(clips, /qwen_image_2\.1_pe_i2i/i), tg:!!(d.TextGenerateV2 && d.PrimitiveStringMultiline), batch:!!d.BatchImagesNode};
   return {url, h3i, qwi, loras, cat:!!d.StringConcatenate, ok:!!(d.PH3ImageConditioning && d.TextGenerateV2 && d.MiniMaxH3SigmaShift && d.ManualSigmas), up2:!!d.TextGenerateV2, scale:!!d.ImageScaleToTotalPixels,
     unet:own || pick(unets, /fl2va.*(pruned.*int8|int8.*pruned)|minimaxH3INT8INT4_fl2va/i, [/convrot/i]), own:!!own,
     lora:pick(loras, /p-h3-image_lora/i), te:pick(clips, /p-h3-image_text_encoder/i, [/int8/i, /w4a8/i]), up:pick(clips, /p-h3-image_prompt_upsampler/i, [/w4a8/i, /int8/i]), vae:pick(vaes, /p-h3-image_vae/i, [/int8/i])}; }
 // km: a PC's kit for the model picked (P-H3's fields, or H3 Image's own)
 const km = k => !k || k.off || S.model==='ph3' ? k : Object.assign({url:k.url}, (isQ() ? k.qwi : k.h3i) || {ok:false});
-const missingOf = k => (isQ() ? ['unet', 'te', 'vae'] : isI() ? ['unet', 'te', 'up', 'vae'] : ['unet', 'lora', 'te', 'up', 'vae']).filter(x => x==='lora' ? !k.own && !k.lora : !k[x]).filter(x => x!=='up' || S.auto);
+const missingOf = k => (isQ() ? ['unet', 'te', 'vae', sendsPics() ? 'pi' : 'pt'] : isI() ? ['unet', 'te', 'up', 'vae'] : ['unet', 'lora', 'te', 'up', 'vae']).filter(x => x==='lora' ? !k.own && !k.lora : !k[x]).filter(x => !['up', 'pt', 'pi'].includes(x) || S.auto);
 // ---- 🧩 your own LoRAs on top of P-H3 (Jordan 2026-12-05: "There isn't a way to use LoRAs on p-h3 yet"): P-H3 is the H3 FL2VA video model + Pruna's
 // LoRA, so MiniMax H3 video LoRAs (AFKJ style etc.) chain after Pruna's one. ✨ P-H3 only: 🆕 H3 Image is a different model, H3 video LoRAs don't fit it.
 const lbn = n => String(n || '').replace(/\\/g, '/').split('/').pop(), lshort = n => lbn(n).replace(/\.safetensors$/i, '');
@@ -291,15 +295,26 @@ function graphQ(k, o){ const g = {}; let n = 0; const add = (cls, inputs) => { c
   const imgs = o.pics.map((f, i) => { let im = [add('LoadImage', {image:f}), 0];
     if(k.scale) im = [add('ImageScaleToTotalPixels', {image:im, upscale_method:'lanczos', megapixels:edit && i===0 ? o.mp : 1, resolution_steps:32}), 0];
     return im; });
-  let text = imgs.length ? o.text.replace(/\bpicture\s*#?\s*(\d+)\b/gi, (m, d) => +d >= 1 && +d <= imgs.length ? '<image' + d + '>' : m) : o.text;
-  text = around(add, text, o, k);
+  // (one picture: no tags, as Qwen's edit writer is told; "Picture 1" is just "the picture")
+  let text = imgs.length ? o.text.replace(/\bpicture\s*#?\s*(\d+)\b/gi, (m, d) => +d >= 1 && +d <= imgs.length ? (imgs.length===1 ? 'the picture' : '<image' + d + '>') : m) : o.text;
+  let up = null;
+  if(o.auto && k.tg){ // Qwen's own prompt enhancer, as the templates (sampling on, temp 1, top_k 20, top_p 0.95; thinking off: on, its reasoning can use up the tokens)
+    const P = window.QWI_PE || {}, pics = imgs.length > 0;
+    const ti = {clip:[add('CLIPLoader', {clip_name:pics ? k.pi : k.pt, type:pics ? 'qwen_image' : 'stable_diffusion', device:'default'}), 0],
+      system_prompt:[add('PrimitiveStringMultiline', {value:pics ? P.i2i || '' : P.t2i || ''}), 0], prompt:(k.cat && o.style ? o.style + ' ' : '') + text,
+      max_length:4096, sampling_mode:'on', 'sampling_mode.temperature':1, 'sampling_mode.top_k':20, 'sampling_mode.top_p':0.95, 'sampling_mode.min_p':0,
+      'sampling_mode.repetition_penalty':1, 'sampling_mode.presence_penalty':pics ? 0 : 1.5, 'sampling_mode.seed':o.seed % 4294967296, thinking:false, use_default_template:true, mtp:'auto'};
+    if(pics) ti['images.image1'] = imgs.length===1 || !k.batch ? imgs[0] : [add('BatchImagesNode', Object.fromEntries(imgs.map((im, i) => ['images.image' + i, im]))), 0];
+    text = around(add, [add('TextGenerateV2', ti), 0], o, k); up = text[0]; }
+  else text = around(add, text, o, k);
   const ci = {clip, prompt:text, negative_prompt:'', resolution:0}; if(imgs.length){ ci.vae = vae; imgs.forEach((im, i) => ci['images.image_' + (i + 1)] = im); }
   const enc = add('TextEncodeQwenImage21', ci);
   const latent = edit && imgs.length ? [enc, 2] : [add('EmptyLatentImage', {width:o.w || 1024, height:o.h || 1024, batch_size:1}), 0];
   const s = add('SamplerCustomAdvanced', {noise:[add('RandomNoise', {noise_seed:o.seed}), 0], guider:[add('CFGGuider', {model, positive:[enc, 0], negative:[enc, 1], cfg:1}), 0],
     sampler:[add('KSamplerSelect', {sampler_name:'euler'}), 0], sigmas:[add('ManualSigmas', {sigmas:QSIGMAS}), 0], latent_image:latent});
   const sv = add('SaveImage', {images:[add('VAEDecode', {samples:[s, 0], vae:out}), 0], filename_prefix:PRE.replace(/ph3$/, 'qwi')});
-  return {g, sv, pv:null, up:null}; }
+  const pv = up ? add('PreviewAny', {source:[up, 0]}) : null;
+  return {g, sv, pv, up}; }
 const graphOf = () => isI() ? graphI : isQ() ? graphQ : graph;
 async function send(url, g){ const r = await fetch(url + '/prompt', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({prompt:g, client_id:CID})}), j = await r.json().catch(() => ({}));
   if(!r.ok || !j.prompt_id) throw new Error(pcName(url) + ' turned it down: ' + JSON.stringify(j.node_errors && Object.keys(j.node_errors).length ? j.node_errors : j.error || j).slice(0, 400)); return j.prompt_id; }
@@ -344,10 +359,10 @@ async function make(){ if(BUSY) return; const text = S.prompt.trim(); BAD = fals
     const seed0 = S.keepSeed && S.seed ? S.seed : Math.floor(Math.random() * 2 ** 48);
     let w = 0, h = 0, ratio = S.ratio; if(S.mode==='make') [w, h] = canvasOf(S.ratio, S.mp); else { const p = S.pics[0], f = Math.sqrt(S.mp * 1048576 / (p.w * p.h)); ratio = nearRatio(p.w, p.h); w = Math.max(32, Math.round(p.w * f / 32) * 32); h = Math.max(32, Math.round(p.h * f / 32) * 32); }
     const recPics = sendsPics() ? S.pics.map(p => ({id:p.id, n:p.n, w:p.w, h:p.h, thumb:p.thumb, up:p.up, src:p.src})) : [], t0 = Date.now(), batch = 'b' + t0.toString(36);
-    for(let i = 0; i < n; i++){ const k = plan[i], seed = (seed0 + i) % 2 ** 48, o = {text, auto:S.auto && !isQ(), mode:S.mode, tex:S.qtex!==false, ratio, mp:S.mp, w, h, seed, loras:myLoras(), style:styleText(), qual:qualText()}, {g, sv, pv} = graphOf()(k, Object.assign({pics:pics[k.url] || []}, o));
+    for(let i = 0; i < n; i++){ const k = plan[i], seed = (seed0 + i) % 2 ** 48, o = {text, auto:S.auto, mode:S.mode, tex:S.qtex!==false, ratio, mp:S.mp, w, h, seed, loras:myLoras(), style:styleText(), qual:qualText()}, {g, sv, pv} = graphOf()(k, Object.assign({pics:pics[k.url] || []}, o));
       window.LASTG = g; say('Starting ' + (i + 1) + ' of ' + n + ' on ' + pcName(k.url) + '…'); listen(k.url);
       S.jobs.push({pc:k.url, pid:await send(k.url, g), sv, pv, t0, i, n, batch, free:!S.pc, o, cls:Object.fromEntries(Object.entries(g).map(([j, x]) => [j, x.class_type])),
-        rec:{model:S.model, mode:S.mode, prompt:text, auto:S.auto && !isQ(), ratio, mp:S.mp, seed, pics:recPics, loras:myLoras().map(x => Object.assign({}, x)), art:S.art || '', qon:!!S.qon, qw:(S.qw || PQ_DEF).slice()}}); keep(); }
+        rec:{model:S.model, mode:S.mode, prompt:text, auto:S.auto, ratio, mp:S.mp, seed, pics:recPics, loras:myLoras().map(x => Object.assign({}, x)), art:S.art || '', qon:!!S.qon, qw:(S.qw || PQ_DEF).slice()}}); keep(); }
     S.seed = seed0; MSG = ''; keep(); draw(); await finishAll(); }
   catch(e){ say(e.message || String(e), true); }
   BUSY = false; draw(); }
@@ -462,7 +477,7 @@ function draw(){ const el = $('#app'); numbered(); const r = curRec(), J = S.job
   h += `<textarea id="prompt" placeholder="${S.mode==='edit' ? 'What to change, e.g. make it night time, keep everything else the same' : 'What to draw: start with what the picture is, then the details'}">${esc(S.prompt)}</textarea>
     <div class="lbl">Size ${S.mode==='make' ? '(' + canvasOf(S.ratio, S.mp).join('×') + ')' : '(Picture 1 is drawn at this size)'}</div>
     <div class="chips" role="group">${M.mps.map(([m, t]) => `<button data-mp="${m}" aria-pressed="${S.mp===m}">${m} MP${t ? ' · ' + t : ''}</button>`).join('')}</div>
-    ${isQ() ? `<div class="tog"><span>🧵 Texture-fix VAE<small>An unofficial VAE that removes the fine checkerboard Qwen 2.1's own VAE can leave on skin and fabric. Used when the PC has it.</small></span><button class="sw" id="qtex" aria-pressed="${S.qtex!==false}" aria-label="Texture-fix VAE"></button></div>` : `<div class="tog"><span>Auto prompt<small>${isI() ? 'Qwen 3.5 writes the full description first, with MiniMax\'s own instructions (slower: it thinks first).' : 'Pruna\'s prompt writer expands your request first.'} Turn it off to send your words as they are.</small></span><button class="sw" id="auto" aria-pressed="${S.auto}" aria-label="Auto prompt"></button></div>`}
+    ${isQ() ? `<div class="tog"><span>🧵 Texture-fix VAE<small>An unofficial VAE that removes the fine checkerboard Qwen 2.1's own VAE can leave on skin and fabric. Used when the PC has it.</small></span><button class="sw" id="qtex" aria-pressed="${S.qtex!==false}" aria-label="Texture-fix VAE"></button></div>` : ''}<div class="tog"><span>Auto prompt<small>${isQ() ? 'Qwen 2.1\'s own prompt writer (Qwen 3.5 9B) turns a short request into a full photo description first (slower).' : isI() ? 'Qwen 3.5 writes the full description first, with MiniMax\'s own instructions (slower: it thinks first).' : 'Pruna\'s prompt writer expands your request first.'} Turn it off to send your words as they are.</small></span><button class="sw" id="auto" aria-pressed="${S.auto}" aria-label="Auto prompt"></button></div>
     <div class="tog"><span>Keep the seed<small>${S.seed ? 'Last seed ' + S.seed : 'A new seed each time'}</small></span><button class="sw" id="kseed" aria-pressed="${S.keepSeed}" aria-label="Keep the seed"></button></div>
     ${styleHtml()}
     ${loraHtml()}
