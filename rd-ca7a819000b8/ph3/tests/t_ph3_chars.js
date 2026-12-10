@@ -71,12 +71,16 @@ let fail = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); i
   const n0 = prompts.length; await page.fill('#prompt', 'the woman in Picture 2 on a beach'); await page.click('#make');
   for(let i = 0; i < 80 && prompts.length===n0; i++) await page.waitForTimeout(100); await page.waitForTimeout(300);
   g = prompts[n0]; const enc = by('TextEncodeQwenImage21')[0].inputs; ok(enc['images.image_10'] && !enc['images.image_11'], 'Qwen gets 10 pictures');
+  // ✏ Edit this on that new picture: the result goes in as Picture 1, none of Aria's pictures are dropped (one switched off for room)
+  const before = await page.$$eval('.pic[data-tog]', l => l.length); await page.click('#useit'); await page.waitForTimeout(200);
+  ok((await page.$$eval('.pic[data-tog]', l => l.length))===before + 1 && (await page.$$eval('.pic i', l => l.filter(e => e.textContent==='Aria').length))===12, 'Edit this keeps every character picture');
+  ok(/10 of 10 on/.test(await page.textContent('#app')) && /1 reference was switched off/.test(await page.textContent('#msg')), 'cap kept: one reference switched off');
   // back to P-H3 edit with 10 on: refused, not sent
-  await page.click('[data-model=ph3]'); await page.click('[data-mode=edit]'); const n1 = prompts.length; await page.click('#make'); await page.waitForTimeout(500);
+  await page.click('[data-model=ph3]'); await page.click('[data-mode=edit]'); await page.fill('#prompt', 'make it night'); const n1 = prompts.length; await page.click('#make'); await page.waitForTimeout(500);
   ok(prompts.length===n1 && /takes 9 pictures; 10 are on/.test(await page.textContent('#msg')), 'too many on for P-H3: asks to switch some off');
   // the list survives a reload; numbering kept
   await page.reload(); await page.waitForTimeout(400);
-  ok((await page.$$eval('.pic[data-tog]', l => l.length))===15 && (await page.$$eval('.pic.off', l => l.length))===5, 'pictures and on/off kept after a reload');
+  ok((await page.$$eval('.pic[data-tog]', l => l.length))===16 && (await page.$$eval('.pic.off', l => l.length))===6, 'pictures and on/off kept after a reload');
   await page.screenshot({path:'/tmp/x/chars.png', fullPage:true});
   await browser.close(); console.log(fail ? fail + ' FAILED' : 'all passed'); process.exit(fail ? 1 : 0);
 })();
