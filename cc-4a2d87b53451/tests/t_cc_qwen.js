@@ -44,7 +44,11 @@ let fail = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); i
   ok(prompts.length === 1 && prompts[0].pc === R, 'only Render has Qwen: the job goes to Render');
   let g = prompts[0].g, by = c => Object.values(g).filter(n => n.class_type === c);
   const enc = by('TextEncodeQwenImage21')[0].inputs;
-  ok(/^A realistic character turnaround reference sheet/.test(enc.prompt) && /shows a woman: young woman, short blue hair, green eyes, freckles, oversized maroon hoodie, grey leggings, white sneakers, three times side by side/.test(enc.prompt) && /from the front.*from the side.*from behind/.test(enc.prompt) && /white studio background/.test(enc.prompt), 'sentence prompt with her words: ' + enc.prompt.slice(0, 140));
+  ok(/shows the same woman five times\. On the left two thirds, three full-body views/.test(enc.prompt) && /On the right third, two large close-up portraits stacked one above the other/.test(enc.prompt) && /All five views/.test(enc.prompt) && /\+ front and profile face close-ups/.test(await page.textContent('#fixed')), '🙂 Face close-ups on by default: two face views on the right');
+  await page.click('#faces [data-f="0"]'); await page.click('#go'); for(let i = 0; i < 80 && prompts.length < 2; i++) await page.waitForTimeout(100);
+  { const e0 = Object.values(prompts[1].g).find(n => n.class_type === 'TextEncodeQwenImage21').inputs; ok(!/close-up/.test(e0.prompt) && /the same woman three times side by side/.test(e0.prompt), 'switched off: bodies only'); }
+  prompts.splice(1, 1); await page.click('#faces [data-f="1"]');
+  ok(/^A realistic character turnaround reference sheet/.test(enc.prompt) && /side in profile\. Young woman, short blue hair, green eyes, freckles, oversized maroon hoodie, grey leggings, white sneakers\. All five views/.test(enc.prompt) && /from the front.*from the side.*from behind/.test(enc.prompt) && /white studio background/.test(enc.prompt), 'sentence prompt with her words: ' + enc.prompt.slice(0, 140));
   ok(!enc['images.image_1'] && !enc.vae && enc.negative_prompt === '' && g[enc.clip[0]].inputs.clip_name === 'qwen3vl_8b_int8_convrot.safetensors' && g[enc.clip[0]].inputs.type === 'qwen_image', 'no picture: encoder only, empty negative');
   const el = by('EmptyLatentImage')[0].inputs; ok(el.width === 1920 && el.height === 1088, '1920x1088');
   const s = by('SamplerCustomAdvanced')[0].inputs, gd = g[s.guider[0]].inputs;
@@ -60,10 +64,10 @@ let fail = 0; const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); i
   ok(prompts.length === 2 && uploads.length === 1 && uploads[0] === R, 'photo alone is enough; uploaded to Render once');
   g = prompts[1].g; const e2 = by('TextEncodeQwenImage21')[0].inputs;
   ok(e2['images.image_1'] && e2.vae && g[e2['images.image_1'][0]].class_type === 'ImageScaleToTotalPixels' && g[e2['images.image_1'][0]].inputs.megapixels === 1 && by('LoadImage')[0].inputs.image === 'cc_ref_x.jpg', 'photo in as image_1 at 1 MP, with the VAE');
-  ok(/shows the person from the reference picture, with exactly the same face, hair, body and outfit as in that picture, three times/.test(e2.prompt), 'prompt copies the person from the photo');
+  ok(/same person five times\..*The person is the one in the reference picture, with exactly the same face, hair, body and outfit as in that picture\. All five/.test(e2.prompt), 'prompt copies the person from the photo');
   // photo + words; again reuses the upload
   await page.fill('#desc', 'wearing a black leather jacket'); await page.click('#go'); for(let i = 0; i < 80 && prompts.length < 3; i++) await page.waitForTimeout(100);
-  ok(uploads.length === 1 && /as in that picture, wearing a black leather jacket, three times/.test(by('TextEncodeQwenImage21')[0] && Object.values(prompts[2].g).find(n => n.class_type === 'TextEncodeQwenImage21').inputs.prompt), 'words add to the photo; photo not sent again');
+  ok(uploads.length === 1 && /as in that picture\. Wearing a black leather jacket\. All five/.test(by('TextEncodeQwenImage21')[0] && Object.values(prompts[2].g).find(n => n.class_type === 'TextEncodeQwenImage21').inputs.prompt), 'words add to the photo; photo not sent again');
   await page.click('#refDel'); ok(!(await page.$('#refPic img')), 'photo taken out');
   await page.screenshot({path:'/tmp/x/cc_qwen.png', fullPage:true});
   await page.selectOption('#ckpt', 'BismuthIlMix_v8.safetensors'); ok(await page.$eval('#refBox', b => b.hidden), 'back to Illustrious hides the photo box');

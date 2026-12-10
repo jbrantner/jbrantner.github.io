@@ -47,3 +47,8 @@ euler + Turbo 8-step `ManualSigmas`; `EmptyLatentImage` 1920×1088; `VAEDecode` 
 "the person from the reference picture, with exactly the same face, hair, body and outfit") + her words, three full-body views left to right
 front / side profile / behind, same person, white seamless background, soft even light, no text, real skin and fabric. A photo alone is enough
 (no words needed). No LoRAs or Fix faces on Qwen. Test: `NODE_PATH=$(npm root -g) node cc-4a2d87b53451/tests/t_cc_qwen.js`
+
+🙂 Face close-ups (2026-12-09, Qwen only, on by default, On/Off chips in the photo box): the bodies filled only ~40% of the width with ~140 px heads,
+so the prompt puts the three full-body views in the left two thirds and two large head-and-shoulders portraits stacked in the right third
+(front looking at the camera above, side profile below): "the same woman five times". Her words now get a sentence of their own.
+✂ Split into parts finds them with SAM (person / face), so it needs no change.

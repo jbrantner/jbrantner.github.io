@@ -115,6 +115,7 @@ select{padding:8px}
     <div class="row"><h2 style="flex:1">📷 Reference photo <span class="note">(optional)</span></h2><button id="refAdd" style="min-height:34px;font-size:14px">＋ Pick a photo</button></div>
     <div id="refPic"></div>
     <input type="file" id="refFile" accept="image/*" hidden>
+    <div class="row"><span class="lbl" style="flex:1">🙂 Face close-ups <span class="note">front + profile, on the right</span></span><div class="chips" id="faces"></div></div>
   </div>
 
   <div class="box" id="loraBox">
@@ -151,7 +152,7 @@ const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(
 const KEY = 'charcreator', LIBFILE = 'charcreator_library.json', POLL = window.CC_POLL || 2500;
 const get = (k, d) => { try{ const v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; }catch(e){ return d; } };
 const DEFAULT_LORA = {match:/disney.?pixar/i, file:'disney-pixar-style-illustrious-epoch-10.safetensors', words:'Disney Pixar style', str:1};
-const S = Object.assign({desc:'', subj:'auto', count:2, loras:null, items:[], gone:[], sel:null}, get(KEY, {}));
+const S = Object.assign({qfaces:true, desc:'', subj:'auto', count:2, loras:null, items:[], gone:[], sel:null}, get(KEY, {}));
 if(!S.loras) S.loras = [{file:DEFAULT_LORA.file, words:DEFAULT_LORA.words, str:DEFAULT_LORA.str, on:true}];
 let CKPT = ''; // the model picked this visit; every visit starts on Bismuth (Jordan)
 const keep = () => { try{ localStorage.setItem(KEY, JSON.stringify(S)); }catch(e){ toast('Phone storage is full: ' + e.message); } };
@@ -175,12 +176,20 @@ const isQwen = it => (it && it.ckpt || CKPT) === QWEN;
 function qwenPromptOf(it){ const subj = subjectOf(it.desc || '', it.subj), d = clean(it.desc);
   // (with a photo and nothing saying who, "person": the photo shows who it is)
   const guess = it.ref && (!it.subj || it.subj === 'auto') && !/\b(1girl|girl|woman|female|lady|she|her)\b/i.test(it.desc || '') && subj === '1girl';
-  const who = guess ? 'person' : subj === '1boy' ? 'man' : subj === '1other' ? 'character' : 'woman';
-  const looks = it.ref ? 'the ' + who + ' from the reference picture, with exactly the same face, hair, body and outfit as in that picture' + (d ? ', ' + d : '') : 'a ' + who + (d ? ': ' + d : '');
-  return 'A realistic character turnaround reference sheet, photographed in a studio. One wide picture shows ' + looks + ', three times side by side, full body from head to toe, '
-    + 'standing straight in a relaxed neutral pose with arms slightly away from the body: on the left seen from the front facing the camera, in the middle seen from the side in profile, '
-    + 'on the right seen from behind. All three views are the same person with an identical face, hairstyle, body and outfit. Plain seamless white studio background, soft even lighting, '
-    + 'no props, no text or labels. A real photograph with natural skin texture, real fabric detail and sharp focus.'; }
+  const who = guess ? 'person' : subj === '1boy' ? 'man' : subj === '1other' ? 'character' : 'woman', cap = t => t.charAt(0).toUpperCase() + t.slice(1);
+  // her words get a sentence of their own (in mid-sentence Qwen read them less clearly)
+  const looks = (it.ref ? 'The ' + who + ' is the one in the reference picture, with exactly the same face, hair, body and outfit as in that picture.' : '') + (d ? (it.ref ? ' ' : '') + cap(d) + '.' : '');
+  const pose = 'standing straight in a relaxed neutral pose with arms slightly away from the body';
+  const end = 'Plain seamless white studio background, soft even lighting, no props, no frames, no text or labels. A real photograph with natural skin texture, real fabric detail and sharp focus.';
+  // 🙂 Face close-ups (Jordan 2026-12-09: "should it also do a front and side view face with it? Would there be space"): the bodies only filled
+  // ~40% of the width and each head was ~140 px, so two large head-and-shoulders portraits go stacked in the right third
+  if(it.faces) return ['A realistic character turnaround reference sheet, photographed in a studio. One wide picture shows the same ' + who + ' five times.',
+    'On the left two thirds, three full-body views side by side, from head to toe, ' + pose + ': first from the front facing the camera, then from the side in profile, then from behind.',
+    'On the right third, two large close-up portraits stacked one above the other, each showing the head and the top of the shoulders: the upper one from the front looking at the camera, the lower one from the side in profile.',
+    looks, 'All five views are the same person with an identical face, hairstyle, body and outfit.', end].filter(Boolean).join(' ');
+  return ['A realistic character turnaround reference sheet, photographed in a studio. One wide picture shows the same ' + who + ' three times side by side, full body from head to toe, ' + pose
+    + ': on the left seen from the front facing the camera, in the middle seen from the side in profile, on the right seen from behind.',
+    looks, 'All three views are the same person with an identical face, hairstyle, body and outfit.', end].filter(Boolean).join(' '); }
 // who she described: her pick, else guessed from her words (a girl unless the words say a man/boy)
 function subjectOf(desc, pick){ if(pick && pick !== 'auto') return pick; const d = ' ' + String(desc).toLowerCase() + ' ';
   if(/\b1girl\b|\b(girl|woman|female|lady|she|her|princess|queen|maid|witch|nun|mother|sister|daughter|goddess|actress)\b/.test(d)) return '1girl';
@@ -342,6 +351,7 @@ async function create(){
   if(!CKPT) return say('No Illustrious model found on the PCs that are on.');
   const Q = CKPT === QWEN, spec = {desc, subj:S.subj, ckpt:CKPT, loras:Q ? [] : S.loras.filter(l => l.on).map(l => ({file:l.file, words:l.words, str:l.str, on:true}))};
   if(Q && S.ref) spec.ref = {id:S.ref.id, w:S.ref.w, h:S.ref.h, thumb:S.ref.thumb};
+  if(Q) spec.faces = S.qfaces !== false;
   const ready = readyFor(spec);
   if(!ready.length){ const p = onPcs()[0]; return say(pcName(p.url) + ' is missing ' + lacks(p.url, spec).join(', ') + '. Pick another model, or take that LoRA out.'); }
   const made = [];
@@ -381,7 +391,8 @@ function drawCkpts(){ const l = allCkpts(), s = $('#ckpt'), q = onPcs().some(p =
   drawModelBits(); }
 // Qwen shows the reference photo box and hides the LoRAs (they're Illustrious ones)
 function drawModelBits(){ const Q = CKPT === QWEN; $('#refBox').hidden = !Q; $('#loraBox').hidden = Q; drawRef(); drawFixed(); }
-function drawRef(){ $('#refPic').innerHTML = S.ref ? `<div class="row"><img src="${esc(S.ref.thumb)}" alt="Reference photo" style="height:96px;border-radius:8px;border:1px solid var(--line)"><span class="note" style="flex:1">Their face, hair, body and outfit are copied into all three views. Your words can add or change things.</span><button class="x" id="refDel" title="Take it out">✕</button></div>`
+function drawFaces(){ const on = S.qfaces !== false; $('#faces').innerHTML = `<button aria-pressed="${on}" data-f="1">On</button><button aria-pressed="${!on}" data-f="0">Off</button>`; }
+function drawRef(){ drawFaces(); $('#refPic').innerHTML = S.ref ? `<div class="row"><img src="${esc(S.ref.thumb)}" alt="Reference photo" style="height:96px;border-radius:8px;border:1px solid var(--line)"><span class="note" style="flex:1">Their face, hair, body and outfit are copied into all three views. Your words can add or change things.</span><button class="x" id="refDel" title="Take it out">✕</button></div>`
     : '<p class="note">One photo of the character (any angle). Leave it empty to make someone new from your words.</p>'; $('#refAdd').textContent = S.ref ? '↺ Change' : '＋ Pick a photo'; }
 function drawLoras(){ const have = new Set(allLoras().map(n => base(n).toLowerCase())), known = onPcs().length > 0;
   $('#loras').innerHTML = S.loras.length ? S.loras.map((l, i) => { const miss = known && !have.has(base(l.file).toLowerCase());
@@ -397,7 +408,7 @@ function draw(){ const m = $('#msg'); m.hidden = !MSG; m.textContent = MSG;
   $('#count').innerHTML = [1, 2, 4].map(c => `<button aria-pressed="${S.count === c}" data-c="${c}">${c}×</button>`).join('');
   drawFixed(); drawView(); drawLib(); }
 function drawFixed(){ const who = subjectOf($('#desc').value, S.subj);
-  if(CKPT === QWEN){ $('#fixed').textContent = 'Qwen 2.1: realistic photo sheet, 16:9 (1920×1088), 8 steps, white background, front/side/back views' + (S.ref ? ', copying your reference photo.' : '.') + (S.subj === 'auto' && $('#desc').value.trim() ? ' Auto reads it as a ' + (who === '1boy' ? 'man' : who === '1other' ? 'character' : 'woman') + '.' : ''); return; }
+  if(CKPT === QWEN){ $('#fixed').textContent = 'Qwen 2.1: realistic photo sheet, 16:9 (1920×1088), 8 steps, white background, front/side/back views' + (S.qfaces !== false ? ' + front and profile face close-ups' : '') + (S.ref ? ', copying your reference photo.' : '.') + (S.subj === 'auto' && $('#desc').value.trim() ? ' Auto reads it as a ' + (who === '1boy' ? 'man' : who === '1other' ? 'character' : 'woman') + '.' : ''); return; }
   $('#fixed').textContent = 'Always: 16:9 (1344×768), 28 steps, Finishing pass, Fix faces, white background, front/side/back views.' + (S.subj === 'auto' && $('#desc').value.trim() ? ' Auto reads it as ' + who + '.' : ''); }
 
 // ---------- events
@@ -407,6 +418,7 @@ $('#subj').addEventListener('click', e => { const b = e.target.closest('[data-s]
 $('#count').addEventListener('click', e => { const b = e.target.closest('[data-c]'); if(!b) return; S.count = +b.dataset.c; keep(); draw(); });
 $('#ckpt').addEventListener('change', e => { CKPT = e.target.value; drawModelBits(); });
 $('#refAdd').addEventListener('click', () => $('#refFile').click());
+$('#faces').addEventListener('click', e => { const b = e.target.closest('[data-f]'); if(!b) return; S.qfaces = b.dataset.f === '1'; keep(); drawFaces(); drawFixed(); });
 $('#refPic').addEventListener('click', e => { if(!e.target.closest('#refDel')) return; if(S.ref) IDB.del('ref_' + S.ref.id); S.ref = null; keep(); drawRef(); drawFixed(); });
 $('#refFile').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if(!f) return;
   try{ const r = await shrinkRef(f), id = uid('r'); await IDB.put('ref_' + id, r.blob); S.ref = {id, w:r.w, h:r.h, thumb:r.thumb}; keep(); drawRef(); drawFixed(); }catch(x){ toast(x.message || "Couldn't read that photo"); } });
