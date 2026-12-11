@@ -124,5 +124,21 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   const a1 = away(); await page.evaluate(() => { window.__mark = 1; REEL.eOne(() => new Promise(ok => { window.__go = ok; })); window.__H = true; document.dispatchEvent(new Event('visibilitychange')); });
   await page.waitForTimeout(500); await page.evaluate(() => { window.__H = false; document.dispatchEvent(new Event('visibilitychange')); window.__go({ids:[]}); }); await page.waitForTimeout(2500);
   ok(away()===a1 && await page.evaluate(() => window.__mark===1), 'back before the send was through: no hand-over and no reload');
+  // 🌙 the 2026-12-11 case: back from away, a send tapped during the check-in waits for it (and never goes out if the check-in reloads)
+  const handOff = async () => { await page.evaluate(() => { window.__H = true; document.dispatchEvent(new Event('visibilitychange')); }); await page.waitForTimeout(1500); };
+  await handOff(); ok(await page.evaluate(() => REEL.RHOLD()), 'put away with work: handed over (held)');
+  RUN.worker = true; await page.evaluate(() => { window.__ran = 0; window.__H = false; document.dispatchEvent(new Event('visibilitychange')); }); await page.waitForTimeout(800);
+  await page.evaluate(() => { REEL.eOne(() => { window.__ran = 1; return {ids:[]}; }); }); await page.waitForTimeout(3000);
+  ok(await page.evaluate(() => window.__ran)===0, 'a send tapped during the check-in waits');
+  RUN.worker = false; await page.waitForTimeout(5000);
+  ok(await page.evaluate(() => window.__ran===1 && !REEL.RHOLD()), 'once the check-in is over (nothing newer on Render) the send goes');
+  // the check-in takes Render's newer copy and reloads: the waiting send never ran
+  await handOff(); RUN.worker = true;
+  await page.evaluate(() => { sessionStorage.setItem('ranB', '0'); window.__H = false; document.dispatchEvent(new Event('visibilitychange')); }); await page.waitForTimeout(800);
+  await page.evaluate(() => { REEL.eOne(() => { sessionStorage.setItem('ranB', '1'); return {ids:[]}; }); });
+  { const ls = await page.evaluate(() => { const o = {}; for(const k of ['h3reel', 'h3reel_engine', 'h3deck']){ const v = localStorage.getItem(k); if(v!=null) o[k] = v; } return o; });
+    UD['h3reel_run.json'] = JSON.stringify({v:1, t:Date.now() + 1000, by:'worker', ls}); }
+  RUN.worker = false; await page.waitForNavigation({timeout:20000}).catch(() => {}); await page.waitForTimeout(1500);
+  ok(await page.evaluate(() => sessionStorage.getItem('ranB'))==='0', 'the check-in reloaded from Render\'s copy and the waiting send never went out (so nothing renders off the timeline)');
   await br.close(); srv.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);
 })();
