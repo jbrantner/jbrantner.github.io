@@ -1825,11 +1825,57 @@ function exportGif(){if(!glOk())return;toast('Making your GIF…');
     q('#gTurn').onclick=()=>{gifTurn=!gifTurn;done();exportGif()};
     try{const file=new File([blob],'shape-studio.gif',{type:'image/gif'});if(navigator.canShare&&navigator.canShare({files:[file]})){const sb=q('#gShare');sb.hidden=false;sb.onclick=()=>navigator.share({files:[file]}).catch(()=>{})}}catch(e){}
     sfx('pop',1.2)},60)}
-const SS_VER=32; // bump on every release so the phone app shows which version it has
+const SS_VER=33; // bump on every release so the phone app shows which version it has
+// ---------- send to Drape Lab: turn the piece into a mesh (surface nets over mapJ) and copy it as text ----------
+function drapeMesh(){buildRL(0);const vis=RL.filter(e=>!e.cut&&!e.g.hid&&!e.g._del);if(!vis.length)return null;
+  let lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9];
+  for(const e of vis)for(const p of e.m?[e.p,refl(e.p,mpOf(e.g))]:[e.p])for(let k=0;k<3;k++){lo[k]=Math.min(lo[k],p[k]-e.br);hi[k]=Math.max(hi[k],p[k]+e.br)}
+  const run=res=>{const span=Math.max(hi[0]-lo[0],hi[1]-lo[1],hi[2]-lo[2]),h=span/res,N=[0,1,2].map(k=>Math.ceil((hi[k]-lo[k])/h)+2),o=lo.map(v=>v-h*.5);
+    const nx=N[0],ny=N[1],nz=N[2],F=new Float32Array(nx*ny*nz),at=(i,j,k)=>i+nx*(j+ny*k);
+    for(let k=0;k<nz;k++)for(let j=0;j<ny;j++)for(let i=0;i<nx;i++)F[at(i,j,k)]=mapJ([o[0]+i*h,o[1]+j*h,o[2]+k*h]).d;
+    const vid=new Int32Array(nx*ny*nz).fill(-1),P=[],T=[];
+    const E=[[0,0,0,1,0,0],[0,1,0,1,1,0],[0,0,1,1,0,1],[0,1,1,1,1,1],[0,0,0,0,1,0],[1,0,0,1,1,0],[0,0,1,0,1,1],[1,0,1,1,1,1],[0,0,0,0,0,1],[1,0,0,1,0,1],[0,1,0,0,1,1],[1,1,0,1,1,1]];
+    for(let k=0;k<nz-1;k++)for(let j=0;j<ny-1;j++)for(let i=0;i<nx-1;i++){let s=[0,0,0],n=0;
+      for(const e of E){const a=F[at(i+e[0],j+e[1],k+e[2])],b=F[at(i+e[3],j+e[4],k+e[5])];if((a<0)!==(b<0)){const t=a/(a-b);s[0]+=e[0]+(e[3]-e[0])*t;s[1]+=e[1]+(e[4]-e[1])*t;s[2]+=e[2]+(e[5]-e[2])*t;n++}}
+      if(n){vid[at(i,j,k)]=P.length;P.push([o[0]+(i+s[0]/n)*h,o[1]+(j+s[1]/n)*h,o[2]+(k+s[2]/n)*h])}}
+    // one quad per crossing grid edge, from the 4 cells around it, wound so it faces out
+    const quad=(a,b,c,d,flip)=>{if(a<0||b<0||c<0||d<0)return;if(flip){const t=b;b=d;d=t}
+      const L=(x,y)=>(P[x][0]-P[y][0])**2+(P[x][1]-P[y][1])**2+(P[x][2]-P[y][2])**2;
+      if(L(a,c)<=L(b,d))T.push(a,b,c,a,c,d);else T.push(a,b,d,b,c,d)};
+    for(let k=1;k<nz-1;k++)for(let j=1;j<ny-1;j++)for(let i=0;i<nx-1;i++){const a=F[at(i,j,k)],b=F[at(i+1,j,k)];if((a<0)===(b<0))continue;
+      quad(vid[at(i,j-1,k-1)],vid[at(i,j,k-1)],vid[at(i,j,k)],vid[at(i,j-1,k)],a>=0)}
+    for(let k=1;k<nz-1;k++)for(let j=0;j<ny-1;j++)for(let i=1;i<nx-1;i++){const a=F[at(i,j,k)],b=F[at(i,j+1,k)];if((a<0)===(b<0))continue;
+      quad(vid[at(i-1,j,k-1)],vid[at(i-1,j,k)],vid[at(i,j,k)],vid[at(i,j,k-1)],a>=0)}
+    for(let k=0;k<nz-1;k++)for(let j=1;j<ny-1;j++)for(let i=1;i<nx-1;i++){const a=F[at(i,j,k)],b=F[at(i,j,k+1)];if((a<0)===(b<0))continue;
+      quad(vid[at(i-1,j-1,k)],vid[at(i,j-1,k)],vid[at(i,j,k)],vid[at(i-1,j,k)],a>=0)}
+    return {P,T}};
+  let res=30,m=run(res);if(m.P.length>1700){res=Math.max(12,Math.floor(res*Math.sqrt(1500/m.P.length)));m=run(res)}else if(m.P.length<500&&m.P.length){res=Math.min(48,Math.floor(res*Math.sqrt(800/m.P.length)));m=run(res)}
+  if(!m.P.length||m.P.length>65000)return null;
+  const C=m.P.map(p=>{const r=mapJ(p);return clamp(r.c|0,0,PAL.length-1)});
+  return {P:m.P,T:m.T,C}}
+function drapeText(){const m=drapeMesh();if(!m)return null;
+  const b64=u8=>{let s='';for(let i=0;i<u8.length;i+=8192)s+=String.fromCharCode.apply(null,u8.subarray(i,i+8192));return btoa(s)};
+  let lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9];for(const p of m.P)for(let k=0;k<3;k++){lo[k]=Math.min(lo[k],p[k]);hi[k]=Math.max(hi[k],p[k])}
+  const sc=Math.max(hi[0]-lo[0],hi[1]-lo[1],hi[2]-lo[2])||1,q=new Int16Array(m.P.length*3);
+  m.P.forEach((p,i)=>{for(let k=0;k<3;k++)q[i*3+k]=Math.round(((p[k]-(lo[k]+hi[k])/2)/sc)*60000)});
+  return JSON.stringify({ss2drape:1,name:'Shape piece',pal:PAL,P:b64(new Uint8Array(q.buffer)),T:b64(new Uint8Array(Uint16Array.from(m.T).buffer)),C:b64(Uint8Array.from(m.C))})}
+function sendToDrape(){let txt=null;try{txt=drapeText()}catch(e){reportErr(e)}
+  if(!txt){toast('Make something first, then send it.');return}
+  const done=()=>toast('Copied! In Drape Lab tap + then “From Shape Studio”.','big');
+  const box=()=>{const m=modal(`<h3>Send to Drape Lab</h3><p style="margin:0 0 8px">Copy this, then in Drape Lab tap <b>+</b> and <b>From Shape Studio</b>.</p>
+    <textarea id="dTxt" readonly style="width:100%;height:90px;font-size:11px;border-radius:10px"></textarea>
+    <div class="acts"><button id="dCopy" class="on">Copy</button><button id="dFile">Save as file</button><button id="dClose">Done</button></div>`);
+    const t=m.querySelector('#dTxt');t.value=txt;
+    m.querySelector('#dCopy').onclick=()=>{t.focus();t.select();t.setSelectionRange(0,txt.length);let ok=false;try{ok=document.execCommand('copy')}catch(e){}
+      if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(txt).then(()=>{m.remove();done()},()=>{if(ok){m.remove();done()}else toast('Long-press the text box and choose Copy.')});else if(ok){m.remove();done()}};
+    m.querySelector('#dFile').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'application/json'}));a.download='shape-for-drape-lab.json';document.body.appendChild(a);a.click();a.remove()};
+    m.querySelector('#dClose').onclick=()=>m.remove()};
+  if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(txt).then(done,box);else box()}
 function openMenu(){
   // grouped so it scans quickly: save, how it looks, how it feels, your piece
   const m=modal(`<h3>Shape Studio</h3>
   <h4>Save</h4><div class="acts" style="margin-top:0"><button id="mPic">Picture</button><button id="mSheet">8-way sheet</button><button id="mGif">GIF</button></div>
+  <div class="acts"><button id="mDrape">Send to Drape Lab</button></div>
   <h4>Look</h4>
   <label class="set"><span class="lt">Pixel detail <span class="v" id="mResV">${OPT.res}</span></span><input id="mRes" type="range" min="70" max="260" step="2" value="${OPT.res}" aria-describedby="mResH"><small id="mResH">Pixels across the model. Zooming only makes them bigger.</small></label>
   <div class="set">Outline<div class="acts" style="margin:0" id="mOut"></div></div>
@@ -1847,7 +1893,7 @@ function openMenu(){
   q('#mHap').onclick=e=>{OPT.hap=OPT.hap?0:1;setTog(e.currentTarget,OPT.hap);save();buzz()};
   [['8',8],['12',12],['24',24],['Smooth',60]].forEach(([n,v])=>{const b=mkTog(n,()=>{OPT.fps=v;q('#mFps').querySelectorAll('button').forEach(x=>setTog(x,x===b));save();dirty()},OPT.fps===v,'');q('#mFps').appendChild(b)});
   q('#mPic').onclick=()=>{m.remove();exportPic()};q('#mSheet').onclick=()=>{m.remove();exportSheet()};q('#mGif').onclick=()=>{m.remove();exportGif()};q('#mFrame').onclick=()=>{m.remove();frameAll()};
-  q('#mHelp').onclick=()=>{m.remove();help()};
+  q('#mDrape').onclick=()=>{m.remove();sendToDrape()};q('#mHelp').onclick=()=>{m.remove();help()};
   q('#mSample').onclick=()=>{m.remove();sample();sel=null;renderPanel();commit();frameAll();toast('Sample loaded. Undo brings your piece back.')};
   q('#mNew').onclick=()=>{m.remove();S.shapes=[newShape(0,{p:[0,9,0],sz:1.3,c:curC,m:0})];anim(S.shapes[0],'pop',420);sel=null;renderPanel();commit();frameAll();toast('A fresh start. Undo brings your piece back.')};
   q('#mClose').onclick=()=>m.remove()}
@@ -2014,7 +2060,7 @@ else{
   frameAll();requestAnimationFrame(loop);setTimeout(warmBlend,1500);
   booted=true;if(fellBack)save();
   let seen=false,ver=0;try{seen=!!localStorage.getItem('shape-studio-seen');localStorage.setItem('shape-studio-seen','1');ver=+localStorage.getItem('shape-studio-ver')||0;localStorage.setItem('shape-studio-ver',SS_VER)}catch(e){}
-  if(!seen)help();else if(ver<SS_VER)setTimeout(()=>toast(`Updated to version ${SS_VER}: steadier, clearer and easier to reach.`),600);
+  if(!seen)help();else if(ver<SS_VER)setTimeout(()=>toast(`Updated to version ${SS_VER}: ☰ menu can now send your piece to Drape Lab.`),600);
 }
 window.__ss={get S(){return S},set S(v){S=v},buildRL,get scene(){return scene},get RL(){return RL},renderStill,toScreen,hpos:()=>sel&&sel.t===PATH?ctrlOf(sel).map((_,i)=>toScreen(ctrlWorld(sel,i))):[],cam,L,drawFrame,pickShape,march,select,dropNew,setArm,get sel(){return sel},finishStroke,setStroke:s=>{stroke=s},renderPanel,frameAll};
 </script>
