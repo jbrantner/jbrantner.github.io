@@ -136,6 +136,12 @@ Test: `CLIP=<a ~5 s webm> NODE_PATH=$(npm root -g) node reel-5b1e7c94d2a0/tests/
 ✨ pass through the H3 ControlNet (upGraph `u.act`, same window/padding as the pass), so a Strong pass can restyle while the acting stays.
 Uses Restyle's how-closely pick and depth switch (S.rsF, S.rsDepth); S.upAct turns it on.
 
+### Restyle at 0.9 MP fits in 8 GB (2026-12-17)
+Jordan 2026-12-11: Render ran out of GPU memory on a 0.9 MP restyle. Any render steered by a 🦴 skeleton/depth guide (🧬 Restyle All new,
+🦴 Keep the acting in ↻/🎨) at ≥0.8 MP is now split into ≤2.5 s pieces (`CTL_BIG_PIECE`, engine `ctlCap` in `currentPlan`), joined by
+Motion Context like any long clip; standard size keeps 5 s pieces. A piece that still runs out of memory goes again skeleton only (no depth
+read, no depth ControlNet). Test in tests/t_restyle.js.
+
 ### Restyle carries on, Stronger and All new (2026-11-29)
 - 🧬 Restyle › ⛓ Carry on from the clip before (on by default): carries on from the clip before's pick where that clip ends (its last frames pinned, as ➕ Next), rendered from this clip's trim start; the acting guide's first frame is held over the pinned frames so it lines up. First clip / new-shot cut / unlinked = fresh.
 - 🧬 Restyle › 📦 Show it the original's set and props (off by default): a middle frame of the clip as a <Ref Image> for the place and props (can pull the old look back in).
