@@ -214,5 +214,17 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
   await page.click('#editBtn'); await page.waitForTimeout(400); await page.click('#edM [data-m="change"]'); await page.waitForTimeout(300); await page.click('#edCAct');
   await page.fill('#edW', 'Mia waves'); n0 = graphs().length; await page.click('#edCGo'); await page.waitForTimeout(4000);
   g = graphs().slice(n0); ok(g.length >= 1 && !nodes(g[0].g, 'MiniMaxH3FunControlNetApply').length, 'switch off: an ordinary 🎨 Change it');
+  // 🧠 0.9 MP (Jordan 2026-12-11: "Render ran out of memory when I did a restyle at 0.9 mp … auto split it into smaller pieces"): a restyle at
+  // ≥0.8 MP is split into ≤2.5 s pieces joined by Motion Context; the same restyle at the standard size stays one 5 s piece
+  const rsPieces = async mp => { await finish(); const b0 = await eng.evaluate(mp => { H3.S.reelMp = mp; return H3.S.takes.map(t => t.id); }, mp);
+    await page.evaluate(async id => { await REEL.E().restyle({take:id, words:'Pip dances in the kitchen', who:['Lpip'], n:1, depth:false, ctx:null}); }, src); await page.waitForTimeout(3000);
+    return eng.evaluate(b0 => { const t = H3.S.takes.find(x => !b0.includes(x.id)); return t ? {w:t.w, h:t.h, n:t.pieces.length, len:t.pieces.map(p => p.gen), secs:t.seconds} : null; }, b0); };
+  const big = await rsPieces(0.9), std = await rsPieces(0);
+  ok(big && big.w * big.h >= 0.8e6 && big.n >= 2 && big.len.every(g => g <= 73) && std && std.n===1 && std.w * std.h < 0.5e6, '0.9 MP restyle goes in ≤2.5 s pieces, standard size stays one piece (' + JSON.stringify({big, std}) + ')');
+  { await finish(); const b0 = await eng.evaluate(() => { H3.S.reelMp = 0; return H3.S.takes.map(t => t.id); });
+    await page.evaluate(async id => { await REEL.E().restyle({take:id, words:'Pip dances', who:['Lpip'], n:1, depth:true}); }, src); await page.waitForTimeout(3000);
+    const cnt = await eng.evaluate(b0 => { const t = H3.S.takes.find(x => !b0.includes(x.id)); if(!t) return null; const oi = pcOf(t.pc).oi, nm = {};
+      const C = k => Object.values(pieceGraph(Object.assign({}, t, {oomTry:k}), 0, oi, nm).g).filter(n => n.class_type==='MiniMaxH3FunControlNetApply').length; return {ctl2:!!t.ctl2, first:C(0), retry:C(1)}; }, b0);
+    ok(cnt && cnt.ctl2 && cnt.first===2 && cnt.retry===1, 'sent again after running out of GPU memory: skeleton only, no depth (' + JSON.stringify(cnt) + ')'); }
   await br.close(); srv.close(); console.log(fails ? fails + ' FAILED' : 'ALL PASS'); process.exit(fails ? 1 : 0);
 })();
