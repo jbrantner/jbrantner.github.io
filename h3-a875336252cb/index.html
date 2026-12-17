@@ -1056,7 +1056,7 @@ function onPreview(url, buf){
 // (2026-12-05) MiniMax H3 Image / P-H3 Image are still-picture models: they can't sample a video latent (SamplerCustomAdvanced "tuple index out
 // of range" in MiniMaxH3Image.extra_conds), so they are never a clip model or a 🔀 Finish with choice
 const isStill = n => /h3[_\-\s]?image/i.test(bn(String(n || '')));
-const isH3 = n => !isStill(n) && (/(^|[\\/])(minimax|h3)[\\/]/i.test(String(n)) || /minimax|mmh3|dasiwa|singularity|10eros|ultima|(^|[_\W])h3/i.test(bn(n)) && !/qwen|wan|flux|krea|seedvr|hunyuan|trellis|rt_detr/i.test(bn(n)));
+const isH3 = n => !isStill(n) && (/(^|[\\/])(minimax|h3)[\\/]/i.test(String(n)) || /minimax|mmh3|dasiwa|singularity|10eros|ultima|triprism|sensenova|(clean|hand|silk|ink)tie|(^|[_\W])h3/i.test(bn(n)) && !/qwen|wan|flux|krea|seedvr|hunyuan|trellis|rt_detr/i.test(bn(n)));
 const famKey0 = n => bn(n).replace(/\.[a-z0-9]+$/i, '').replace(/turbo/ig, '').replace(/_\d{5,}/g, '').replace(/[_-]?int8/ig, '').replace(/[_\-\s]+/g, '_').replace(/^_|_$/g, '').toLowerCase();
 // the official models under their other (Civitai) name are the same file (hardlinks on Render): one family, so a PC with either name can take
 // it (Jordan 2026-11-06: Main has minimax_h3_ref2va_pruned_int8_convrot, the phone had picked Render's minimaxH3INT8INT4_ref2vaINT8Pruned)
@@ -1070,7 +1070,8 @@ function famLabel(k){ k = normKey(k);
   { const d = k.match(/^dasiwa_hybrid_v(\d+)(_fl2v)?$/); if(d) return 'DaSiWa Hybrid V' + d[1] + (d[2] ? ' First/last frame' : ''); }
   if(/fl2v/.test(k)) return 'MiniMax H3 First/last frame (official)';
   if(/ref2v/.test(k)) return 'MiniMax H3 Reference (official)';
-  if(TRI(k)) return 'TriPRISM TurboFusion';
+  if(TIE(k)) return tieLabel(k);
+  if(TRI(k)) return /sensenova/.test(k) ? 'SenseNova Realita × TriPRISM' : 'TriPRISM TurboFusion';
   if(/ultima/.test(k)) return 'Ultima Hybrid' + ((k.match(/lv(\d+)/) || [])[1] ? ' Lv' + k.match(/lv(\d+)/)[1] : '');
   if(/singularity/.test(k)) return 'Singularity V2 x 10Eros' + ((k.match(/prism_?(\w+)$/) || [])[1] ? ' · PRISM ' + k.match(/prism_?(\w+)$/)[1].toUpperCase() : '');
   let s = k.replace(/^dasiwaminimaxh3_/, '').replace(/^dasiwa/, 'DaSiWa ').replace(/_/g, ' ');
@@ -1093,6 +1094,9 @@ function resolveModel(oi, key, turbo){ key = normKey(key);
   // Singularity (PRISM merges) has the 8-step turbo baked in: Turbo and Regular are the same file at 8 steps, no extra LoRA
   // TriPRISM TurboFusion (Civitai 3019421 v3488344, Jordan 2026-11-27): turbo baked in, the creator's 6 steps lcm / beta57, no LoRAs (Render test: 73 s vs PIKA 104 s)
   if(TRI(key) && (b || t)) return {unet:b || t, steps:TRI_STEPS, fl2v, label:bn(b || t) + ' · turbo built in'};
+  // HandTie / SilkTie / CleanTie / InkTie V2Sing hybrids (Civitai 3061357 v3518365, Jordan 2026-12-17): turbo baked in (don't add a turbo LoRA),
+  // the creator's 8 steps lcm / beta57, shift 12 / 3 (MiniMaxH3's own), no LoRAs
+  if(TIE(key) && (b || t)) return {unet:b || t, steps:TIE_STEPS, fl2v, label:bn(b || t) + ' · turbo built in'};
   if(/singularity|prism/.test(key) && b) return {unet:b, steps:8, fl2v, label:bn(b) + ' · turbo built in'};
   // Ultima NSFW Hybrid (Civitai 3047487, Jordan 2026-11-22): turbo baked in, the creator's 6 steps er_sde / beta, no LoRAs
   if(ULT(key)) return {unet:b || t, steps:ULT_STEPS, fl2v, label:bn(b || t) + ' · turbo built in'};
@@ -1124,6 +1128,11 @@ const ULT = k => /ultima/i.test(String(k || '')), ULT_STEPS = 6;
 // a family whose only files are named turbo (e.g. a DaSiWa Turbo download): run it as Turbo, there is no Regular file to fall back on
 const famTurboOnly = key => { key = normKey(key); const fs = S.pcs.flatMap(p => { const oi = pcOf(p.url).oi; return oi ? combo(oi, 'UNETLoader', 'unet_name').filter(n => isH3(n) && famKey(n)===key) : []; }); return fs.length > 0 && fs.every(n => /turbo/i.test(bn(n))); };
 const TRI = k => /triprism/i.test(String(k || '')), TRI_STEPS = 6;
+// the Tie family (HandTie V2 Core / NsfwPLUS, SilkTie x 10Eros Pure, CleanTie, InkTie): 8 steps lcm / beta57, like TriPRISM's sampler
+const TIE = k => /(clean|hand|silk|ink)tie/i.test(String(k || '')), TIE_STEPS = 8, L57 = k => TRI(k) || TIE(k);
+const tieName = k => { const m = String(k || '').match(/(clean|hand|silk|ink)tie/i); return m ? m[1].charAt(0).toUpperCase() + m[1].slice(1).toLowerCase() + 'Tie' : ''; };
+const tieLabel = k => { k = String(k || '').toLowerCase(); const v = (k.match(/_v(\d+)/) || [])[1], x = /core/.test(k) ? 'Core' : /nsfwplus/.test(k) ? 'NsfwPLUS' : /pure/.test(k) ? (/10eros/.test(k) ? 'x 10Eros ' : '') + 'Pure' : /anatomy/.test(k) ? 'Anatomy' : '';
+  return [tieName(k), v ? 'V' + v : '', x].filter(Boolean).join(' '); };
 const lorasOf = t => (t.loras || (t.lora ? [{name:t.lora, str:+t.loraStr || 1, words:t.words || ''}] : [])).filter(l => l.name);
 // ✨ Quality boost (Jordan 2026-11-18: "All 5 Lora's together look really good… a toggle, on by default", LoRAs and trigger word out of sight):
 // five quality LoRAs added at send time to every take made with the switch on; whichever of them the PC has (never blocks a PC)
@@ -1139,7 +1148,7 @@ const isBoost = n => BOOST.some(b => b.re.test(bn(n))) || /minimax_h3_cinematic_
 // TriPRISM and Ultima too, on both stages of a duo run. Reel never adds the older automatic boost (BOOST / BOOST_PIKA) any more.
 // Only the ones a PC has are sent (never blocks a PC); still left out of a 🧊 3D / ✏ 2D styled take, where they'd pull it to live action
 const BOOST_REAL = [{re:/mmh3-realism-v2.*ref2va/i, str:0.5}, {re:/detailslider-v1/i, str:0.75}, {re:/mmh3-realismslider-v1/i, str:0.5}, {re:/h3-realism-people/i, str:0.5, words:'r34l1sm'}, {re:/minimax_h3_cinematic_v2/i, str:0.5}];
-const boostLoras = (oi, t, up) => { if(!t || !oi || !t.boost) return []; const real = t.boost==='real'; if(!real && (ENGINE || ULT(t.model) || TRI(t.model))) return []; /* TriPRISM: realism slider already baked in */ /* Ultima: the creator says no LoRAs */ /* Reel: only with ✨ Realism LoRAs picked */ const q = !t.styled && !(t.h3 && t.h3.quality===true && /^(3d|2d)$/.test(t.h3.qstyle || '')); /* photoreal LoRAs would fight 🧊 3D / ✏ 2D */ const have = combo(oi, 'LoraLoaderModelOnly', 'lora_name'), mine = new Set(lorasOf(t).map(l => l.name));
+const boostLoras = (oi, t, up) => { if(!t || !oi || !t.boost) return []; const real = t.boost==='real'; if(!real && (ENGINE || ULT(t.model) || L57(t.model))) return []; /* TriPRISM: realism slider already baked in */ /* Ultima: the creator says no LoRAs */ /* Reel: only with ✨ Realism LoRAs picked */ const q = !t.styled && !(t.h3 && t.h3.quality===true && /^(3d|2d)$/.test(t.h3.qstyle || '')); /* photoreal LoRAs would fight 🧊 3D / ✏ 2D */ const have = combo(oi, 'LoraLoaderModelOnly', 'lora_name'), mine = new Set(lorasOf(t).map(l => l.name));
   return (q ? (real ? BOOST_REAL : /singularity|prism/.test(normKey(t.model || '')) ? BOOST_PIKA : BOOST) : []).filter(b => !(up && /cinematic/.test(String(b.re)))).map(b => ({name:have.find(n => b.re.test(bn(n))), str:b.str, words:b.words || ''})).filter(l => l.name && !mine.has(l.name)); };
 // ⚡ Fast attention (Jordan 2026-11-18, "keep the quality while speeding up"): ComfyUI's built-in ModelAttentionBackend set to
 // comfy kitchen attention (INT8 attention) after every MiniMax H3 video UNETLoader, added at send time so every kind of job gets it.
@@ -3938,7 +3947,7 @@ function pieceGraph(t, i, oi, names, X){ // X (🧵 seams in one job): {add, g, 
       out = nm(add('SamplerCustomAdvanced', {noise:[add('DisableNoise', {}), 0], guider:[guiderOf(add, oi, t, m2, cond, clip), 0], sampler:smp, sigmas:[add('SplitSigmas', {sigmas:p8, step:P.j}), 1], latent_image:[a1, 0]}), finZ(t) ? 'MiniMax Turbo' : finLab(pk), n1, n2, n1 + n2);
     } else { const jj = Math.max(P.j, Math.min(N2 - 1, Math.round(N2 * (1 - den))));
       out = nm(add('SamplerCustomAdvanced', {noise:[add('RandomNoise', {noise_seed:seed}), 0], guider:[guiderOf(add, oi, t, m2, cond, clip), 0], sampler:smp, sigmas:[add('SplitSigmas', {sigmas:p8, step:jj}), 1], latent_image:lat0}), finZ(t) ? 'MiniMax Turbo' : finLab(pk), 0, N2 - jj, N2 - jj); }
-  } else { const u = ULT(t.model), tr = TRI(t.model) && !triSteady(t), b57 = tr && (combo(oi, 'BasicScheduler', 'scheduler') || []).includes('beta57'), sg = u || tr ? [add('BasicScheduler', {model, scheduler:b57 ? 'beta57' : 'beta', steps, denoise:den}), 0] : TRI(t.model) ? [add('BasicScheduler', {model, scheduler:'simple', steps, denoise:den}), 0] : [sig, 0]; // Ultima: the creator's er_sde / beta; TriPRISM: lcm / beta57 (a 🧭 steady carry-on: res_multistep / simple)
+  } else { const u = ULT(t.model), tr = (TRI(t.model) && !triSteady(t)) || TIE(t.model), b57 = tr && (combo(oi, 'BasicScheduler', 'scheduler') || []).includes('beta57'), sg = u || tr ? [add('BasicScheduler', {model, scheduler:b57 ? 'beta57' : 'beta', steps, denoise:den}), 0] : TRI(t.model) ? [add('BasicScheduler', {model, scheduler:'simple', steps, denoise:den}), 0] : [sig, 0]; // Ultima: the creator's er_sde / beta; TriPRISM: lcm / beta57 (a 🧭 steady carry-on: res_multistep / simple)
     out = add('SamplerCustomAdvanced', {noise:[add('RandomNoise', {noise_seed:seed}), 0], guider:[guider, 0], sampler:[add('KSamplerSelect', {sampler_name:u ? 'er_sde' : tr ? 'lcm' : 'res_multistep'}), 0], sigmas:sg, latent_image:lat0}); } }
   function timedRun(){ // ⏱ the steps cut where a timed LoRA comes on or goes off; each stretch samples with the LoRAs that are on there
     // (the same model under them, so nothing reloads from disk; the last stretch's latent carries straight into the next, no new noise)
@@ -3965,7 +3974,7 @@ function pieceGraph(t, i, oi, names, X){ // X (🧵 seams in one job): {add, g, 
       const jj = Math.max(P.j, Math.min(N2 - 1, Math.round(N2 * (1 - den))));
       return segs(p8, N2, jj, N2, T2, mk2, noise, lat0, smp, FL, 0, 1)[0]; }
     // one model: a redo at a strength runs the tail of the longer schedule BasicScheduler would have cut it from, so the windows stay where they are
-    const u = ULT(t.model), tr = TRI(t.model) && !triSteady(t), b57 = tr && (combo(oi, 'BasicScheduler', 'scheduler') || []).includes('beta57'), N = den >= 0.995 ? steps : Math.max(steps, Math.floor(steps / den)), smp = [add('KSamplerSelect', {sampler_name:u ? 'er_sde' : tr ? 'lcm' : 'res_multistep'}), 0];
+    const u = ULT(t.model), tr = (TRI(t.model) && !triSteady(t)) || TIE(t.model), b57 = tr && (combo(oi, 'BasicScheduler', 'scheduler') || []).includes('beta57'), N = den >= 0.995 ? steps : Math.max(steps, Math.floor(steps / den)), smp = [add('KSamplerSelect', {sampler_name:u ? 'er_sde' : tr ? 'lcm' : 'res_multistep'}), 0];
     return segs([add('BasicScheduler', {model, scheduler:u || tr ? (b57 ? 'beta57' : 'beta') : 'simple', steps:N, denoise:1}), 0], N, N - steps, N, TL, mk1, noise, lat0, smp, '', 0, 1)[0]; }
   if(chain && !X) add('MiniMaxH3MotionContextSaveLatent', {latent:[out, 0], filename_prefix:t.dir + '/ctx', clip_index:i + 1}); // kept so the next piece (or ➕ Add more) carries on from it
   let ims = [add('VAEDecodeTiled', t.oomTry ? {samples:[out, 0], vae, tile_size:256, overlap:32, temporal_size:32, temporal_overlap:4} : {samples:[out, 0], vae, tile_size:512, overlap:64, temporal_size:64, temporal_overlap:8}), 0], aud = [add('VAEDecodeAudio', {samples:[out, 0], vae:avae}), 0];
@@ -4289,7 +4298,7 @@ const pikaOf = oi => combo(oi, 'UNETLoader', 'unet_name').find(x => /prism_?pika
 const ultOf = oi => combo(oi, 'UNETLoader', 'unet_name').filter(x => ULT(x)).sort((a, b) => +((bn(b).match(/lv(\d+)/i) || [])[1] || 0) - +((bn(a).match(/lv(\d+)/i) || [])[1] || 0))[0] || '';
 // 🔀 Finish on TriPRISM (Reel, Jordan 2026-11-27: "a minimax + triprism option"): t.fin.t = TriPRISM samples the tail on the same 8-step
 // grid with res_multistep (TriPRISM 8 res_multistep held up in the Render A/B), no boost LoRAs (its realism slider is baked in)
-const triOf = oi => combo(oi, 'UNETLoader', 'unet_name').find(x => TRI(x)) || '';
+const triOf = oi => { const a = combo(oi, 'UNETLoader', 'unet_name').filter(x => TRI(x)); return a.find(x => !/sensenova/i.test(x)) || a[0] || ''; };
 // 🔀 Duo checkpoints (Reel, Jordan 2026-12-04: "triprism into h3 ref … just specifying the starting and ending model and the percent"):
 // t.fin.m = the family that finishes, any of them (H3 Reference, PRISM PIKA, TriPRISM), after any other first model. Each runs its own
 // native schedule (finSteps: 8 for the turbo-baked ones, 20 for vanilla) and they meet at the same noise level, as the PIKA finish does
@@ -4299,24 +4308,24 @@ const finStepsT = (t, pk) => finZ(t) ? PIKA_STEPS : finSteps(pk);
 const finOf2 = (oi, t) => finZ(t) ? (finLora2(oi, t) ? ((resolveModel(oi, String(t.fin.m).replace(/#z$/, ''), true) || {}).unet || '') : '') : t && t.fin && t.fin.m ? ((resolveModel(oi, t.fin.m, false) || {}).unet || '') : t && t.fin && t.fin.u ? ultOf(oi) : t && t.fin && t.fin.t ? triOf(oi) : pikaOf(oi);
 const finName = t => finZ(t) ? 'MiniMax Turbo' : t && t.fin && t.fin.m ? finLab(t.fin.m) : t && t.fin && t.fin.u ? 'Ultima' : t && t.fin && t.fin.t ? 'TriPRISM' : 'PIKA';
 const finOk = t => !!(t && t.fin && (t.fin.m ? !isStill(t.fin.m) && normKey(t.fin.m)!==normKey(t.model || '') : finAble(t.model))); // a still-image finisher (older takes) is dropped, so ↻ Try again renders on the first model alone
-const finSteps = pk => /prism|pika|singularity|ultima/i.test(bn(pk || '')) ? PIKA_STEPS : 16; // (2026-12-04) 16 not 20 for a vanilla finish: the eighths of the split land on whole steps, so the first model keeps a short schedule (TriPRISM ran 13 of 20 at 5/8)
+const finSteps = pk => /prism|pika|singularity|ultima|(clean|hand|silk|ink)tie/i.test(bn(pk || '')) ? PIKA_STEPS : 16; // (2026-12-04) 16 not 20 for a vanilla finish: the eighths of the split land on whole steps, so the first model keeps a short schedule (TriPRISM ran 13 of 20 at 5/8)
 // which part of a job is running (Jordan 2026-11-19: "step 3/3 … shouldn't it be step 3/10?"): ComfyUI counts steps per sampler, so a
 // 🔀 Finish on PIKA take shows the first model's steps, then PIKA's, then the tiles of the decode. Each is named on the line now
 // ⏱ a LoRA's own start/stop: tw = [start, stop] as fractions of the whole run (on both models' steps when a finisher runs)
 const loraTimed = l => !!(l && Array.isArray(l.tw) && (+l.tw[0] > 0.001 || +l.tw[1] < 0.999));
 const twOf = v => Array.isArray(v) && v.length===2 && +v[1] > +v[0] && (+v[0] > 0.001 || +v[1] < 0.999) ? [Math.max(0, +v[0]), Math.min(1, +v[1])] : null;
-const finLab = pk => ULT(pk) ? 'Ultima' : TRI(pk) ? 'TriPRISM' : /prism|pika|singularity/i.test(pk || '') ? 'PIKA' : 'MiniMax';
+const finLab = pk => ULT(pk) ? 'Ultima' : TIE(pk) ? tieName(pk) : TRI(pk) && /sensenova/i.test(pk) ? 'SenseNova' : TRI(pk) ? 'TriPRISM' : /prism|pika|singularity/i.test(pk || '') ? 'PIKA' : 'MiniMax';
 const stageFracs = g => { const o = {}; for(const k of Object.keys(g || {})) if(g[k]._meta && g[k]._meta.frac) o[k] = g[k]._meta.frac; return Object.keys(o).length ? o : null; };
 // 🔢 each sampler's [steps before it, steps in the whole run] (two models / ⏱ timed parts): the line counts them as one run
 const stageSteps = g => { const o = {}; for(const k of Object.keys(g || {})) if(g[k]._meta && Array.isArray(g[k]._meta.so)) o[k] = g[k]._meta.so; return Object.keys(o).length ? o : null; };
 const stagesOf = g => { const o = {}, sa = Object.keys(g || {}).filter(k => g[k].class_type==='SamplerCustomAdvanced');
   if(sa.some(k => g[k]._meta && g[k]._meta.stg!=null)){ sa.forEach(k => { const v = (g[k]._meta || {}).stg; if(v) o[k] = v; }); for(const k of Object.keys(g || {})) if(/^VAEDecode/.test(g[k].class_type)) o[k] = 'decoding'; return o; }
-  if(sa.length===2 && sa.some(k => g[(g[k].inputs.noise || [])[0]] && g[g[k].inputs.noise[0]].class_type==='DisableNoise')) { const u = Object.values(g).some(n => n.class_type==='UNETLoader' && ULT(n.inputs.unet_name)), tr = Object.values(g).some(n => n.class_type==='UNETLoader' && TRI(n.inputs.unet_name)); sa.forEach((k, i) => { o[k] = i ? (u ? 'Ultima' : tr ? 'TriPRISM' : 'PIKA') : 'first model'; }); }
+  if(sa.length===2 && sa.some(k => g[(g[k].inputs.noise || [])[0]] && g[g[k].inputs.noise[0]].class_type==='DisableNoise')) { const u = Object.values(g).some(n => n.class_type==='UNETLoader' && ULT(n.inputs.unet_name)), tr = Object.values(g).some(n => n.class_type==='UNETLoader' && TRI(n.inputs.unet_name)), ti = (Object.values(g).find(n => n.class_type==='UNETLoader' && TIE(n.inputs.unet_name)) || {inputs:{}}).inputs.unet_name; sa.forEach((k, i) => { o[k] = i ? (u ? 'Ultima' : ti ? tieName(ti) : tr ? 'TriPRISM' : 'PIKA') : 'first model'; }); }
   for(const k of Object.keys(g || {})) if(/^VAEDecode/.test(g[k].class_type)) o[k] = 'decoding'; return o; };
 const stepLine = (p, L0, short) => { if(!L0.max) return 'loading'; const st = (p.stg || {})[L0.pn], so = (p.sso || {})[L0.pn], L = so && so[1] ? Object.assign({}, L0, {v:so[0] + L0.v, max:so[1]}) : L0;
-  if(short) return ((/(part|seam) \d+\/\d+/.exec(st || '') || [''])[0].replace(/^./, c => c.toUpperCase()) + ((/(part|seam) \d+\/\d+/.test(st || '')) ? ' · ' : '')) + (st==='PIKA' || st==='Ultima' || st==='TriPRISM' || st==='MiniMax' ? st + ' ' : /^(PIKA|Ultima|TriPRISM|MiniMax) · /.test(st || '') ? st.split(' ')[0] + ' ' : st==='decoding' ? '⇣ ' : '') + L.v + '/' + L.max;
+  if(short) return ((/(part|seam) \d+\/\d+/.exec(st || '') || [''])[0].replace(/^./, c => c.toUpperCase()) + ((/(part|seam) \d+\/\d+/.test(st || '')) ? ' · ' : '')) + (/^(PIKA|Ultima|TriPRISM|SenseNova|MiniMax|\w+Tie)$/.test(st || '') ? st + ' ' : /^(PIKA|Ultima|TriPRISM|SenseNova|MiniMax|\w+Tie) · /.test(st || '') ? st.split(' ')[0] + ' ' : st==='decoding' ? '⇣ ' : '') + L.v + '/' + L.max;
   return st==='decoding' ? 'decoding ' + L.v + ' of ' + L.max : (st ? st + ' · ' : '') + 'step ' + L.v + ' of ' + L.max; };
-const finAble = key => !/prism|pika|singularity|ultima/i.test(key || '');
+const finAble = key => !/prism|pika|singularity|ultima|(clean|hand|silk|ink)tie/i.test(key || '');
 const finSplit = (t, steps) => Math.max(1, Math.min(steps - 1, Math.round(steps * (+t.fin.at || 0.5))));
 // the handover on PIKA's own 8-step grid (j of 8 on the first model), and the first model's own steps (s1, near the take's steps) picked
 // so it stops exactly there (k of s1): both models sample their own native schedule and meet at the same noise level
@@ -5881,7 +5890,7 @@ function drawBare(){ document.body.classList.toggle('bare', S.bare!==false); con
 // H3 Reference with 🔀 Finish on PIKA at 50% (the default) or PRISM PIKA alone. Length sits in the Model box. No Renders list under Films.
 const FAM_REF = () => (families().find(x => /^minimax_h3_ref2va_pruned/.test(x.key)) || {}).key || '';
 const FAM_PIKA = () => (families().find(x => /singularity.*prism_?pika/i.test(x.key)) || {}).key || '';
-const FAM_TRI = () => (families().find(x => TRI(x.key) && !x.fl2v) || {}).key || '';
+const FAM_TRI = () => { const a = families().filter(x => TRI(x.key) && !x.fl2v); return (a.find(x => !/sensenova/.test(x.key)) || a[0] || {}).key || ''; };
 // Ultima (Jordan 2026-11-22: "have it swap out for pika as an option so I can test it myself"): the highest level on the PCs
 function FAM_ULT(fin){ if(!fin && S.bare!==false) return ''; /* bare bones: Ultima only as the finisher (Jordan 2026-11-22) */ return (families().filter(x => ULT(x.key) && !x.fl2v).sort((a, b) => +((b.key.match(/lv(\d+)/) || [])[1] || 0) - +((a.key.match(/lv(\d+)/) || [])[1] || 0))[0] || {}).key || ''; }
 function bareFix(f){ const bare = S.bare!==false, wild = mineK()===WK;
@@ -7496,9 +7505,9 @@ if(ENGINE){
   // (Jordan 2026-12-04) key#d=end = 🔀 Duo checkpoints: the key's model first, then end finishes (any pair of H3 Reference / PRISM PIKA / TriPRISM)
   const duoOf = m => { const x = String(m || '').match(/^(.*?)#d=(.+)$/); return x ? {a:x[1], b:x[2]} : null; };
   // (2026-12-05) a 🔀 Finish with on a still-image model (MiniMax H3 Image) was listed by mistake and fails every clip: back to the start model alone
-  function pickModel(){ { const d0 = duoOf(S.reelModel); if(d0 && isStill(d0.b)) S.reelModel = d0.a===FAM_PIKA() || TRI(d0.a) ? d0.a : d0.a + '#v'; } const m = S.reelModel || (FAM_REF() && !FAM_PIKA() ? FAM_REF() + '#v' : ''); /* (2026-12-08 PIKA deleted: no ⚙ pick = MiniMax alone, not H3 Reference → a PIKA finish that can't run) */ if(!m) return null; const d = duoOf(m), key = d ? d.a : String(m).replace(/#[uvtz]$/, ''); if(!families().some(x => x.key===key && !x.fl2v) || /#u$/.test(m)) return null; const z = !d && /#z$/.test(m) && key===FAM_REF(); /* ⚡ (Jordan 2026-12-07: "minimax vanilla turbo") key#z = H3 Reference + the official ref2v turbo LoRA at its own 4 steps, no finish */ /* (Jordan 2026-12-04: Ultima back, and any other MiniMax H3 file on the PCs) */
+  function pickModel(){ { const d0 = duoOf(S.reelModel); if(d0 && isStill(d0.b)) S.reelModel = d0.a===FAM_PIKA() || L57(d0.a) ? d0.a : d0.a + '#v'; } const m = S.reelModel || (FAM_REF() && !FAM_PIKA() ? FAM_REF() + '#v' : ''); /* (2026-12-08 PIKA deleted: no ⚙ pick = MiniMax alone, not H3 Reference → a PIKA finish that can't run) */ if(!m) return null; const d = duoOf(m), key = d ? d.a : String(m).replace(/#[uvtz]$/, ''); if(!families().some(x => x.key===key && !x.fl2v) || /#u$/.test(m)) return null; const z = !d && /#z$/.test(m) && key===FAM_REF(); /* ⚡ (Jordan 2026-12-07: "minimax vanilla turbo") key#z = H3 Reference + the official ref2v turbo LoRA at its own 4 steps, no finish */ /* (Jordan 2026-12-04: Ultima back, and any other MiniMax H3 file on the PCs) */
     const e = d && d.b!==key && families().some(x => x.key===d.b.replace(/#z$/, '') && !x.fl2v) && (!/#z$/.test(d.b) || d.b.replace(/#z$/, '')!==key) ? d.b : ''; return {model:key, u:false, t:!d && /#t$/.test(m) && !!FAM_TRI(), v:!d && (/#v$/.test(m) || z), z, m:e}; }
-  function reelPick(){ const p = pickModel(); if(S.f.sm) return; S.f.vanOnly = !!(p && p.v); S.f.finM = ''; if(!p) return; S.f.model = p.model; if(p.v || ULT(p.model) || TRI(p.model) || p.m) S.f.steps = ''; /* (its own steps: 20 vanilla, 6 TriPRISM) */ if(p.m){ S.f.finOn = true; S.f.finU = false; S.f.finT = false; S.f.finM = p.m; S.f.turbo = false; } else if(finAble(p.model) && !p.v){ S.f.finOn = true; S.f.finU = false; S.f.finT = !!p.t; } else { S.f.finOn = false; if(p.v) S.f.turbo = !!p.z || (p.model!==FAM_REF() && famTurboOnly(p.model)); } if(p.m && famTurboOnly(p.model)) S.f.turbo = true; }
+  function reelPick(){ const p = pickModel(); if(S.f.sm) return; S.f.vanOnly = !!(p && p.v); S.f.finM = ''; if(!p) return; S.f.model = p.model; if(p.v || ULT(p.model) || L57(p.model) || p.m) S.f.steps = ''; /* (its own steps: 20 vanilla, 6 TriPRISM, 8 the Tie models) */ if(p.m){ S.f.finOn = true; S.f.finU = false; S.f.finT = false; S.f.finM = p.m; S.f.turbo = false; } else if(finAble(p.model) && !p.v){ S.f.finOn = true; S.f.finU = false; S.f.finT = !!p.t; } else { S.f.finOn = false; if(p.v) S.f.turbo = !!p.z || (p.model!==FAM_REF() && famTurboOnly(p.model)); } if(p.m && famTurboOnly(p.model)) S.f.turbo = true; }
   async function go(n){ S.f.takes = nOf(n); reelPick(); try{ drawBare(); }catch(e){} /* H3 Deck's bare-bones settings, as its own screen sets them before a render: references and the H3 way on, the H3 Reference model finished on PIKA at 50% (Jordan 2026-11-20: Reel ran 20 steps on the first model) */ S.f.t09 = false; const keep9 = {model:S.f.model, finOn:S.f.finOn, mp:S.f.mp}; { const tp = testPc(); if(testOn()){ S.f.where = tp || 'both'; if(!S.f.sm){ const P = FAM_PIKA(); if(P){ S.f.model = P; S.f.finOn = false; } S.f.mp = 0.9; S.f.t09 = true; } } } /* 🧪 0.9 MP · PIKA only · one PC */ if(+S.reelMp >= 0.9 && !S.f.sm) S.f.t09 = true; /* 📐 Reel 0.9 MP size: the size only, her ⚙ model / duo pick stays as it is */ $('#prompt').value = S.f.prompt; save(); const why = whyNot(); if(why) return {err:why};
     const b = before(); try{ await render(); }finally{ if(S.f.t09){ Object.assign(S.f, keep9, {t09:false}); save(); } } /* 🧪 the test's PIKA/size is for this send only: Reel's own model pick stays */ const ids = newIds(b); return ids.length ? {ids} : {err:'Nothing was sent'}; }
   // the characters named in the words: their names become <Subject n>; one picked but not named is put at the start
@@ -7614,11 +7623,11 @@ if(ENGINE){
     // a = the first model's family, b = the finisher's ('' = one model); an / bn their short names (Reel's ⚙ start / end model picks)
     // (Jordan 2026-12-04: "a list of Minimax checkpoints I can select so I can just upload them myself") every MiniMax H3 checkpoint on
     // the PCs is offered, alone (key#v for the ones that otherwise get a finish) and as start or finish of a 🔀 duo with any other; pcs = where it is
-    models:() => { const R0 = FAM_REF(), P0 = FAM_PIKA(), T0 = FAM_TRI(), rk = k => k===R0 ? 0 : k===P0 ? 1 : k===T0 ? 2 : 3, F = families().filter(x => !x.fl2v).sort((x, y) => rk(x.key) - rk(y.key) || x.label.localeCompare(y.label)), ln = k => k===R0 ? 'H3 Reference' : k===R0 + '#z' ? 'MiniMax Turbo (H3 Reference + turbo LoRA: Clean 8-step, Fast 4-step)' : TRI(k) ? 'TriPRISM' : k===P0 ? 'PRISM PIKA' : /singularity.*prism$/.test(k) ? 'Singularity PRISM' : famLabel(k), sn = k => k===R0 ? 'MiniMax' : k===R0 + '#z' ? 'MiniMax Turbo' : k===P0 ? 'PIKA' : ln(k).replace(/^MiniMax H3 /, '');
+    models:() => { const R0 = FAM_REF(), P0 = FAM_PIKA(), T0 = FAM_TRI(), rk = k => k===R0 ? 0 : k===P0 ? 1 : k===T0 ? 2 : 3, F = families().filter(x => !x.fl2v).sort((x, y) => rk(x.key) - rk(y.key) || x.label.localeCompare(y.label)), ln = k => k===R0 ? 'H3 Reference' : k===R0 + '#z' ? 'MiniMax Turbo (H3 Reference + turbo LoRA: Clean 8-step, Fast 4-step)' : TRI(k) && k===T0 ? 'TriPRISM' : k===P0 ? 'PRISM PIKA' : /singularity.*prism$/.test(k) ? 'Singularity PRISM' : famLabel(k), sn = k => k===R0 ? 'MiniMax' : k===R0 + '#z' ? 'MiniMax Turbo' : k===P0 ? 'PIKA' : ln(k).replace(/^MiniMax H3 /, '');
       const turboAt = R0 ? S.pcs.filter(p => { const oi = pcOf(p.url).oi; return oi && resolveModel(oi, R0, true); }) : []; // ⚡ the PCs that have the official ref2v turbo LoRA
       const where = k => { if(/#z$/.test(k)) return turboAt.length < S.pcs.length ? turboAt.map(p => pcName(p.url)) : []; const x = F.find(y => y.key===k); return x && x.pcs.size < S.pcs.length ? [...x.pcs].map(pcName) : []; };
       const one = F.flatMap(x => x.key===R0 ? (P0 ? [{key:x.key, label:'H3 Reference → PIKA finish', a:x.key, b:P0}] : []).concat(T0 ? [{key:x.key + '#t', label:'H3 Reference → TriPRISM finish', a:x.key, b:T0}] : [], [{key:x.key + '#v', label:'MiniMax only (H3 Reference)', a:x.key, b:''}], turboAt.length ? [{key:x.key + '#z', label:'⚡ MiniMax Turbo (H3 Reference + turbo LoRA: Clean 8-step, Fast 4-step)', a:x.key + '#z', b:''}] : [])
-        : x.key===P0 || TRI(x.key) ? [{key:x.key, label:TRI(x.key) ? 'TriPRISM (6 steps)' : 'PRISM PIKA', a:x.key, b:''}] : [{key:x.key + '#v', label:ln(x.key), a:x.key, b:''}]);
+        : x.key===P0 || L57(x.key) ? [{key:x.key, label:x.key===T0 ? 'TriPRISM (6 steps)' : TRI(x.key) ? ln(x.key) + ' (6 steps)' : TIE(x.key) ? ln(x.key) + ' (8 steps)' : 'PRISM PIKA', a:x.key, b:''}] : [{key:x.key + '#v', label:ln(x.key), a:x.key, b:''}]);
       const D = F.map(x => x.key).filter(k => one.some(x => x.a===k)), duo = [];
       for(const a of D) for(const b of D) if(a!==b && !one.some(x => x.a===a && x.b===b)) duo.push({key:a + '#d=' + b, label:ln(a) + ' → ' + ln(b) + ' finish', a, b});
       // ⚡ (Jordan 2026-12-07: "turbo as a finisher for duo") MiniMax Turbo finishes any other start model (not vanilla: that would be the same model)
