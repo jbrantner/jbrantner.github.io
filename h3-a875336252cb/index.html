@@ -480,7 +480,7 @@ body.bare #renderTab .note:not(#filmFormNote):not(.stl),body.bare #renderTab .sw
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const uid = p => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-const FPS = 24, CTX = 22, CTX_OK = [5, 22, 39, 56], HEAD = 1, LEAD = p => p.ctx ? p.ctx + HEAD : 0, MAXREF = {img:9, vid:3, aud:3};
+const FPS = 24, CTX = 22, CTX_OK = [5, 22, 39, 56], HEAD = 1, LEAD = p => p.ctx ? p.ctx + HEAD : 0, MAXREF = {img:9, vid:3, aud:3}, VOICE_MAX = 12; // 🎤 a voice recording is sent as at most this many seconds
 // 🎞 Reel (Jordan 2026-11-20: "an app that uses the same engine … extremely simplified"): the Reel app at ../reel-5b1e7c94d2a0/ runs this page
 // hidden with ?engine=1. Then it keeps its own takes and form (h3reel_engine), reads H3 Deck's 📚 Library, PCs and look fresh each time, and
 // leaves H3 Deck's own save, its copies on the PCs and its pictures alone.
@@ -687,14 +687,16 @@ async function pushTakes(){ if(HOLD || (ENGINE && !RESCUED)) return; if(!ENGINE 
 // phone ever writes to it; a character missing on the phone comes back (pictures fetched back from the PC); the newer edit wins (mt);
 // one deleted in Reel (S.goneChars) stays deleted. The pictures go to every PC's input folder as soon as they're saved.
 const CHARS_NAME = LAB ? 'h3reel_lab_chars.json' : 'h3reel_chars.json', PULLEDC = {}, pushedC = {};
-function charsBody(){ const own = (S.lib || []).filter(L => L.reel), gone = S.goneChars || [];
-  if(!own.length && !gone.length) return null; // (never an empty copy over the PC's)
+const voiceIds = () => Object.values(S.voices || {}).map(v => v && v.id).filter(Boolean); // 🎤 the characters' voice recordings (any Library entry's)
+function charsBody(){ const own = (S.lib || []).filter(L => L.reel), gone = S.goneChars || [], voices = S.voices || {};
+  if(!own.length && !gone.length && !Object.keys(voices).length) return null; // (never an empty copy over the PC's)
   const media = {}, up = {};
-  for(const id of own.flatMap(L => L.pics || [])){ const m = S.media[id]; if(m) media[id] = Object.assign({}, m, {thumb:/^data:/.test(m.thumb || '') ? m.thumb : ''});
+  for(const id of own.flatMap(L => L.pics || []).concat(voiceIds())){ const m = S.media[id]; if(m) media[id] = Object.assign({}, m, {thumb:/^data:/.test(m.thumb || '') ? m.thumb : ''});
     Object.keys(S.up || {}).forEach(k => { if(k.startsWith(id + '|')) up[k] = S.up[k]; }); }
-  return JSON.stringify({v:1, lib:own, gone, media, up}); }
+  return JSON.stringify({v:1, lib:own, gone, media, up, voices}); }
 async function mergeChars(j){ if(!j || !Array.isArray(j.lib)) return 0;
   const gone = new Set((S.goneChars || []).concat(j.gone || [])); S.goneChars = [...gone]; let n = 0; const ids = [];
+  for(const [k, v] of Object.entries(j.voices || {})){ const h = (S.voices = S.voices || {})[k]; if(!h || (+(v && v.mt) || 0) > (+h.mt || 0)){ S.voices[k] = v; if(v && v.id) ids.push(v.id); } } // 🎤 the newer edit wins (a taken-out voice is {mt} alone)
   const drop = (S.lib || []).filter(L => L.reel && gone.has(L.id)); if(drop.length){ S.lib = S.lib.filter(L => !drop.includes(L)); }
   for(const L of j.lib){ if(!L || !L.id || !L.reel || gone.has(L.id)) continue; const have = (S.lib || []).find(x => x.id===L.id);
     if(have){ if((L.mt || 0) > (have.mt || 0)){ Object.assign(have, L); libSync(have); ids.push(...(L.pics || [])); } continue; }
@@ -703,7 +705,7 @@ async function mergeChars(j){ if(!j || !Array.isArray(j.lib)) return 0;
   for(const [k, v] of Object.entries(j.up || {})) if(!S.up[k]) S.up[k] = v;
   if(!ids.length && !drop.length) return 0;
   save(); await mediaBack(ids, j.up).catch(() => 0);
-  for(const id of ids){ const m = S.media[id]; if(!m || m.thumb) continue; try{ const b = await blobOf(id); if(b){ const im = await imgOf(b); m.thumb = thumbOf(im); m.w = m.w || im.naturalWidth; m.h = m.h || im.naturalHeight; } }catch(e){} }
+  for(const id of ids){ const m = S.media[id]; if(!m || m.thumb || m.kind!=='img') continue; try{ const b = await blobOf(id); if(b){ const im = await imgOf(b); m.thumb = thumbOf(im); m.w = m.w || im.naturalWidth; m.h = m.h || im.naturalHeight; } }catch(e){} }
   save(); return n; }
 async function pullChars(url){ const r = await fetch(url + '/userdata/' + CHARS_NAME, {cache:'no-store'}); if(r.status===404){ PULLEDC[url] = true; return 0; } if(!r.ok) return 0;
   const j = await r.json(); PULLEDC[url] = true; return mergeChars(j); }
@@ -711,7 +713,7 @@ let CHARSBUSY = false;
 async function pushChars(){ if(!ENGINE || !RESCUED || HOLD || CHARSBUSY) return; CHARSBUSY = true; try{
   for(const p of S.pcs){ if(!pcOf(p.url).online) continue;
     if(!PULLEDC[p.url]){ await pullChars(p.url).catch(() => 0); if(!PULLEDC[p.url]) continue; }
-    for(const id of (S.lib || []).filter(L => L.reel).flatMap(L => L.pics || [])) if(S.media[id] && !S.media[id].remote && !S.up[id + '|' + p.url]){ try{ await upload(p.url, id); }catch(e){} }
+    for(const id of (S.lib || []).filter(L => L.reel).flatMap(L => L.pics || []).concat(voiceIds())) if(S.media[id] && !S.media[id].remote && !S.up[id + '|' + p.url]){ try{ await upload(p.url, id); }catch(e){} }
     const body = charsBody(); if(!body || pushedC[p.url]===body) continue;
     for(let a = 0; a < 2 && pushedC[p.url]!==body; a++){ if(a) await new Promise(z => setTimeout(z, 3000));
       try{ const r = await fetch(p.url + '/userdata/' + CHARS_NAME + '?overwrite=true', {method:'POST', headers:{'Content-Type':'text/plain'}, body}); if(r.ok) pushedC[p.url] = body; }catch(e){} } }
@@ -2082,6 +2084,16 @@ function fillSpare(t, imgs, vids){ const by = {}, order = []; imgs.forEach(r => 
   let at = 0; imgs.forEach((r, k) => { if(r.cast) at = k + 1; }); const add = [];
   for(let j = 0; room > 0; j++) for(const n of order){ if(room <= 0) break; const L = by[n]; add.push(Object.assign({}, L[j % L.length], {dup:true})); room--; }
   imgs.splice(at, 0, ...add); }
+// 🎤 a character's voice (Jordan 2026-12-19, Reel: "upload audio reference … I want to reference a voice for a character"): a recording
+// (an audio file, or the sound of a video) kept per 📚 Library entry in S.voices {lib id: {id, s, d, name, mt}}. Every take whose words
+// have that character say a 💬 line sends it as one of MiniMax's reference audios (<Audio j>, up to 3), worded as that subject's voice.
+// Only speakers get theirs: a character in the shot who says nothing sends no voice. s/d = the stretch of the recording used.
+function voiceOfLib(id){ const v = id && (S.voices || {})[id]; return v && v.id && S.media[v.id] ? v : null; }
+function voiceRefs(t){ const out = [], seen = new Set(), txt = [t.prompt || '', ...(t.pieces || []).map(p => p.prompt || '')].join('\n');
+  for(const m of txt.matchAll(/<\s*dialogue\s*(\d+)\s*>/gi)){ const L = lineOf(m[1], t); if(!L || L.act || L.pose || L.lora || !(+L.n > 0) || seen.has(+L.n)) continue; seen.add(+L.n);
+    const c = castOf(L.n, t.film, t), v = c && voiceOfLib(c.lib); if(!v) continue;
+    out.push({id:v.id, on:true, voiceOf:+L.n, desc:'', keep:'', cut:{s:Math.max(0, +v.s || 0), d:Math.max(1, Math.min(VOICE_MAX, +v.d || VOICE_MAX))}}); }
+  return out; }
 function castTake(t, pics){ // the take as it's sent: the pictures of the subjects its words use go after its own
   if(t && (t.swap || t.snd)) return t; // 🔊 a sound pass sends no pictures; 🔄 a person swap sends exactly its own pictures, under its own subject numbers
   const used = pics ? castUsed(t) : [];
@@ -2126,7 +2138,8 @@ function castTake(t, pics){ // the take as it's sent: the pictures of the subjec
   if(pics && t.fill) fillSpare(t, imgs, vids);
   { const T0 = Object.assign({}, t, {imgs}); for(const r of imgs) if(r.attrOf && !imgs.some(x => +x.cast===+r.attrOf)){ const c = castOf(r.attrOf, t.film, t); if(c) r.wearer = leadName(c, T0); } } // 🎲 who an attribute goes on, by the name the words use
   const drop = (t.imgs || []).filter(r => !r.cast && r.rk && !imgs.includes(r)); // 🖼 ref images with no room: their words stand in
-  return Object.assign({}, t, {imgs, vids}, drop.length ? {refOff:Object.assign({}, t.refOff, ...drop.map(r => ({[r.rk]:r.desc || ''})))} : {}); }
+  const auds = (t.auds || []).slice(); if(pics) for(const r of voiceRefs(t)) if(auds.length < MAXREF.aud && !auds.some(x => x.id===r.id)) auds.push(r); // 🎤 the speakers' voices
+  return Object.assign({}, t, {imgs, vids, auds}, drop.length ? {refOff:Object.assign({}, t.refOff, ...drop.map(r => ({[r.rk]:r.desc || ''})))} : {}); }
 // 👗 a dressed person whose pictures are left out of these steps (Jordan 2026-11-23, Reel 5: ➕ Next clips came out with her unclothed even in
 // the vanilla steps): her clothes were only in her pictures, and a carry-on keeps every picture out of the first 30% of the steps, where
 // the body and layout are set, so those steps said just "Woman: red hair" with nothing about clothes. Now they say she is dressed: as in
@@ -3321,7 +3334,12 @@ function h3Prompt(o){
     defs.push(vl + ' is ' + (d || 'a reference video for movement, camera and timing') + '.');
     ret.push(vl + ' (' + (kp==='loose' ? 'movement and camera' : 'movement, camera and look') + '): ' + KEEP[kp] + ' - ' + (kp==='loose' ? 'only its movement, camera and timing are followed.' : kp==='mostly' ? 'its movement, camera and look are followed, with changes where the prompt asks.' : 'its movement, camera, timing and look are followed closely.'));
     if(r.sound){ const al = '<Audio ' + (++a) + '>'; aRef = true; defs.push(al + ' is the sound of ' + vl + '.'); ret.push(al + ': reference - its sound guides the new sound without copying the signal.'); } });
+  const voiceSay = [];
   auds.forEach(r => { const al = '<Audio ' + (++a) + '>', d = (r.desc || '').trim().replace(/[\s.]*$/, ''), cp = r.keep==='copy';
+    if(r.voiceOf){ const j = groups.findIndex(g => g.cast===r.voiceOf), sl = j >= 0 ? '<Subject ' + (j + 1) + '>' : (castWho(castOf(r.voiceOf)) || 'the one who speaks'); // 🎤 a character's own voice
+      defs.push(al + ' is a recording of the voice of ' + sl + '.');
+      ret.push(al + ': reference - whenever ' + sl + ' speaks, it is in exactly this voice: the same timbre, pitch, age, accent and way of speaking; the words, background sounds and recording quality of ' + al + ' are not copied.');
+      voiceSay.push(sl + ' speaks in the voice of ' + al + '.'); aRef = true; return; }
     defs.push(al + ' is ' + (d || (cp ? 'a sound to reuse' : 'a voice and sound reference')) + '.');
     ret.push(al + ': ' + (cp ? 'partially_copy - the audio is reused in the target video.' : 'reference - its voice timbre, delivery and sound texture are followed without copying the signal.'));
     if(cp) aCopy = true; else aRef = true; });
@@ -3331,12 +3349,12 @@ function h3Prompt(o){
   const wears = ag.map((g, i) => { const j = groups.findIndex(x => x.cast===g.of); if(j < 0) return ''; const a = '<Subject ' + (groups.length + i + 1) + '>', p = '<Subject ' + (j + 1) + '>';
     return g.fit ? p + ' is wearing ' + a + ' (their own outfit).' : g.wear || ATTR_WEAR(g.what) ? p + ' is wearing ' + a + ' (the ' + g.what + ').' : p + ' has ' + a + ' (the ' + g.what + ').'; }).concat(groups.map((g, j) => g.nude ? '<Subject ' + (j + 1) + '> is nude.' : '')).filter(Boolean).join(' ');
   // (📏 a 'same size / full human size' line was tried 2026-11-09 and taken out: any size words made the woman come out smaller)
-  const gist = h3Gist(text), sum = '[' + tags.join(' + ') + '] ' + (o.cont ? 'The target video carries straight on from the moment before, in the same shot. ' : '') + (groups.length ? 'It features ' + andList(subs.slice(0, groups.length)) + '. ' : '') + (wears ? wears + ' ' : '') + (lookLine ? 'Everything is shown in the visual style of ' + lookName + '. ' : '') + (acts ? acts + ' ' : '') + (libPose ? libPose.trim() + ' ' : '') + gist + (timed.length ? ' ' + who.replace(/^the/, 'The') + ' takes the poses of ' + andList(timed.map(p => p.sl)) + ' at their set times.' : '');
+  const gist = h3Gist(text), sum = '[' + tags.join(' + ') + '] ' + (o.cont ? 'The target video carries straight on from the moment before, in the same shot. ' : '') + (groups.length ? 'It features ' + andList(subs.slice(0, groups.length)) + '. ' : '') + (wears ? wears + ' ' : '') + (lookLine ? 'Everything is shown in the visual style of ' + lookName + '. ' : '') + (acts ? acts + ' ' : '') + (libPose ? libPose.trim() + ' ' : '') + gist + (timed.length ? ' ' + who.replace(/^the/, 'The') + ' takes the poses of ' + andList(timed.map(p => p.sl)) + ' at their set times.' : '') + (voiceSay.length ? ' ' + voiceSay.join(' ') : '');
   const sceneS = ARTS[H.scene] && ARTS[H.scene].scene && !(H.style || '').trim() ? ARTS[H.scene].scene + ' ' : '';
   // 🎨 someone keeps their own art style and nothing names the scene's: the default 'live-action, cinematic' line would pull them toward
   // live action (Render test 2026-11-19), so the style line says each subject keeps the look of their own pictures instead
   const ownS = !sceneS && !lookLine && !(H.style || '').trim() && !qPreset(H) && groups.some(g => g.art) ? 'Each subject is shown in the art style of their own reference pictures.' : '';
-  const det = (lookLine ? sceneS + lookLine + ((H.style || '').trim() ? ' ' + styleOf(H) : '') : ownS || styleOf(H)) + (qualityOf(H) ? ' ' + qualityOf(H) : '') + '\n[Shot 1] ' + (o.firstPic ? 'The shot begins from <Picture ' + o.firstPic + '>. ' : '') + (wears ? wears + ' ' : '') + (acts ? acts + ' ' : '') + (libPose ? libPose.trim() + ' ' : '') + text + poseText;
+  const det = (lookLine ? sceneS + lookLine + ((H.style || '').trim() ? ' ' + styleOf(H) : '') : ownS || styleOf(H)) + (qualityOf(H) ? ' ' + qualityOf(H) : '') + '\n[Shot 1] ' + (o.firstPic ? 'The shot begins from <Picture ' + o.firstPic + '>. ' : '') + (wears ? wears + ' ' : '') + (acts ? acts + ' ' : '') + (libPose ? libPose.trim() + ' ' : '') + text + poseText + (voiceSay.length ? ' ' + voiceSay.join(' ') : '');
   return words + 'subject_definitions:\n' + defs.join('\n') + '\n\nsummary:\n' + sum.trim() + '\n\nretention_analysis:\n' + ret.join('\n').split(LOOKT).join(lookName) + '\n\ndetailed_description:\n' + det + '\n\noverall_soundscape:\n' + snd + '\n\nnon_diegetic_music:\n' + mus;
 }
 // a take's 🧾 H3-way settings from a form
@@ -3722,6 +3740,8 @@ function pieceGraph(t, i, oi, names, X){ // X (🧵 seams in one job): {add, g, 
   const mPre = model, ctlOn = [];
   const clip = [add('CLIPLoader', {clip_name:clipOf(oi), type:'minimax', device:'default'}), 0], vae = [add('VAELoader', {vae_name:vaeOf(oi)}), 0], avae = [add('VAELoader', {vae_name:avaeOf(oi)}), 0];
   const img = id => [add('LoadImage', {image:names[id]}), 0];
+  // 🎤 a reference sound; a voice recording only its chosen stretch (a whole video's sound would fill MiniMax's memory)
+  const audIn = r => { let a = [add('LoadAudio', {audio:names[r.id]}), 0]; if(r.cut && oi.TrimAudioDuration) a = [add('TrimAudioDuration', {audio:a, start_index:+r.cut.s || 0, duration:+r.cut.d || VOICE_MAX}), 0]; return a; };
   if(t.ctl){ // 🦴 motion guide (a Mocap skeleton or depth clip): this piece's stretch of it steers every frame; the pictures still say who it is
     const patch = [add('ModelPatchLoader', {name:patchOf(oi)}), 0];
     // (🧬 Restyle carrying on from the clip before, Jordan 2026-11-29) gm.off = where in its video the guide starts; a carry-on's first piece
@@ -3767,7 +3787,7 @@ function pieceGraph(t, i, oi, names, X){ // X (🧵 seams in one job): {add, g, 
       imgs.forEach((r, k) => { fi['image_' + (k + 1)] = useFirst ? img(r.id) : refPic(add, oi, names[r.id], r.id, w, h); });
       if(kf) fi['image_' + (kN + 1)] = kf;
       t.vids.forEach((r, k) => { fi['video_' + (k + 1)] = [add('LoadVideo', {file:r.file || names[r.id]}), 0]; fi['video_' + (k + 1) + '_sound'] = !!r.sound; fi['video_' + (k + 1) + '_start'] = r.start != null ? +r.start + (t.swap && t.pieces.length > 1 ? Math.max(0, pc.start - LEAD(pc) / FPS) : 0) : r.follow ? Math.max(0, pc.start - LEAD(pc) / FPS) : 0; }); // (🔄 a swap's clip is read straight from the PC's output, from its own start)
-      t.auds.forEach((r, k) => { fi['audio_' + (k + 1)] = [add('LoadAudio', {audio:names[r.id]}), 0]; });
+      t.auds.forEach((r, k) => { fi['audio_' + (k + 1)] = audIn(r); });
       const fit = add('MMH3FitReferences', fi);
       imgs.forEach((r, k) => { refs['ref_images.ref_image_' + k] = [fit, k]; }); if(kf) refs['ref_images.ref_image_' + kN] = [fit, kN];
       t.vids.forEach((r, k) => { refs['ref_videos.ref_video_' + k] = [fit, 9 + k]; if(r.sound) refs['ref_video_audios.ref_video_audio_' + k] = [fit, 12 + k]; });
@@ -3775,7 +3795,7 @@ function pieceGraph(t, i, oi, names, X){ // X (🧵 seams in one job): {add, g, 
       t.auds.forEach((r, k) => { refs['ref_audios.ref_audio_' + k] = fi['audio_' + (k + 1)]; });
     } else {
       imgs.forEach((r, k) => { refs['ref_images.ref_image_' + k] = useFirst ? img(r.id) : refPic(add, oi, names[r.id], r.id, w, h); }); if(kf) refs['ref_images.ref_image_' + kN] = kf;
-      t.auds.forEach((r, k) => { refs['ref_audios.ref_audio_' + k] = [add('LoadAudio', {audio:names[r.id]}), 0]; });
+      t.auds.forEach((r, k) => { refs['ref_audios.ref_audio_' + k] = audIn(r); });
     }
     if(t.swap) prompt = t.swap.text; // 🔄 the swap's own six-part prompt
     const rv = add('MiniMaxH3ReferenceToVideo', Object.assign({clip, vae, audio_vae:avae, prompt, width:w, height:h, length:L, ref_image_size:'match'}, refs));
@@ -4880,7 +4900,7 @@ async function sendPieces(t, from){
   if(STYLEL && !from && !t.pieces.some(p => p.pid)) styleIn(t); // 🎨 Reel's style LoRAs for this shot (a brand-new take only)
   if(!from && !t.pieces.some(p => p.pid)) formLeakOff(t); // 🚫 an H3 Deck form LoRA she never picked in Reel (a brand-new take only)
   const url = t.pc, oi = pcOf(url).oi, names = {}, M0 = resolveModel(oi, t.model, t.turbo), T = castTake(t, !(M0 && M0.fl2v));
-  const ids = t.combo ? (seamOne(t) ? [...T.imgs.map(r => r.id), ...T.vids.map(r => r.id)] : []) : [t.sm && !t.sm.file && t.sm.vid, t.ctl && t.ctl.vid, t.ctl2 && t.ctl2.vid, t.cont, t.hold && t.hold.id, t.first, t.lastImg, ...T.imgs.map(r => r.id), ...(t.pins || []).map(r => r.id), ...(t.redo && t.redo.kp ? t.redo.kp.pins.map(p => p[1]) : []), ...T.vids.map(r => r.id), ...t.auds.map(r => r.id), ...t.follow.map(r => r.id)].filter(Boolean);
+  const ids = t.combo ? (seamOne(t) ? [...T.imgs.map(r => r.id), ...T.vids.map(r => r.id)] : []) : [t.sm && !t.sm.file && t.sm.vid, t.ctl && t.ctl.vid, t.ctl2 && t.ctl2.vid, t.cont, t.hold && t.hold.id, t.first, t.lastImg, ...T.imgs.map(r => r.id), ...(t.pins || []).map(r => r.id), ...(t.redo && t.redo.kp ? t.redo.kp.pins.map(p => p[1]) : []), ...T.vids.map(r => r.id), ...(T.auds || []).map(r => r.id), ...t.follow.map(r => r.id)].filter(Boolean);
   for(const id of [...new Set(ids)]) names[id] = await upload(url, id);
   if(t.cont) t.contFile = names[t.cont];
   for(let i = from; i < t.pieces.length; i++){
@@ -7678,6 +7698,23 @@ if(ENGINE){
     retry:async id => { const t = deckTake(id); if(!t) return false; try{ return !!(await retryTake(t)); }catch(e){ return false; } },
     // ✍ a new clip from words (and Library characters)
     // 🖼 (Jordan 2026-11-22: "In reels let's have a way to set the first frame") a picture Reel already cut to the clip's shape
+    // 🎤 a character's voice (Jordan 2026-12-19): an audio file, or a video whose sound is used; o = {s, d} the stretch used (seconds)
+    voice:id => { const v = voiceOfLib(id); if(!v) return null; const m = S.media[v.id] || {}; return {id:v.id, name:v.name || m.name || 'voice', dur:+m.dur || 0, s:+v.s || 0, d:+v.d || VOICE_MAX, max:VOICE_MAX}; },
+    voiceUrl:id => { const v = voiceOfLib(id); return v ? mediaUrl(v.id) : Promise.resolve(''); },
+    setVoice:async (id, file, o) => { if(!(S.lib || []).some(L => L.id===id)) return {err:"That character isn't in the Library any more"}; S.voices = S.voices || {};
+      if(file===null){ S.voices[id] = {mt:Date.now()}; save(); pushSoon(); return {ok:true}; }
+      let v = S.voices[id] && S.voices[id].id ? Object.assign({}, S.voices[id]) : null;
+      if(file){ const isV = /^video\//.test(file.type || '') || /\.(mp4|mov|m4v|webm)$/i.test(file.name || '');
+        if(isV){ let inf = {}; try{ inf = await mp4Info(file); }catch(e){} if(inf && inf.fps && inf.sound===false) return {err:'That video has no sound in it'}; } // (a video: only its sound is used)
+        let mid; try{ mid = await addMedia(file, 'aud'); }catch(e){ return {err:e.message}; } const m = S.media[mid];
+        if(!(+m.dur > 0) && isV) m.dur = await durOf(BLOBS[mid] || file, 'vid'); // (iPhone's audio player can't always read a video's length)
+        if(!(+m.dur > 0)){ delete S.media[mid]; save(); return {err:"The phone can't play that file's sound"}; } v = {id:mid, name:file.name || 'voice', s:0, d:Math.min(VOICE_MAX, +m.dur)}; }
+      if(!v) return {err:'Add a recording first'}; const dur = +(S.media[v.id] || {}).dur || 0;
+      if(o && o.s!=null) v.s = Math.max(0, Math.min(+o.s || 0, Math.max(0, dur - 1)));
+      if(o && o.d!=null) v.d = Math.max(1, Math.min(VOICE_MAX, +o.d || VOICE_MAX));
+      if(dur) v.d = Math.max(1, Math.min(v.d || VOICE_MAX, dur - v.s)); v.mt = Date.now(); S.voices[id] = v; save(); pushSoon();
+      for(const p of S.pcs) if(pcOf(p.url).online) upload(p.url, v.id).then(() => save()).catch(() => {}); // (on the PCs right away, like her pictures)
+      return {ok:true}; },
     addPic:async file => { try{ return {id:await addMedia(file, 'img')}; }catch(e){ return {err:e.message}; } },
     // 🎬 (Reel, Jordan 2026-11-27: "the same shot but cut to a different camera angle … a continuity cut") refs = pictures sent as this shot's
     // <Ref Image k> (a frame of the clip before), not as a first frame: MiniMax copies the place, light and clothes and frames the shot fresh
