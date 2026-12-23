@@ -313,3 +313,14 @@ easily without me needing to give you permission every time and I can steer manu
   with nothing rendering, and that copy doesn't stop when idle; it only leaves a new copy when something changed, so the phone needn't reload.
 - Render Deck's 🗂 job board (rd-ca7a819000b8/hub/) also appends to inbox.json (read-modify-write, extra fields `job`, `shot`, `by:'hub'`); a request's `job` is echoed in `done[id].job`. Reel also reads an optional `Claude\hub.json` of the same shape. Unknown fields are ignored.
 - No helper update. Test: `tests/t_claude.js`.
+
+## 🔀 Upscale with my duo (Jordan 2026-12-23)
+"For upscaling lets have an option to use the current model ratio, because I have a duo model ratio that is working quite well."
+- ✨ Upscale with (⬆ Upscale, 🎬 Final pass, ▶ Run it all, partial 🧬 Restyle) has **🔀 My duo** while ⚙ is on 🔀 Duo checkpoints: the same two models
+  and split. With ⚙ on one model it isn't offered and the pass falls back to MiniMax. MiniMax stays the default; ⬆ AFKJ is unchanged.
+- It's sent as `hm:'duo:<model key>@<ratio>'` (`duoNow()`), so a run already going keeps the mix it started with. The engine's `upDuo` finds both files
+  on one PC; the take gets `up.fin = {unet, turbo, at, na, n}`.
+- The split is of the **pass's own steps** (Strong starts at 0.9, not from noise), so 63/37 stays 63/37 at any strength (`sigDuo`): each model steps at its
+  own size (8 or 20 for the whole schedule) and they meet at the same noise level. The second runs with DisableNoise on the first's latent.
+- The clip's LoRAs go on both models, except ones set to one half; 🦴 acting steers both; 🎭 faces after the upscale use the second model.
+- Claude inbox `upscale` takes `with:"duo"`. Test: `tests/t_upduo.js`.
