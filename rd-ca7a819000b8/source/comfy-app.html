@@ -624,7 +624,7 @@ body.scn-open{padding-bottom:0}
 'use strict';
 const $ = s => document.querySelector(s);
 const KEY = 'render-deck-v1';
-const APP_VERSION = '2026-12-06.378'; // bump on every release: a home-screen app left open checks this when it comes back
+const APP_VERSION = '2026-12-24.379'; // bump on every release: a home-screen app left open checks this when it comes back
 
 // ---------- block types ----------
 const TYPES = {
@@ -670,6 +670,7 @@ const STYLES = {
 // A split model is MOSS when its name says moss (dirtyMoss, moss_image_…) or it was marked so (🌿 Make it MOSS-Image moves
 // a MOSS model that landed in the checkpoints folder, Jordan 2026-11-03). A file in the checkpoints folder is never MOSS.
 const MOSS_RE = /moss/i, MOSS_FAST_RE = /moss.*dmd/i;
+const MOSS_TE_RE = /qwen3\.?5.*9b(?!.*-VL\.)/i; // MOSS's text encoders (not the vision-only add-on file)
 const mossBase = n => String(n || '').split(/[\\/]/).pop();
 const mossNamed = n => MOSS_RE.test(mossBase(n)) || !!(S.mossMark || {})[mossBase(n).toLowerCase()];
 function ckptFolderOnly(n){ const oi = !S.test && typeof pcOf==='function' && pcOf(base()).oi; return !!oi && combo(oi.CheckpointLoaderSimple, 'ckpt_name').includes(n) && !combo(oi.UNETLoader, 'unet_name').includes(n); }
@@ -1204,8 +1205,10 @@ function mossOi(){ if(S.test) return null;
 function mossKit(){
   const oi = mossOi(), pick = (node, k, res, dflt) => { const l = oi ? combo(oi[node], k) : [];
     for(const r of res){ const f = l.find(n => r.test(n.split(/[\\/]/).pop())); if(f) return f; } return oi ? '' : dflt; };
+  const M = S.blocks.find(b => b.type==='model'), clips = oi ? combo(oi.CLIPLoader, 'clip_name').filter(n => MOSS_TE_RE.test(mossBase(n))) : [];
   return {
-    clip:pick('CLIPLoader', 'clip_name', [/qwen3\.?5.*9b.*w4a8/i, /qwen3\.?5.*9b.*int8/i, /qwen3\.?5.*9b/i], 'qwen3.5_9b_w4a8_gptq.safetensors'),
+    clips, // every Qwen3.5 9B there; the Model block's Text encoder list picks one, else the usual w4a8 file
+    clip:M && clips.includes(M.mossClip) ? M.mossClip : pick('CLIPLoader', 'clip_name', [/qwen3\.?5.*9b.*w4a8/i, /qwen3\.?5.*9b.*int8/i, /qwen3\.?5.*9b/i], 'qwen3.5_9b_w4a8_gptq.safetensors'),
     vae:pick('VAELoader', 'vae_name', [/flux2.?vae.?small/i, /flux2.?vae/i], 'flux2-vae_small.safetensors'),
     fast:pick('LoraLoader', 'lora_name', [MOSS_FAST_RE], 'moss_image_sft_8step_dmd.safetensors'),
     unet:oi ? combo(oi.UNETLoader, 'unet_name').filter(mossNamed) : ['moss_image_sft_int8_convrot.safetensors'],
@@ -2200,9 +2203,9 @@ function FACE(c){ const P = S.blocks.find(x=>x.type==='sampler'); return `<butto
 // under the Model list: 🌿 Get MOSS-Image while the picture computer lacks any of it, or what's left to do
 function mossBit(moss){
   if(!info || S.test) return '<p class="note">Checkpoints, plus 🌿 MOSS-Image. Other split models (Flux, Qwen) come later.</p>';
-  const k = mossKit(), miss = mossMissing(), busy = liveJobs.some(x => MOSS_FILES.some(f => (f.name || f.url.split('/').pop())===x.name));
+  const k = mossKit(), teRow = moss && k.clips.length > 1 ? `<div class="row"><label>Text encoder</label><select data-k="mossClip">${opts(k.clips, k.clip, '')}</select></div>` : '', miss = mossMissing(), busy = liveJobs.some(x => MOSS_FILES.some(f => (f.name || f.url.split('/').pop())===x.name));
   const gb = Math.round(miss.reduce((a, f) => a + f.gb, 0) * 10) / 10;
-  return (miss.length && !busy ? `<div class="row"><button class="chipbtn" data-do="mossget">🌿 Get MOSS-Image${k.unet.length ? ': ' + miss.map(f => f.what).join(', ') : ''} (${gb} GB)</button></div>` : '')
+  return teRow + (miss.length && !busy ? `<div class="row"><button class="chipbtn" data-do="mossget">🌿 Get MOSS-Image${k.unet.length ? ': ' + miss.map(f => f.what).join(', ') : ''} (${gb} GB)</button></div>` : '')
     + (!k.ready ? `<p class="warn">MOSS-Image needs ComfyUI 0.42 or newer on ${esc(pcName(base()))}. Update ComfyUI, then restart it.</p>` : '')
     + (moss && miss.length ? '' : !k.unet.length ? '<p class="note">🌿 MOSS-Image: a 5B model that writes real text and follows long sentences. It goes on ' + esc(pcName(mossPc())) + ' only and then shows in the list above.</p>' : '');
 }
@@ -4206,6 +4209,7 @@ function fromPng(buf){
   const M = blocks.find(b=>b.type==='model'), P = blocks.find(b=>b.type==='sampler');
   if(ck) M.ckpt = ck.inputs.ckpt_name;
   const un = one('UNETLoader'); if(!ck && un && isMoss(un.inputs.unet_name)) M.ckpt = un.inputs.unet_name; // 🌿 a MOSS-Image render
+  if(un && isMoss(un.inputs.unet_name)){ const te = one('CLIPLoader'); if(te) M.mossClip = te.inputs.clip_name; }
   if(un && isMoss(un.inputs.unet_name)) P.mossFast = nodes.some(n => n.class_type==='LoraLoaderModelOnly' && MOSS_FAST_RE.test(String(n.inputs.lora_name)));
   if(typeof i.steps==='number') P.steps = i.steps; if(typeof i.cfg==='number') P.cfg = i.cfg;
   if(typeof i.sampler_name==='string') P.sampler = i.sampler_name; if(typeof i.scheduler==='string') P.scheduler = i.scheduler;
