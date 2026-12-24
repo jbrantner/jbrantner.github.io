@@ -89,6 +89,12 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   ok(nodes(g,'CheckpointLoaderSimple').length===0 && nodes(g,'UNETLoader')[0].inputs.unet_name==='moss_image_sft_int8_convrot.safetensors', 'loads MOSS with UNETLoader');
   const cl = nodes(g,'CLIPLoader')[0].inputs;
   ok(cl.type==='moss_image' && cl.clip_name==='qwen3.5_9b_w4a8_gptq.safetensors', 'text encoder: w4a8 Qwen3.5 9B, type moss_image ('+cl.clip_name+')');
+  const te = await page.$$eval('[data-k=mossClip] option', o => o.map(x=>x.textContent));
+  ok(te.length===2 && te.every(x => /9b/i.test(x)) && await page.inputValue('[data-k=mossClip]')==='qwen3.5_9b_w4a8_gptq.safetensors', 'Text encoder list: the Qwen3.5 9B files only, w4a8 by default: '+te.join());
+  await page.selectOption('[data-k=mossClip]', 'qwen3.5_9b_int8_convrot.safetensors');
+  ok(nodes(await graph(),'CLIPLoader')[0].inputs.clip_name==='qwen3.5_9b_int8_convrot.safetensors', 'the picked text encoder goes in the graph');
+  await page.evaluate(() => { S.blocks.find(b => b.type==='model').mossClip = 'gone_9b.safetensors'; });
+  ok(nodes(await graph(),'CLIPLoader')[0].inputs.clip_name==='qwen3.5_9b_w4a8_gptq.safetensors', 'a picked encoder that is gone falls back to the usual one');
   ok(nodes(g,'VAELoader')[0].inputs.vae_name==='flux2-vae_small.safetensors', 'small FLUX.2 VAE');
   ok(nodes(g,'EmptyFlux2LatentImage')[0].inputs.width===1024 && nodes(g,'EmptyLatentImage').length===0, 'Empty Flux 2 Latent at 1024');
   let ks = titled(g,'Painting').inputs;
