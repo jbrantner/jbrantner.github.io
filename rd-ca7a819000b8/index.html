@@ -694,6 +694,21 @@ const MOSS_FILES = [ // what 🌿 Get MOSS-Image fetches from Hugging Face, thro
   // ⚡ Fast: lodestones' 8-step DMD distill LoRA (no CFG), renamed so it is known as MOSS's and kept off the LoRA lists
   {kind:'loras', url:'https://huggingface.co/lodestones/MOSS-Image-SFT-8-steps-dmd/resolve/main/lora.safetensors', name:'moss_image_sft_8step_dmd.safetensors', what:'the ⚡ Fast LoRA', gb:1.2},
 ];
+// MOSS checkpoints whose maker gives their own settings (Jordan 2026-12-24: GonzaLomo MOSS "and also its optimal settings").
+// sampler is a list, best first: the first one the computer has. turbo: a few-step LoRA is already merged in, so ⚡ Fast stays off it.
+const MOSS_RECS = [
+  {re:/gonzalomo.*(flex|dmd)/i, name:'GonzaLomo MOSS', turbo:true, rec:{cfg:1, steps:15, sampler:['res_2m','er_sde','euler'], scheduler:'simple', size:1024}},
+];
+const mossRec = n => isMoss(n) && MOSS_RECS.find(x => x.re.test(mossBase(n))) || null;
+const modelNow = () => (S.blocks.find(b => b.type==='model') || {}).ckpt;
+const mossTurbo = n => !!(mossRec(n) || {}).turbo;
+// the Painting settings for a model: its own when its maker gives them, else its style's
+function recOf(M){
+  const own = mossRec(M.ckpt), r = own ? own.rec : STYLES[styleKey(M)].rec; if(!r || !Array.isArray(r.sampler)) return r;
+  const have = (info && info.samplers) || [];
+  return Object.assign({}, r, {sampler:r.sampler.find(x => have.includes(x)) || r.sampler[r.sampler.length - 1]}); }
+const recName = M => (mossRec(M.ckpt) || STYLES[styleKey(M)]).name;
+const recKey = M => { const o = mossRec(M.ckpt); return styleKey(M) + (o ? ':' + o.name : ''); }; // what S.recFor remembers: whose settings Painting has
 function guessStyle(ckpt){
   const n = (ckpt||'').toLowerCase(); // (MOSS is settled by styleKey, from where the file is)
   if(/pony|pdxl|autismmix/.test(n)) return 'pony';
@@ -702,9 +717,9 @@ function guessStyle(ckpt){
 }
 function styleKey(M){ if(isMoss(M.ckpt)) return 'moss'; const k = S.styles && S.styles[M.ckpt]; return k && k!=='moss' && STYLES[k] ? k : guessStyle(M.ckpt); }
 // when the model's style changes, the Painting block takes that style's usual CFG, steps, sampler and size
-function recText(k){ const r = STYLES[k].rec; return r ? `CFG ${r.cfg}, ${r.steps} steps, ${r.sampler} ${r.scheduler}, ${r.size} size` : ''; }
+function recText(M){ const r = recOf(M); return r ? `CFG ${r.cfg}, ${r.steps} steps, ${r.sampler} ${r.scheduler}, ${r.size} size` : ''; }
 function syncRec(force){
-  const M = S.blocks.find(b=>b.type==='model'), P = S.blocks.find(b=>b.type==='sampler'), k = styleKey(M), r = STYLES[k].rec;
+  const M = S.blocks.find(b=>b.type==='model'), P = S.blocks.find(b=>b.type==='sampler'), k = recKey(M), r = recOf(M);
   if(!M.ckpt || (!force && S.recFor===k)) return false;
   S.recFor = k; if(!r) return false;
   P.cfg = r.cfg; P.steps = r.steps; P.size = r.size;
@@ -840,7 +855,7 @@ function eyePass(add, out, c){
   const keepWords = E.keepLoras!==false && !(c.moss && own) ? loraWords() : '';
   const pos = add('CLIPTextEncode', {text:joinTags([tx.pos, words, keepWords].filter(Boolean).join(', '), E.usePrompt!==false ? sentPrompt() : ''), clip}, '👁 Eye words', '--eye');
   const neg = add('CLIPTextEncode', {text:joinTags(tx.neg, S.negative), clip}, '👁 Avoid', '--eye');
-  const rec = (own || c.moss) && STYLES[sk].rec, smp = rec ? rec.sampler : c.P.sampler, sch = rec ? rec.scheduler : c.P.scheduler, cfg = rec ? rec.cfg : c.P.cfg;
+  const rec = (own || c.moss) && (own ? STYLES[sk].rec : recOf(c.M)), smp = rec ? rec.sampler : c.P.sampler, sch = rec ? rec.scheduler : c.P.scheduler, cfg = rec ? rec.cfg : c.P.cfg;
   // a batch goes through one picture at a time (the Detailer takes one picture)
   if(S.batch > 1 && !c.one && nodes.has('ImpactImageBatchToImageList')) out = [add('ImpactImageBatchToImageList', {image:out}, '👁 One picture at a time', '--eye'), 0];
   const f = Math.max(0.5, (c.px || 1024) / 1024), px = v => Math.max(1, Math.round(v * f)); // sizes are set for a 1024 picture and follow the upscale
@@ -1249,8 +1264,8 @@ function buildMoss(opt){
   let model = [add('UNETLoader', {unet_name:M.ckpt, weight_dtype:cast ? 'fp8_e4m3fn' : 'default'}, 'Model (MOSS-Image' + (cast ? ', fp8 to fit 8 GB' : '') + ')', '--model'), 0];
   const clip = [add('CLIPLoader', {clip_name:k.clip, type:'moss_image', device:'default'}, 'Text encoder (Qwen3.5 9B)', '--model'), 0];
   const vae = [add('VAELoader', {vae_name:k.vae}, 'VAE (FLUX.2)', '--model'), 0];
-  const fast = !!(P.mossFast && k.fast);
-  if(P.mossFast && !k.fast) notes.push('⚡ Fast needs its LoRA (🌿 Get MOSS-Image on the Model block), so this one paints at full length.');
+  const turbo = mossTurbo(M.ckpt), fast = !!(P.mossFast && k.fast && !turbo);
+  if(P.mossFast && !k.fast && !turbo) notes.push('⚡ Fast needs its LoRA (🌿 Get MOSS-Image on the Model block), so this one paints at full length.');
   if(fast) model = [add('LoraLoaderModelOnly', {model, lora_name:k.fast, strength_model:1}, '⚡ Fast (8 steps)', '--lora'), 0];
   on('lora').filter(b => b.lora).forEach((b, i) => { model = [add('LoraLoaderModelOnly', {model, lora_name:b.lora, strength_model:b.strength}, 'LoRA ' + (i+1), '--lora'), 0]; });
   const tx = M.quality ? styleText('moss') : {pos:'', neg:''};
@@ -1294,7 +1309,7 @@ function buildMoss(opt){
 }
 // 🌿 Get MOSS-Image: the files it lacks, fetched by the picture computer's helper straight from Hugging Face
 function mossPc(){ const p = allPcs().find(x => x.url===base() && stillPc(x)) || allPcs().find(stillPc); return p ? p.url : base(); }
-function mossMissing(){ const k = mossKit(); return MOSS_FILES.filter(f => f.kind==='diffusion_models' ? !k.unet.length : f.kind==='text_encoders' ? !k.clip : f.kind==='vae' ? !k.vae : !k.fast); }
+function mossMissing(){ const k = mossKit(), turbo = mossTurbo(modelNow()); return MOSS_FILES.filter(f => f.kind==='diffusion_models' ? !k.unet.length : f.kind==='text_encoders' ? !k.clip : f.kind==='vae' ? !k.vae : !k.fast && !turbo); }
 async function mossGet(){
   const url = mossPc(), miss = mossMissing(); if(!miss.length){ toast('MOSS-Image is all there'); return; }
   let ok = 0;
@@ -2228,8 +2243,8 @@ function blockBody(b){
     ${moss ? '' : `<div class="row"><label>Style</label>${seg('style', Object.entries(STYLES).filter(([v,s]) => !s.moss).map(([v,s]) => [v, s.name]), k)}</div>
     ${b.ckpt && info && !S.test ? `<div class="row" style="padding-left:92px"><button class="chipbtn" data-do="mossmove">🌿 It's a MOSS-Image model</button></div>
     ${MOSS_RE.test(mossBase(b.ckpt)) ? '<p class="warn">This looks like a MOSS-Image model sitting in the checkpoints folder. Tap 🌿 It\'s a MOSS-Image model and it moves to the diffusion models folder, where MOSS loads from.</p>' : ''}` : ''}`}
-    <p class="note">${picked || moss ? '' : 'Guessed from the file name. Tap the right one and it is remembered for this model. '}${moss ? '🌿 MOSS-Image, on ' + esc(pcName(mossPc())) + ' only. ' : ''}${esc(st.tip)}${st.rec ? ' Painting is set to ' + recText(k) + ' when you pick this style.' : ''}</p>
-    ${st.rec ? `<div class="row" style="padding-left:92px"><button class="chipbtn" data-do="rec">↺ Reset Painting to ${esc(st.name)} settings</button></div>` : ''}
+    <p class="note">${picked || moss ? '' : 'Guessed from the file name. Tap the right one and it is remembered for this model. '}${moss ? '🌿 MOSS-Image, on ' + esc(pcName(mossPc())) + ' only. ' : ''}${esc(st.tip)}${st.rec ? ' Painting is set to ' + recText(b) + (mossRec(b.ckpt) ? ' (its maker\'s settings) when you pick this model.' : ' when you pick this style.') : ''}</p>
+    ${st.rec ? `<div class="row" style="padding-left:92px"><button class="chipbtn" data-do="rec">↺ Reset Painting to ${esc(recName(b))} settings</button></div>` : ''}
     ${k==='plain' ? '' : `<div class="row" style="padding-left:92px"><button class="chipbtn" data-do="quality" style="${b.quality?'border-color:var(--model);color:var(--model)':''}">${b.quality?'✓ Quality tags added':'Quality tags off'}</button></div>
     ${b.quality ? `<details class="neg"><summary>Edit what gets added for ${esc(st.name)}</summary>
       <div class="lbl" style="margin-top:8px">Before your prompt</div><textarea data-st="pos" style="min-height:60px">${esc(tx.pos)}</textarea>
@@ -2250,7 +2265,7 @@ function blockBody(b){
     <div class="row"><label>Scheduler</label><div class="grow"><select data-k="scheduler">${opts(I.schedulers, b.scheduler,'')}</select></div></div>
     <div class="row"><label>Seed</label><div class="grow"><input data-k="seed" inputmode="numeric" value="${b.seed}"></div></div>
     <div class="row" style="padding-left:92px;flex-wrap:wrap"><button class="chipbtn" data-do="dice">🎲 New seed</button><button class="chipbtn" data-do="lock" style="${b.lockSeed?'border-color:var(--samp);color:var(--samp)':''}">${b.lockSeed?'🔒 Kept':'🔓 New each time'}</button></div>
-    ${isMoss((S.blocks.find(x=>x.type==='model') || {}).ckpt) ? `<div class="row" style="padding-left:92px;flex-wrap:wrap"><button class="chipbtn" data-do="mossfast" style="${b.mossFast?'border-color:var(--samp);color:var(--samp)':''}">${b.mossFast ? '⚡ Fast: 8 steps' : '⚡ Fast: off'}</button></div>
+    ${mossTurbo(modelNow()) ? `<p class="note" style="margin-left:92px">Its speed-up is built in, so there is no ⚡ Fast switch. ${b.cfg<=1 ? 'At Prompt pull 1 the negative (what to avoid) has no effect; 1.5 to 2 turns it on and takes about twice as long. ' : ''}Finishing pass and Fix faces are SDXL-only for now.</p>` : isMoss((S.blocks.find(x=>x.type==='model') || {}).ckpt) ? `<div class="row" style="padding-left:92px;flex-wrap:wrap"><button class="chipbtn" data-do="mossfast" style="${b.mossFast?'border-color:var(--samp);color:var(--samp)':''}">${b.mossFast ? '⚡ Fast: 8 steps' : '⚡ Fast: off'}</button></div>
     <p class="note" style="margin-left:92px">${b.mossFast ? 'Fast uses the 8-step LoRA with no CFG, so Steps, Prompt pull, Sampler and Scheduler above are not used.' : 'Fast adds an 8-step LoRA: about 6× quicker, a little less detail.'} Finishing pass and Fix faces are SDXL-only for now.</p>` : `
     <div class="row" style="padding-left:92px;flex-wrap:wrap"><button class="chipbtn" data-do="nonoise" style="${b.noNoise!==false?'border-color:var(--samp);color:var(--samp)':''}">${b.noNoise!==false ? '✓ Finishing pass' : 'Finishing pass: off'}</button>${FACE('samp')}</div>
     <p class="note" style="margin-left:92px">Finishing pass hands the last ${Math.max(1, b.steps - Math.round(b.steps*0.8))} steps to a second sampler with no added noise, like your Illustrious_Main. Fix faces redraws each face up close at the very end, after any upscale.</p>`}
@@ -2363,7 +2378,7 @@ function ckptInfo(file){
     CKPTINFO[file] = cv; const b = (cv.base || '').toLowerCase();
     const style = /illustrious|noob/.test(b) ? 'illustrious' : /pony/.test(b) ? 'pony' : /sdxl/.test(b) ? 'sdxl' : null;
     if(style && !S.styles[file]){ S.styles[file] = style; const M = S.blocks.find(x=>x.type==='model');
-      if(M.ckpt===file && syncRec()) toast((cv.title || file) + ' is ' + STYLES[style].name + ' on Civitai: ' + recText(style)); save(); renderBlocks(); }
+      if(M.ckpt===file && syncRec()) toast((cv.title || file) + ' is ' + STYLES[style].name + ' on Civitai: ' + recText(M)); save(); renderBlocks(); }
   }).catch(() => {});
 }
 // under the prompt boxes: what the style adds, so nothing is sent that the user can't see
@@ -2395,7 +2410,7 @@ $('#blocks').addEventListener('input', e => {
   let v = e.target.value; if(e.target.type==='range'){ v = +v; e.target.nextElementSibling.textContent = v; }
   if(k==='seed') v = Math.max(0, Math.floor(+v.replace(/\D/g,'') || 0));
   b[k] = v;
-  if(k==='ckpt' && syncRec()) toast(STYLES[styleKey(b)].name + ' settings: ' + recText(styleKey(b)));
+  if(k==='ckpt' && syncRec()) toast(recName(b) + ' settings: ' + recText(b));
   save();
   if(e.target.tagName==='SELECT') renderBlocks();
 });
@@ -2404,7 +2419,7 @@ $('#blocks').addEventListener('click', e => {
   const b = blockOf(e.target); if(!b) return;
   const sg = e.target.closest('[data-seg]');
   if(sg){ const k = sg.dataset.seg;
-    if(k==='style'){ if(b.ckpt){ S.styles[b.ckpt] = sg.dataset.v; if(syncRec()) toast(STYLES[sg.dataset.v].name + ' settings: ' + recText(sg.dataset.v)); } else toast('Pick a model first', true); }
+    if(k==='style'){ if(b.ckpt){ S.styles[b.ckpt] = sg.dataset.v; if(syncRec()) toast(STYLES[sg.dataset.v].name + ' settings: ' + recText(b)); } else toast('Pick a model first', true); }
     else b[k] = (k==='size') ? +sg.dataset.v : sg.dataset.v;
     save(); renderBlocks(); showAdded(); buzz(); return; }
   const d = e.target.closest('[data-do]');
@@ -2426,7 +2441,7 @@ $('#blocks').addEventListener('click', e => {
   else if(act==='lw'){ S.loraWords[b.lora] = [S.loraWords[b.lora], d.dataset.v].filter(Boolean).join(', '); }
   else if(act==='get'){ openGet(d.dataset.v); return; }
   else if(act==='relist'){ refreshLists().then(() => toast('Lists updated: ' + info.ckpt.length + ' models, ' + info.lora.length + ' LoRAs')); refreshJobs(); return; }
-  else if(act==='rec'){ syncRec(true); toast('Painting reset to ' + STYLES[styleKey(b)].name + ' settings'); }
+  else if(act==='rec'){ syncRec(true); toast('Painting reset to ' + recName(b) + ' settings'); }
   else if(act==='resetStyle'){ delete S.styleText[styleKey(b)]; }
   else if(act==='pick'){ pickFor = b; $('#filePick').value = ''; $('#filePick').click(); return; }
   save(); renderBlocks();
@@ -4189,9 +4204,9 @@ async function useRecipe(snap, url, quiet){
   if(tools.length){ S.blocks = S.blocks.filter(b => !(TYPES[b.type] || {}).tool); tools.forEach(b => { if(S.blocks.some(x => x.id===b.id)) b.id = Math.max(S.nextId, ...S.blocks.map(x => x.id + 1)); S.blocks.push(b); }); }
   const P = S.blocks.find(b=>b.type==='sampler'); if(snap.seed != null) P.seed = snap.seed; P.lockSeed = false; // its seed is there to keep, but renders stay new each time until 🎲 Keep
   S.nextId = Math.max(S.nextId, ...S.blocks.map(b => b.id + 1));
-  S.recFor = styleKey(S.blocks.find(b=>b.type==='model')); // keep the picture's sampler settings, don't reset them to the style's
+  S.recFor = recKey(S.blocks.find(b=>b.type==='model')); // keep the picture's sampler settings, don't reset them to the style's
   if(snap.fromPng){ // the saved text includes the quality tags and LoRA words the app adds itself; take those back out
-    const tx = styleText(S.recFor), strip = (text, extra) => { const drop = new Set(extra.split(',').map(norm)); return text.split(',').map(t => t.trim()).filter(t => t && !drop.has(norm(t))).join(', '); };
+    const tx = styleText(styleKey(S.blocks.find(b=>b.type==='model'))), strip = (text, extra) => { const drop = new Set(extra.split(',').map(norm)); return text.split(',').map(t => t.trim()).filter(t => t && !drop.has(norm(t))).join(', '); };
     S.prompt = strip(S.prompt, tx.pos + ',' + loraWords() + ',sensitive,nsfw,explicit,rating_questionable,rating_explicit'); S.negative = strip(S.negative, tx.neg); // and the rating the app swapped in
   }
   if(info) fillDefaults(); save(); render(); updateIdeas(); if(quiet){ toast('Its settings are loaded'); return true; } scrollTo({top:0, behavior:'smooth'});
