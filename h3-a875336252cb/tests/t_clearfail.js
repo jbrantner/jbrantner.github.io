@@ -89,7 +89,7 @@ const OTHER = ['MiniMaxH3ReferenceToVideo','MiniMaxH3MotionContextTrim','MiniMax
   // 🧹 Start fresh › 🗑 Delete the videos too: counts, confirms, wipes
   await page.click('#setBtn'); await page.click('#freshBtn'); await page.click('#frWipe'); said = '';
   page.once('dialog', d => { said = d.message(); d.accept(); }); await page.click('#frGo'); await page.waitForTimeout(1500);
-  ok(/deletes 12 video files \(3\.00 GB\) from Dropbox/.test(said), 'Start fresh says how many videos go: ' + said);
+  ok(/deletes 12 video files \(3\.00 GB\) from Main. This can.t be undone/.test(said), 'Start fresh says how many videos go: ' + said);
   ok(JSON.stringify(WIPES)==='[true,false]', 'it counted, then wiped: ' + JSON.stringify(WIPES));
   ok((await ids()).length===0, 'and the list is empty');
   await br.close(); srv.close();

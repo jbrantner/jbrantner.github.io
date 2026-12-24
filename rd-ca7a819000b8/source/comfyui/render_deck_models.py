@@ -7,7 +7,7 @@ Copy this file into ComfyUI/custom_nodes/ and restart ComfyUI. It adds three rou
   GET  /renderdeck/model_info?kind=..&name=.. -> Civitai's trigger words and base model for a file, found by its fingerprint
   GET  /renderdeck/images, /renderdeck/thumb  -> the pictures in the output folder, newest first, and small previews
   POST /renderdeck/delete {items}             -> move pictures (and H3 Deck videos) into "Deleted by Render Deck" in the output folder
-                                               (a shared Dropbox output folder deletes for real; Dropbox keeps them in Deleted files)
+                                               (with render_deck_pc.txt or a Dropbox output folder it deletes for real)
   POST /renderdeck/h3wipe {dry}               -> 🧹 H3 Deck's Start fresh: every H3Deck / H3Film output folder and the scrub copies
   POST /renderdeck/h3drop {dirs}              -> 🗑 a take cancelled in Reel: its own H3Deck/h3_... output folder (half-made pieces, saved endings)
   GET  /renderdeck/models                     -> the .safetensors checkpoints and LoRAs on this computer, with sizes
@@ -67,6 +67,28 @@ def _qwen(kind, rel):
 
 _SYNC_LOCK = None  # one copy at a time across every sync, however many were asked for
 SYNC_MBPS = 2  # the gentle speed, MB a second: at 15 the house WiFi kept dropping (2026-10-18); a router fix later let Jordan try full speed
+# Everything that says what was made (queue and job history with prompts, the hidden browser copies, scrub copies) lives in ComfyUI's
+# user folder, so with --user-directory C:\ComfyUI_Claude\user one folder holds it all (Jordan 2026-12-24: "a folder for everything so I
+# can just delete and move on"). Files an older helper kept next to itself are moved over once.
+HERE = os.path.dirname(os.path.abspath(__file__))
+try:
+    USER_DIR = os.path.abspath(folder_paths.get_user_directory())
+except AttributeError:
+    USER_DIR = os.path.join(os.path.dirname(HERE), 'user')
+
+
+def _state(name):
+    new, old = os.path.join(USER_DIR, name), os.path.join(HERE, name)
+    try:
+        os.makedirs(USER_DIR, exist_ok=True)
+        if os.path.exists(old) and not os.path.exists(new):
+            shutil.move(old, new)
+    except OSError as e:
+        print('[Render Deck] %s stays next to the helper: %s' % (name, e))
+        return old if os.path.exists(old) else new
+    return new
+
+
 SPEED_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'render_deck_speed.json')
 
 
@@ -640,7 +662,12 @@ def _pc():
 
 
 def _shared():
-    """True when the output folder is inside Dropbox, so the other computer sees (and deletes) the same files."""
+    """True when renders go into this computer's own subfolder and Delete is for real: the output folder is inside Dropbox, or
+    render_deck_pc.txt names the subfolder (Jordan 2026-12-24: outputs moved out of Dropbox to a normal folder on Render; the apps'
+    saved links say Output_Render/..., and a deleted clip must not linger in "Deleted by Render Deck")."""
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'render_deck_pc.txt')
+    if os.path.exists(here) and open(here, encoding='utf-8').read().strip():
+        return True
     return 'dropbox' in os.path.realpath(folder_paths.get_output_directory()).lower().replace('\\', '/').split('/')
 
 
@@ -723,7 +750,7 @@ async def thumb(request):
 @routes.post('/renderdeck/delete')
 async def delete(request):
     """Move pictures into the "Deleted by Render Deck" folder (same subfolders), so a slip can be undone on the computer.
-    In a shared Dropbox output folder they are deleted for real, so they go from both computers; Dropbox's Deleted files can bring them back."""
+    With render_deck_pc.txt (or a shared Dropbox output folder) they are deleted for real."""
     items, moved, shared = (await request.json()).get('items', []), 0, _shared()
     for it in items:
         try:
@@ -924,7 +951,7 @@ async def library_save(request):
         views.append(dict(ring=int(p.get('ring', 1)), i=int(p.get('i', 0)), mid=bool(p.get('mid')), src=src,
                           file='%s_%s.png' % (LIB_RINGS.get(int(p.get('ring', 1)), 'r%s' % p.get('ring')), ('%03d' % deg) if deg == int(deg) else '%05.1f' % deg)))
     if gone:
-        return web.json_response({'error': "%d of her angles aren't in this computer's output folder yet (Dropbox still syncing?): %s" % (len(gone), ', '.join(gone[:3]))}, status=400)
+        return web.json_response({'error': "%d of her angles aren't in this computer's output folder yet: %s" % (len(gone), ', '.join(gone[:3]))}, status=400)
     if not views:
         return web.json_response({'error': 'no angles to save'}, status=400)
 
@@ -1132,7 +1159,7 @@ async def sync(request):
 # checkpoint or LoRA is asked to copy it from another (the sync above, one file at a time, at the picked speed, and only
 # when Tailscale reaches the other computer directly, not through a relay). The queue is saved to render_deck_farm.json, so it
 # survives a restart.
-FARM_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'render_deck_farm.json')
+FARM_FILE = _state('render_deck_farm.json')
 FARM = {'pcs': [], 'off': [], 'video': [], 'jobs': [], 'done': []}  # pcs: [{url, name}]; jobs: waiting/sent/running; done: finished or failed, newest last
 # video: computers that only make videos (Jordan 2026-11-02: Main keeps just the MiniMax H3 stack, its games need the disk).
 # They take only video jobs, and the model sharing never copies checkpoints or LoRAs to them.
@@ -1631,7 +1658,7 @@ async def farm_pcs(request):
 # this helper opens the Render Deck app itself, hidden (Edge or Chrome, headless, its own profile), with ?worker=1. That copy
 # takes the 3Ds and the phone's taps (/take), makes them exactly as the app does, and sends each change back (/put); the
 # phone reads them (GET). The hidden browser is closed again once nothing has been left to do for a few minutes.
-P3D_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'render_deck_p3d.json')
+P3D_FILE = _state('render_deck_p3d.json')
 P3D = {'jobs': {}}
 P3D_APPS = ('https://jbrantner.github.io/',)  # the only app that can hand 3Ds here
 P3D_APP = 'https://jbrantner.github.io/rd-ca7a819000b8/'  # served again from this computer at /renderdeck/app/ for the hidden browser:
@@ -1708,7 +1735,7 @@ def _p3d_open(job):
         return
     url = job['farm'].rstrip('/') + '/renderdeck/app/?worker=1&farm=' + quote(job['farm'], safe='')
     # its own browser profile, in ComfyUI's user folder (inside custom_nodes ComfyUI tried to load it as a node pack)
-    prof = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'user', 'render_deck_worker_profile')
+    prof = os.path.join(USER_DIR, 'render_deck_worker_profile')
     _end_profile(prof, 'before opening the 3D one')
     args = [exe, '--headless=new', '--no-first-run', '--no-default-browser-check', '--mute-audio', '--disable-background-timer-throttling',
             '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--enable-unsafe-swiftshader', '--user-data-dir=' + prof, url]
@@ -1877,7 +1904,7 @@ async def p3d_put(request):
 # The Character Creator starts at shots (`only`): its finished angles come as `given` pictures (always kept, with their
 # own captions) and `front`/`side`/`back` stand in for the turnaround's angles as MiniMax's pictures.
 # State lives in render_deck_auto.json, so a ComfyUI restart picks the run back up at the step it was on.
-AUTO_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'render_deck_auto.json')
+AUTO_FILE = _state('render_deck_auto.json')
 AUTO = {'jobs': []}
 AUTO_STEPS = ('turn', 'angles', 'shots', 'pick', 'train')
 AUTO_UNTIL = {'angles': 'angles', 'shots': 'shots', 'pick': 'pick', 'lora': 'train'}
@@ -2500,7 +2527,7 @@ async def auto_start(request):
     pics = [f for f in [b.get('front'), b.get('side'), b.get('back')] + list(b.get('given') or []) if f]
     gone = [f.get('filename', '?') for f in pics if not (isinstance(f, dict) and f.get('filename') and os.path.exists(_outfile(f)))]
     if gone:
-        return web.json_response({'error': "%d of her pictures aren't in this computer's output folder yet (Dropbox still syncing?): %s" % (len(gone), ', '.join(gone[:3]))}, status=400)
+        return web.json_response({'error': "%d of her pictures aren't in this computer's output folder yet: %s" % (len(gone), ', '.join(gone[:3]))}, status=400)
     j = {'id': uuid.uuid4().hex[:10], 'state': 'running', 'started': time.time(), 'prog': 0, 'step': (only or AUTO_STEPS)[0], 'text': 'Starting…', 'done': []}
     for k in ('char', 'until', 'turn_graph', 'shot_graphs', 'redraw', 'src', 'keep_front', 'angles_prefix', 'shots_prefix', 'trigger', 'who',
               'dataset_dir', 'ckpt', 'steps', 'per_shot', 'set_min', 'set_max', 'pc', 'style_lora', 'style_mult', 'front', 'side', 'back', 'given'):
@@ -2587,7 +2614,7 @@ if FARM.get('jobs'):
 # ?worker=1. That copy starts from the phone's last copy of everything (ComfyUI's user file h3deck_run.json) and carries the work
 # on: ✨, 🎭, the 🧵 seams, retries. When the phone is back, the hidden copy is told to stop (go: false), saves its last copy, says
 # bye and is closed; the phone then takes that copy over. Only one hidden copy runs at a time (its id, wid).
-H3RUN_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'render_deck_h3run.json')
+H3RUN_FILE = _state('render_deck_h3run.json')
 H3RUN_APP = 'https://jbrantner.github.io/h3-a875336252cb/'
 H3RUN_GONE = 90     # s without a word from the phone before the hidden copy opens
 H3RUN_AWAY = 90     # ... when the phone said it was going into the background (was 20: QA 2026-11-14, Render opened the hidden copy
@@ -2628,7 +2655,7 @@ def _h3r_alive():
 
 
 def _h3r_prof():
-    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'user', 'render_deck_h3_worker_profile')
+    return os.path.join(USER_DIR, 'render_deck_h3_worker_profile')
 
 
 def _h3r_open():
@@ -3069,7 +3096,7 @@ def _ex_find(f):
         p = os.path.realpath(os.path.join(root, cand, name))
         if p.startswith(root + os.sep) and os.path.isfile(p) and p.lower().endswith(('.mp4', '.webm', '.mov', '.mkv')):
             return p
-    raise FileNotFoundError('%s is not in the output folder (yet: Dropbox may still be copying it)' % name)
+    raise FileNotFoundError('%s is not in the output folder' % name)
 
 
 def _ex_xf(x):
@@ -3343,7 +3370,7 @@ def _ex_run(job, clips):
 # every 6 frames (any spot is at most 5 frames from one, so a seek is instant), same frame rate, length and sound as the
 # clip, moov at the front. Made once, kept in user/render_deck_h3proxy next to the helper (newest 400 kept), then the
 # phone keeps its own copy too. GET /renderdeck/h3proxy?filename&subfolder&type = the copy (made first if it's new).
-PX_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'user', 'render_deck_h3proxy')
+PX_DIR = os.path.join(USER_DIR, 'render_deck_h3proxy')
 PX_LONG, PX_GOP, PX_KEEP = 640, 6, 400
 _px_busy = {}
 _px_sem = None
@@ -3444,7 +3471,7 @@ async def h3proxy(request):
 # read), else from the clip. Long videos (a ⚡ preview of a whole film) keep every 2nd/3rd… frame, at most ST_MAX frames.
 # GET /renderdeck/h3strip?filename&subfolder&type = b'H3S1' + uint32 LE length of a JSON head {fps, n, w, h, offs} + the JPEGs
 # (frame i = data[offs[i]:offs[i+1]], counted from the end of the head; fps = frames per second of the strip itself).
-ST_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'user', 'render_deck_h3strip')
+ST_DIR = os.path.join(USER_DIR, 'render_deck_h3strip')
 ST_LONG, ST_Q, ST_MAX, ST_KEEP = 384, 72, 720, 400
 _st_busy = {}
 _st_sem = None
@@ -4019,7 +4046,7 @@ def fin_join(paths, src, dst, job=None):
 
 def _finjoin_job(job, src, parts):
     try:
-        job['note'] = 'waiting for the parts (Dropbox may still be copying them)'
+        job['note'] = 'waiting for the parts'
         paths, t0 = [], time.time()
         while not job.get('cancel'):
             try:
