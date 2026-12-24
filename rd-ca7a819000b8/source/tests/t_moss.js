@@ -29,7 +29,7 @@ const C = a => ['COMBO',{options:a}];
 const full = () => ({
   CheckpointLoaderSimple:{input:{required:{ckpt_name:C(['sdxl.safetensors'])}}},
   UNETLoader:{input:{required:{unet_name:C(['moss_image_sft_int8_convrot.safetensors','DasiwaMinimaxH3_turbo.safetensors']), weight_dtype:C(['default','fp8_e4m3fn'])}}},
-  CLIPLoader:{input:{required:{clip_name:C(['umt5.safetensors','qwen3.5_9b_int8_convrot.safetensors','qwen3.5_9b_w4a8_gptq.safetensors']), type:C(['stable_diffusion','moss_image'])}}},
+  CLIPLoader:{input:{required:{clip_name:C(['umt5.safetensors','qwen3.5_9b_qwen_image_2.1_pe_t2i.int8_convrot.safetensors','qwen3.5_9b_int8_convrot.safetensors','qwen3.5_9b_w4a8_gptq.safetensors']), type:C(['stable_diffusion','moss_image'])}}},
   VAELoader:{input:{required:{vae_name:C(['ae.safetensors','flux2-vae_small.safetensors'])}}},
   LoraLoader:{input:{required:{lora_name:C(['pixel.safetensors','moss_style_lora.safetensors','moss_image_sft_8step_dmd.safetensors'])}}},
   LoraLoaderModelOnly:{input:{required:{lora_name:C(['pixel.safetensors','moss_style_lora.safetensors','moss_image_sft_8step_dmd.safetensors'])}}},
@@ -90,7 +90,7 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   const cl = nodes(g,'CLIPLoader')[0].inputs;
   ok(cl.type==='moss_image' && cl.clip_name==='qwen3.5_9b_w4a8_gptq.safetensors', 'text encoder: w4a8 Qwen3.5 9B, type moss_image ('+cl.clip_name+')');
   const te = await page.$$eval('[data-k=mossClip] option', o => o.map(x=>x.textContent));
-  ok(te.length===2 && te.every(x => /9b/i.test(x)) && await page.inputValue('[data-k=mossClip]')==='qwen3.5_9b_w4a8_gptq.safetensors', 'Text encoder list: the Qwen3.5 9B files only, w4a8 by default: '+te.join());
+  ok(te.length===2 && te.every(x => /9b/i.test(x)) && await page.inputValue('[data-k=mossClip]')==='qwen3.5_9b_w4a8_gptq.safetensors', 'Text encoder list: the Qwen3.5 9B files only (not the Qwen Image prompt writer), w4a8 by default: '+te.join());
   await page.selectOption('[data-k=mossClip]', 'qwen3.5_9b_int8_convrot.safetensors');
   ok(nodes(await graph(),'CLIPLoader')[0].inputs.clip_name==='qwen3.5_9b_int8_convrot.safetensors', 'the picked text encoder goes in the graph');
   await page.evaluate(() => { S.blocks.find(b => b.type==='model').mossClip = 'gone_9b.safetensors'; });
