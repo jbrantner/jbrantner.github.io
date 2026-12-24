@@ -29,7 +29,7 @@ const C = a => ['COMBO',{options:a}];
 const full = () => ({
   CheckpointLoaderSimple:{input:{required:{ckpt_name:C(['sdxl.safetensors'])}}},
   UNETLoader:{input:{required:{unet_name:C(['moss_image_sft_int8_convrot.safetensors','DasiwaMinimaxH3_turbo.safetensors']), weight_dtype:C(['default','fp8_e4m3fn'])}}},
-  CLIPLoader:{input:{required:{clip_name:C(['umt5.safetensors','qwen3.5_9b_int8_convrot.safetensors','qwen3.5_9b_w4a8_gptq.safetensors']), type:C(['stable_diffusion','moss_image'])}}},
+  CLIPLoader:{input:{required:{clip_name:C(['umt5.safetensors','qwen3.5_9b_qwen_image_2.1_pe_t2i.int8_convrot.safetensors','qwen3.5_9b_int8_convrot.safetensors','qwen3.5_9b_w4a8_gptq.safetensors']), type:C(['stable_diffusion','moss_image'])}}},
   VAELoader:{input:{required:{vae_name:C(['ae.safetensors','flux2-vae_small.safetensors'])}}},
   LoraLoader:{input:{required:{lora_name:C(['pixel.safetensors','moss_style_lora.safetensors','moss_image_sft_8step_dmd.safetensors'])}}},
   LoraLoaderModelOnly:{input:{required:{lora_name:C(['pixel.safetensors','moss_style_lora.safetensors','moss_image_sft_8step_dmd.safetensors'])}}},
@@ -89,6 +89,12 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   ok(nodes(g,'CheckpointLoaderSimple').length===0 && nodes(g,'UNETLoader')[0].inputs.unet_name==='moss_image_sft_int8_convrot.safetensors', 'loads MOSS with UNETLoader');
   const cl = nodes(g,'CLIPLoader')[0].inputs;
   ok(cl.type==='moss_image' && cl.clip_name==='qwen3.5_9b_w4a8_gptq.safetensors', 'text encoder: w4a8 Qwen3.5 9B, type moss_image ('+cl.clip_name+')');
+  const te = await page.$$eval('[data-k=mossClip] option', o => o.map(x=>x.textContent));
+  ok(te.length===2 && te.every(x => /9b/i.test(x)) && await page.inputValue('[data-k=mossClip]')==='qwen3.5_9b_w4a8_gptq.safetensors', 'Text encoder list: the Qwen3.5 9B files only (not the Qwen Image prompt writer), w4a8 by default: '+te.join());
+  await page.selectOption('[data-k=mossClip]', 'qwen3.5_9b_int8_convrot.safetensors');
+  ok(nodes(await graph(),'CLIPLoader')[0].inputs.clip_name==='qwen3.5_9b_int8_convrot.safetensors', 'the picked text encoder goes in the graph');
+  await page.evaluate(() => { S.blocks.find(b => b.type==='model').mossClip = 'gone_9b.safetensors'; });
+  ok(nodes(await graph(),'CLIPLoader')[0].inputs.clip_name==='qwen3.5_9b_w4a8_gptq.safetensors', 'a picked encoder that is gone falls back to the usual one');
   ok(nodes(g,'VAELoader')[0].inputs.vae_name==='flux2-vae_small.safetensors', 'small FLUX.2 VAE');
   ok(nodes(g,'EmptyFlux2LatentImage')[0].inputs.width===1024 && nodes(g,'EmptyLatentImage').length===0, 'Empty Flux 2 Latent at 1024');
   let ks = titled(g,'Painting').inputs;
@@ -144,6 +150,20 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
   ok(check(g).length===0 && du && du.inputs.unet_name==='dirtyMoss_3317613.safetensors' && du.inputs.weight_dtype==='fp8_e4m3fn', 'then it paints as MOSS, the full-size file cast to fp8: '+JSON.stringify(du && du.inputs));
   ok(titled(g,'Painting').inputs.sampler_name==='er_sde', 'and takes the MOSS settings');
   ok(nodes(await page.evaluate(() => { S.blocks.find(b=>b.type==='model').ckpt = 'moss_image_sft_int8_convrot.safetensors'; return buildGraph().graph; }),'UNETLoader')[0].inputs.weight_dtype==='default', 'the int8 file loads as it is');
+
+  // GonzaLomo MOSS (Jordan 2026-12-24): its maker's own settings, the turbo built in, and back to MOSS's own after
+  OI.UNETLoader.input.required.unet_name[1].options.push('gonzaLomoMoss_v20_flex_fp8.safetensors');
+  OI.LoraLoader.input.required.lora_name = C(['pixel.safetensors']);
+  await page.evaluate(async () => { const p = pcOf(base()); p.oi = await (await fetch(base() + '/object_info')).json(); info.ckpt = ckptList(p.oi); S.blocks.find(b=>b.type==='sampler').mossFast = true; save(); renderBlocks(); });
+  await page.selectOption('[data-k=ckpt]', 'gonzaLomoMoss_v20_flex_fp8.safetensors');
+  g = await graph(); ks = titled(g,'Painting').inputs;
+  ok(check(g).length===0 && ks.steps===15 && ks.cfg===1 && ks.sampler_name==='er_sde' && ks.scheduler==='simple' && nodes(g,'UNETLoader')[0].inputs.weight_dtype==='default', 'GonzaLomo MOSS takes its own settings (no res_2m here, so er_sde): '+[ks.sampler_name,ks.scheduler,ks.steps,ks.cfg].join(' '));
+  ok(nodes(g,'LoraLoaderModelOnly').every(x => !/dmd/.test(x.inputs.lora_name)) && !(await page.$('[data-do=mossfast]')) && !(await page.$('[data-do=mossget]')), 'no ⚡ Fast on it, and its missing LoRA is not asked for');
+  ok(await page.evaluate(() => { const i = info.samplers; info.samplers = i.concat('res_2m'); const r = recOf(S.blocks.find(b=>b.type==='model')).sampler; info.samplers = i; return r; })==='res_2m', 'res_2m when the computer has it');
+  await page.evaluate(() => { S.blocks.find(b=>b.type==='sampler').steps = 40; }); await page.locator('[data-do=rec]').dispatchEvent('click');
+  ok(await page.evaluate(() => S.blocks.find(b=>b.type==='sampler').steps)===15, '↺ Reset Painting goes back to its own settings');
+  await page.selectOption('[data-k=ckpt]', 'moss_image_sft_int8_convrot.safetensors');
+  ok(await page.evaluate(() => { const P = S.blocks.find(b=>b.type==='sampler'); P.mossFast = false; return [P.steps,P.cfg,P.sampler].join(); })==='25,2.5,er_sde', 'plain MOSS-Image gets its own settings back');
 
   // a computer without MOSS: 🌿 Get MOSS-Image fetches the four files into the right folders
   OI = full(); OI.UNETLoader.input.required.unet_name = C(['DasiwaMinimaxH3_turbo.safetensors']); OI.CLIPLoader.input.required.clip_name = C(['umt5.safetensors']);
