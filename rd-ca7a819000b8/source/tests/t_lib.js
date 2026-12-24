@@ -53,11 +53,11 @@ const OI = {CheckpointLoaderSimple:{input:{required:{ckpt_name:[['sdxl.safetenso
   await page.waitForFunction(() => document.querySelectorAll('#libGrid img').length===2);
   const tags = await page.$$eval('#libGrid .pc', a => a.map(x => x.textContent));
   ok(tags.join()==='Main,Render', 'each picture names its computer: '+tags.join());
-  ok((await page.textContent('#libNote')).includes('Dropbox'), 'note says the renders sync through Dropbox');
+  ok((await page.textContent('#libNote')).includes('erases it for good'), 'note says Delete is for good');
   let msg = ''; page.once('dialog', d => { msg = d.message(); d.accept(); });
   await page.click('#libGrid [data-k="0"]'); await page.click('#vDel');
   await page.waitForFunction(() => document.querySelectorAll('#libGrid img').length===1);
-  ok(msg.includes('both computers'), 'delete warns it goes from both: '+msg);
+  ok(msg.includes('erased for good'), 'delete warns it is for good: '+msg);
   ok(deleted && deleted[0].subfolder==='Output_Main/RenderDeck', 'sends the other computer\'s picture to delete');
   // not shared: the old wording and no labels
   shared = false; await page.click('#vClose').catch(()=>{}); await page.evaluate(() => document.querySelector('#libBtn').click());
