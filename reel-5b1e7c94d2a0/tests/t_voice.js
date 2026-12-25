@@ -76,6 +76,17 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     ok(a.length===1 && a[0].cls==='TrimAudioDuration' && a[0].s===0 && a[0].d===12 && /h3deck/.test(a[0].file || ''), 'her recording goes to MiniMax as reference audio 1, trimmed to 0-12 s (' + JSON.stringify(a) + ')');
     ok(/<Audio 1> is a recording of the voice of <Subject 1>\./.test(p) && /<Audio 1>: reference - whenever <Subject 1> speaks, it is in exactly this voice/.test(p) && /audio reference/.test(p) && /<Subject 1> speaks in the voice of <Audio 1>\./.test(p) && /<Subject 1> \(S1\) says softly, <d>\[English\] Did you bring it\?<\/d>/.test(p),
       'the H3 words name <Audio 1> as Mia\'s voice and keep her line'); if(fails) console.log(p); }
+  // ➕ Next (Jordan 2026-12-25: "the voice line reference doesn't work if the clip is a continuation of a previous clip"): a carry-on pins the
+  // clip before's frames AND its sound (MotionContext context_audio), and that sound's voice won over hers. With her voice in the clip, the
+  // clip before's sound is left out of the context (its picture still is); a carry-on with no voice keeps both.
+  { const src = G.r.ids[0];
+    await eng.evaluate(() => { H3.S.takes.forEach(t => { if(t.state!=='working') return; t.state = 'done'; t.pieces.forEach(p => { p.state = 'done'; p.file = {filename:t.name + '_p.webm', subfolder:'Output_Render/' + t.dir, type:'output'}; }); t.final = {filename:t.name + '.webm', subfolder:'Output_Render/' + t.dir, type:'output'}; }); H3.saveNow(); });
+    const carry = async w => { const n0 = sent.filter(x => x.g).length; const r = await eng.evaluate(async ([id, w]) => H3Engine.carry({take:id, words:w, who:[], n:1}), [src, w]); await page.waitForTimeout(2500); return {r, g:(sent.filter(x => x.g).slice(n0)[0] || {}).g}; };
+    let C = await carry('💬 Mia (quietly): "Wait for me."'); const mc = C.g && nodes(C.g, 'MiniMaxH3MotionContext')[0];
+    ok(!!C.g && audioOf(C.g).length===1 && /<Audio 1> is a recording of the voice of <Subject 1>/.test(rv(C.g).inputs.prompt), '➕ Next with Mia\'s line still sends her voice as reference audio 1 (' + JSON.stringify(C.r) + ' ' + JSON.stringify(C.g ? audioOf(C.g) : null) + ')');
+    ok(!!mc && !!mc.inputs.context_frames && !mc.inputs.context_audio, '➕ Next with her voice: the clip before\'s picture is pinned, its sound is not (' + JSON.stringify(mc && Object.keys(mc.inputs)) + ')');
+    C = await carry('Mia sits down.'); const mc2 = C.g && nodes(C.g, 'MiniMaxH3MotionContext')[0];
+    ok(!!mc2 && !!mc2.inputs.context_audio && !audioOf(C.g).length, '➕ Next with no line keeps the clip before\'s sound running on (' + JSON.stringify(mc2 && Object.keys(mc2.inputs)) + ')'); }
   G = await graphs('Mia leans on the counter and smiles.'); g = G.gs[0];
   ok(g && !audioOf(g).length && !nodes(g, 'LoadAudio').length && !/<Audio/.test(rv(g).inputs.prompt), 'Mia in a clip with no line: no voice sent');
   G = await graphs('A quiet kitchen. 💬 : "Hello?"'); g = G.gs[0];
