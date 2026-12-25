@@ -85,11 +85,13 @@ const nodes = (g, t) => Object.values(g).filter(n => n.class_type===t);
     let C = await carry('💬 Mia (quietly): "Wait for me."'); const mc = C.g && nodes(C.g, 'MiniMaxH3MotionContext')[0];
     ok(!!C.g && audioOf(C.g).length===1 && /<Audio 1> is a recording of the voice of <Subject 1>/.test(rv(C.g).inputs.prompt), '➕ Next with Mia\'s line still sends her voice as reference audio 1 (' + JSON.stringify(C.r) + ' ' + JSON.stringify(C.g ? audioOf(C.g) : null) + ')');
     // (2026-12-25, still wrong) a carry-on's first steps have no pictures: there her line says "A woman (S1)", so the voice must be the woman's too
-    { const ps = nodes(C.g, 'MiniMaxH3ReferenceToVideo').map(n => n.inputs.prompt), early = ps.filter(p => !/<Subject 1> is /.test(p));
-      ok(ps.length===2 && early.length===1 && /<Audio 1> is a recording of the voice of (the )?woman\./.test(early[0]) && /(The w|W)oman speaks in the voice of <Audio 1>\./.test(early[0]) && /(a )?woman \(S1\) says quietly/i.test(early[0]) && !/Mia/.test(early[0]),
-        '➕ Next\'s first steps (no pictures) name the voice as "the woman", the same as her line there, not "Mia" (' + JSON.stringify(early.map(p => p.split('\n').filter(l => /Audio|S1/.test(l)))) + ')'); }
+    // (2026-12-25, still wrong after that) one prompt from the first step: her pictures and the clip before's last frame all along, no picture-less first stage
+    { const ps = nodes(C.g, 'MiniMaxH3ReferenceToVideo').map(n => n.inputs.prompt);
+      ok(ps.length===1 && !nodes(C.g, 'ConditioningSetTimestepRange').length && /<Subject 1> speaks in the voice of <Audio 1>\./.test(ps[0]) && /the moment just before this shot, the last frame of the clip/.test(ps[0]),
+        '➕ Next with her voice: one prompt for every step, with her pictures and the clip before\'s last frame (' + ps.length + ' prompts)'); }
     ok(!!mc && !!mc.inputs.context_frames && !mc.inputs.context_audio, '➕ Next with her voice: the clip before\'s picture is pinned, its sound is not (' + JSON.stringify(mc && Object.keys(mc.inputs)) + ')');
     C = await carry('Mia sits down.'); const mc2 = C.g && nodes(C.g, 'MiniMaxH3MotionContext')[0];
+    ok(nodes(C.g, 'MiniMaxH3ReferenceToVideo').length===2, '➕ Next with no line keeps the picture-less first steps');
     ok(!!mc2 && !!mc2.inputs.context_audio && !audioOf(C.g).length, '➕ Next with no line keeps the clip before\'s sound running on (' + JSON.stringify(mc2 && Object.keys(mc2.inputs)) + ')'); }
   G = await graphs('Mia leans on the counter and smiles.'); g = G.gs[0];
   ok(g && !audioOf(g).length && !nodes(g, 'LoadAudio').length && !/<Audio/.test(rv(g).inputs.prompt), 'Mia in a clip with no line: no voice sent');
