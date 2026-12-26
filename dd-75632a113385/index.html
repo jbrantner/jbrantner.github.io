@@ -175,6 +175,7 @@ textarea.in{min-height:90px;resize:vertical}
 <div class="sheet-bg" id="sheetBg"></div>
 <div class="sheet" id="sheet"><div class="grab"></div><div class="sh"><h2 id="shTitle"></h2><button class="ib" id="shClose" aria-label="Close">✕</button></div><div class="scroll" id="shBody"></div></div>
 <div class="toast" id="toast"></div>
+<input type="file" id="changesFile" accept=".txt,.md,text/plain" hidden>
 <input type="file" id="importFile" accept=".json,application/json" hidden>
 
 <script>
@@ -266,6 +267,7 @@ document.querySelectorAll('[data-tab]').forEach(t => t.onclick = () => { cur.tab
 $('#bookMore').onclick = () => menu(cur.book.title, [
   { label: 'Rename book', run: () => { const t = prompt('Book title', cur.book.title); if (t) { cur.book.title = t.trim(); save(); renderBook(); } } },
   { label: 'Make a copy for Claude (.txt)', run: () => { shareWhat = 'all'; openShare(); } },
+  { label: 'Bring in changes from Claude', run: openReturn },
   { label: 'Export book as text', run: () => exportText(cur.book) },
   { label: 'Delete book', danger: true, run: () => { if (confirm(`Delete "${cur.book.title}" and all its chapters? Make a backup first if unsure.`)) { lib.books = lib.books.filter(b => b !== cur.book); save(true); show('lib'); } } },
 ]);
@@ -1057,7 +1059,7 @@ function renderSettings() {
     <div class="row"><button class="btn go grow" id="expBtn">Save backup</button><button class="btn grow" id="impBtn">Restore backup</button></div>
     <p class="hint">The backup has your books, not your key.</p>
   </div>
-  <p class="hint" style="text-align:center;margin-top:24px">Draft Desk v9 · AI runs when you chat or tap Enhance, and to update summaries and spot story bible finds when you leave a chapter</p>`;
+  <p class="hint" style="text-align:center;margin-top:24px">Draft Desk v10 · AI runs when you chat or tap Enhance, and to update summaries and spot story bible finds when you leave a chapter</p>`;
   $('#keySave').onclick = () => { const v = $('#keyIn').value.trim(); if (v) { localStorage.setItem(KKEY, v); toast('Key saved on this phone'); } renderSettings(); };
   const kd = $('#keyDel'); if (kd) kd.onclick = () => { if (confirm('Remove the key from this phone?')) { localStorage.removeItem(KKEY); renderSettings(); } };
   $('#zdrIn').onchange = e => { settings.zdr = e.target.checked; saveSettings(); };
@@ -1096,23 +1098,147 @@ For each run of neighbouring explicit blocks, write a note of at most 20 words o
 Reply with JSON only: {"explicit":[{"from":3,"to":5,"note":"…"}]}. If there are none, reply {"explicit":[]}.`;
 const blockKey = t => { let h = 5381, g = 52711; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); h = (h * 33) ^ c; g = (g * 31) ^ c; } return t.length + '.' + (h >>> 0).toString(36) + (g >>> 0).toString(36); };
 let shareWhat = 'all', shareOnly = false;
+/* Every block in the copy carries a short tag made from its own words, so changes can find their way back,
+   and a block edited since then simply no longer matches. The same words twice in a chapter get .2, .3 … */
+const tagHash = t => { const k = blockKey(t).split('.')[1]; return (k.slice(0, 3) + k.slice(-3)).padStart(6, '0'); };
+const chTag = c => '#ch-' + tagHash(c.id);
+function tagged(c) { const seen = {}; return toItems(c.text).map(asText).map(t => { const h = '#' + tagHash(c.id + '|' + t), n = seen[h] = (seen[h] || 0) + 1; return { t, tag: n > 1 ? h + '.' + n : h }; }); }
+const styleLines = b => b.style.split('\n').map(x => x.trim()).filter(Boolean);
+const entryText = e => `${e.name}${e.aliases ? ' (also: ' + e.aliases + ')' : ''}, ${e.kind.toLowerCase()}: ${e.notes.trim()}`;
+const sumBlocks = c => (c.summary || '').split(/\n\s*\n/).map(x => x.trim()).filter(Boolean);
+/* one chapter brings what came before it: the summary when it's up to date, otherwise the chapter itself */
 function shareParts(b) {
-  const parts = b.chapters.filter(c => shareWhat === 'all' || c.id === shareWhat).map(c => ({ title: `Chapter ${b.chapters.indexOf(c) + 1}: ${c.title || 'Untitled'}`, blocks: toItems(c.text).map(asText) }));
-  if (b.style.trim()) parts.push({ title: 'My style rules', blocks: [b.style.trim()] });
-  if (b.bible.length) parts.push({ title: 'Story bible', blocks: b.bible.map(e => `${e.name}${e.aliases ? ' (also: ' + e.aliases + ')' : ''}, ${e.kind.toLowerCase()}: ${e.notes.trim()}`) });
-  return parts.filter(p => p.blocks.length);
+  const at = b.chapters.findIndex(c => c.id === shareWhat), parts = [];
+  const full = c => { const l = tagged(c); return { title: `Chapter ${b.chapters.indexOf(c) + 1}: ${c.title || 'Untitled'}`, ch: c, blocks: l.map(x => x.t), tags: l.map(x => x.tag) }; };
+  if (at < 0) parts.push(...b.chapters.map(full));
+  else {
+    parts.push(full(b.chapters[at]));
+    for (const c of b.chapters.slice(0, at)) { const p = full(c); parts.push(c.summary && !needsSummary(c) ? { title: p.title + ' (summary)', blocks: sumBlocks(c), ctx: 1 } : { ...p, ctx: 1 }); }
+  }
+  parts.push({ title: 'My style rules', blocks: styleLines(b), ctx: 1 }, { title: 'Story bible', blocks: b.bible.map(entryText), ctx: 1 });
+  return parts.filter(p => p.blocks.length || p.ch);
 }
+const shareTexts = b => [...b.chapters.flatMap(c => [...toItems(c.text).map(asText), ...sumBlocks(c)]), ...styleLines(b), ...b.bible.map(entryText)];
 const verdict = (b, t) => (b.share || {})[blockKey(t)];
 function gapText(run) { const n = words(run.map(r => r.t).join(' ')), notes = [...new Set(run.map(r => r.v.n).filter(Boolean))]; return `[■■■ Blacked out by the author: explicit passage, about ${n < 20 ? n : Math.round(n / 10) * 10} word${n === 1 ? '' : 's'}.${notes.length ? ' What it does for the story: ' + notes.join(' ') : ''} ■■■]`; }
+const HOW_BACK = b => `HOW TO SEND CHANGES BACK (for Claude)
+Talk the book over with the author first. When they want your changes put into the book, write a plain .txt file in the format below. The author opens it in their writing app, Draft Desk, and accepts or skips each change.
+
+DRAFT DESK CHANGES for ${'#bk-' + tagHash(b.id)}
+@@ replace #tag
+why: one short reason (optional line)
+The new text. A blank line starts a new block, and "*** Name" on its own starts a scene.
+@@ replace #tag #tag
+New text for several blocks in a row, all of their tags listed in order.
+@@ after #tag
+New text to add after that block. Use a chapter's own #ch- tag to add at its start.
+@@ delete #tag
+@@ new chapter A Title
+The chapter's text.
+@@ bible Name | Character
+Facts to add to that story bible entry, or to a new one. Kinds: ${KINDS.join(', ')}.
+@@ rewrite bible Name
+Notes that take the place of that entry's notes.
+@@ style
+Style rules to add.
+@@ rewrite style
+Style rules that take the place of all the current ones.
+@@ end
+
+Rules: include only what changes. Copy tags exactly from this file, and don't put tags inside the new text. A blacked-out passage stays in the author's book as it is, so never replace or delete one or guess at its words; "after" with its tag is fine. If you can't make a file, put the same text in a code block for the author to copy.`;
 function shareText(b) {
-  let out = `${b.title}\n\nA copy for talking the book over. The author has blacked out sexually explicit passages. Each gap gives its length and, where known, what it does for the story.\n`;
-  for (const p of shareParts(b)) {
-    out += `\n\n=== ${p.title} ===\n`; let run = [];
-    const flush = () => { if (run.length) out += '\n' + gapText(run) + '\n'; run = []; };
-    for (const t of p.blocks) { const v = verdict(b, t); if (v && v.x) run.push({ t, v }); else { flush(); out += '\n' + t + '\n'; } }
+  let out = `${b.title}\n\nA copy for talking the book over. The author has blacked out sexually explicit passages. Each gap gives its length and, where known, what it does for the story. The #tags in square brackets are only addresses for sending changes back.\n`;
+  const parts = shareParts(b), ctx = parts.filter(p => p.ctx && !p.ch), rest = parts.filter(p => p.ch), order = p => b.chapters.indexOf(p.ch);
+  for (const p of [...ctx, ...rest.sort((x, y) => order(x) - order(y))]) {
+    out += `\n\n=== ${p.title} ===${p.ch ? ` [${chTag(p.ch)}]` : ''}\n`; let run = [];
+    const flush = () => { if (run.length) out += '\n' + (run[0].tag ? `[${run[run.length - 1].tag}] ` : '') + gapText(run) + '\n'; run = []; };
+    p.blocks.forEach((t, i) => { const v = verdict(b, t), tag = p.tags && p.tags[i]; if (v && v.x) run.push({ t, v, tag }); else { flush(); out += '\n' + (tag ? `[${tag}] ` : '') + t + '\n'; } });
     flush();
   }
-  return out;
+  return out + '\n\n' + '='.repeat(30) + '\n' + HOW_BACK(b) + '\n';
+}
+
+/* ---------- bringing changes back ---------- */
+function parseChanges(txt) {
+  const ops = []; let op = null, book = '';
+  for (const line of txt.replace(/\r\n?/g, '\n').replace(/^\uFEFF/, '').split('\n')) {
+    const bk = !ops.length && line.match(/#bk-[0-9a-z]+/); if (bk) book = bk[0];
+    const m = line.match(/^\s*@@\s*(.+?)\s*(?:@@)?$/);
+    if (!m) { if (op && !/^\s*```\w*\s*$/.test(line)) op.lines.push(line); continue; }
+    const h = m[1]; op = null; let x;
+    if (/^end\b/i.test(h)) break;
+    if ((x = h.match(/^(replace|after|delete)\b/i))) op = { do: x[1].toLowerCase(), tags: h.match(/#[0-9a-z-]+(?:\.\d+)?/g) || [] };
+    else if ((x = h.match(/^new chapter\b[:\s]*(.*)$/i))) op = { do: 'chapter', name: x[1].trim() };
+    else if ((x = h.match(/^(rewrite )?bible\b[:\s]*([^|]*)(?:\|\s*(.*))?$/i))) op = { do: 'bible', re: !!x[1], name: x[2].trim(), kind: KINDS.find(k => k.toLowerCase() === (x[3] || '').trim().toLowerCase()) || 'Other' };
+    else if ((x = h.match(/^(rewrite )?style\b/i))) op = { do: 'style', re: !!x[1] };
+    else op = { do: 'unknown', name: h };
+    op.lines = []; ops.push(op);
+  }
+  for (const o of ops) {
+    while (o.lines.length && !o.lines[0].trim()) o.lines.shift();
+    const w = o.lines[0] && o.lines[0].match(/^\s*why:\s*(.*)$/i); if (w) { o.why = w[1]; o.lines.shift(); }
+    o.text = o.lines.join('\n').replace(/^(\s*)\[#[0-9a-z-]+(?:\.\d+)?\] ?/gm, '$1').trim(); delete o.lines;
+  }
+  return { ops, book };
+}
+function openReturn() {
+  openSheet('Changes from Claude', `<p class="hint">Pick the file Claude made, or paste its text. You'll see each change before anything goes in your book.</p>
+    <button class="btn wide" id="rtFile">Choose file</button><textarea autocomplete="off" class="in" id="rtText" style="min-height:140px;margin:10px 0" placeholder="…or paste it here"></textarea><button class="btn go wide" id="rtGo">Look at the changes</button>`);
+  const f = $('#changesFile'), go = t => {
+    const r = parseChanges(t); if (!r.ops.length) return toast('No changes found in there. Ask Claude for a "Draft Desk changes" file.', 5000);
+    if (r.book && r.book !== '#bk-' + tagHash(cur.book.id) && !confirm('These changes look like they were made for a different book. Look at them anyway?')) return;
+    reviewReturn(r.ops);
+  };
+  $('#rtFile').onclick = () => { f.value = ''; f.click(); }; $('#rtGo').onclick = () => go($('#rtText').value);
+  f.onchange = async () => { if (f.files[0]) go(await f.files[0].text()); };
+}
+function reviewReturn(ops) {
+  const b = cur.book, B = $('#shBody'), undo = new Set();
+  /* the chapters as they are now; replaced blocks stay in the list as `gone` so later changes still find their place */
+  const work = b.chapters.map(ch => ({ ch, l: tagged(ch) })), find = tag => { for (const w of work) { if (tag === chTag(w.ch)) return { w, i: -1 }; const i = w.l.findIndex(x => x.tag === tag); if (i >= 0) return { w, i }; } return null; };
+  const out = t => (verdict(b, t) || {}).x, chName = c => `${b.chapters.indexOf(c) + 1}. ${c.title || 'Untitled'}`, news = o => toItems(o.text).map(asText), same = (l, i, n) => n.length && n.every((t, k) => l[i + k] && l[i + k].t === t);
+  /* what stops a change, worked out afresh each time because accepting one can affect the next */
+  const look = o => {
+    const n = news(o), r = { old: '', label: '', stop: '' };
+    if (o.do === 'unknown') return { ...r, label: o.name, stop: 'The app doesn\'t know this kind of change.' };
+    if (/■/.test(o.text)) return { ...r, label: 'Change', stop: 'This has a blackout mark inside its text, so it was left out.' };
+    if (o.do !== 'delete' && !o.text) return { ...r, label: 'Change', stop: 'There\'s no new text in this one.' };
+    if (o.do === 'chapter') return { ...r, label: 'New chapter: ' + (o.name || 'Untitled'), stop: b.chapters.some(c => c.title === o.name && joinItems(toItems(c.text)) === joinItems(toItems(o.text))) ? 'Already in your book.' : '' };
+    if (o.do === 'style') return { ...r, label: o.re ? 'All style rules' : 'New style rules', old: o.re ? b.style : '', stop: b.style.includes(o.text) ? 'Already in your style rules.' : o.re && styleLines(b).some(out) ? 'Some of your style rules were blacked out, so they won\'t be replaced.' : '' };
+    if (o.do === 'bible') { const e = findEntry(b, o.name); return { ...r, label: `Story bible: ${o.name || '?'}`, old: o.re && e ? e.notes : '', stop: !o.name ? 'It doesn\'t say which entry.' : e && e.notes.includes(o.text) ? 'Already in your story bible.' : o.re && e && out(entryText(e)) ? 'This entry was blacked out, so it won\'t be replaced.' : '' }; }
+    const at = o.tags.map(find), w = at[0] && at[0].w;
+    if (!at.length || at.some(x => !x)) return { ...r, label: 'Change to your text', stop: n.length && work.some(v => { const live = v.l.filter(x => !x.gone); return live.some((x, i) => same(live, i, n)); }) ? 'Already in your book.' : 'You\'ve changed this part since you made the copy, so yours stays as it is.' };
+    r.label = chName(w.ch);
+    if (o.do === 'after') { const i = at[at.length - 1].i; r.after = i < 0 ? 'At the start of the chapter' : out(w.l[i].t) ? 'After a blacked-out passage' : 'After: ' + w.l[i].t.slice(-110); if (same(w.l.filter((x, k) => k > i && !x.gone), 0, n)) r.stop = 'Already in your book.'; return r; }
+    const l = at.map(x => w.l[x.i]);
+    if (at.some(x => x.i < 0 || x.w !== w) || at.some((x, k) => k && w.l.slice(at[k - 1].i + 1, x.i).some(y => y.tag && !y.gone) || k && x.i <= at[k - 1].i)) r.stop = 'Its blocks aren\'t next to each other in your book, so it was left out.';
+    else if (l.some(x => x.gone)) r.stop = 'Another change already replaced this part.';
+    else if (l.some(x => out(x.t))) r.stop = 'This would replace a blacked-out passage, so it was left out.';
+    r.old = l.map(x => x.t).join('\n\n'); return r;
+  };
+  const apply = o => {
+    if (o.do === 'chapter') { const c = { id: uid(), title: o.name || 'Untitled', text: joinItems(toItems(o.text)), summary: '', updated: Date.now() }; b.chapters.push(c); touch(c, c.text.length); return; }
+    if (o.do === 'style') { b.style = o.re ? o.text : (b.style.trim() + '\n' + o.text).trim(); return; }
+    if (o.do === 'bible') { const e = findEntry(b, o.name); if (e && o.re) e.notes = o.text; else addPending(b, { name: o.name, aliases: '', kind: o.kind, notes: o.text }); return; }
+    const at = o.tags.map(find), w = at[0].w, last = at[at.length - 1].i, fresh = o.do === 'delete' ? [] : news(o).map(t => ({ t, by: 1 }));
+    if (!undo.has(w.ch)) { pushUndoFor(w.ch); undo.add(w.ch); }
+    if (o.do === 'after') { let i = last + 1; while (w.l[i] && w.l[i].by) i++; w.l.splice(i, 0, ...fresh); }
+    else { at.forEach(x => w.l[x.i].gone = 1); w.l.splice(at[0].i + 1, 0, ...fresh); }
+    w.ch.text = joinItems(toItems(w.l.filter(x => !x.gone).map(x => x.t).join('\n\n'))); w.ch.updated = Date.now(); touch(w.ch, o.text.length + 200);
+  };
+  const first = ops.map(look), left = () => ops.filter(o => !o.done).length, ready = first.filter(r => !r.stop).length; first.forEach((r, i) => { if (r.stop) ops[i].done = 1; });
+  openSheet('Changes from Claude', `<div class="row" style="margin-bottom:10px"><span class="grow hint" style="margin:0">${ready} change${ready === 1 ? '' : 's'} to look at${ops.length > ready ? `, ${ops.length - ready} left out` : ''}</span>${ready ? '<button class="btn go" id="rvAll">Accept all</button>' : ''}</div>` +
+    ops.map((o, i) => { const r = first[i]; return `<div class="sug" id="rv${i}"><div class="pill" style="display:inline-block;margin-bottom:6px">${esc(r.label)}</div>${r.after ? `<div class="why">${esc(r.after)}</div>` : ''}${r.old ? `<div class="old" style="white-space:pre-wrap">${esc(r.old)}</div>` : ''}<div class="new" style="white-space:pre-wrap">${o.do === 'delete' ? '<i>(delete)</i>' : esc(o.text)}</div>${o.why ? `<div class="why">${esc(o.why)}</div>` : ''}${r.stop ? `<div class="why" style="color:var(--sun)">${esc(r.stop)}</div>${o.text ? `<button class="btn ghost" data-rvc="${i}">Copy the text</button>` : ''}` : `<div class="acts"><button class="btn ghost" data-rvn="${i}">Skip</button><button class="btn go" data-rvy="${i}">Accept</button></div>`}<div class="state"></div></div>`; }).join('') + '<button class="btn wide" id="rvDone" style="margin-top:6px">Done</button>');
+  const mark = (i, t, col) => { ops[i].done = 1; const el = $('#rv' + i), st = el.querySelector('.state'); el.classList.add('done'); st.textContent = t; st.style.color = col; };
+  const accept = i => { const o = ops[i]; if (o.done) return 0; const r = look(o); if (r.stop) { mark(i, r.stop, 'var(--sun)'); return 0; } apply(o); mark(i, '✓ Accepted', 'var(--mint)'); return 1; };
+  B.onclick = e => {
+    const d = e.target.dataset;
+    if (d.rvy !== undefined) { accept(+d.rvy); save(); }
+    if (d.rvn !== undefined) mark(+d.rvn, 'Skipped', 'var(--dim)');
+    if (d.rvc !== undefined) navigator.clipboard.writeText(ops[+d.rvc].text).then(() => toast('Copied'), () => toast('Copy failed'));
+    if (e.target.id === 'rvAll') { let n = 0; ops.forEach((o, i) => n += accept(i)); save(true); toast(`Accepted ${n}`); }
+    if (e.target.id === 'rvDone' && (!left() || confirm(`${left()} change${left() === 1 ? ' isn\'t' : 's aren\'t'} accepted or skipped yet. Close anyway? You can open the file again later.`))) closeSheet();
+  };
 }
 async function checkBlocks(b, status, ctrl) {
   const todo = shareParts(b).map(p => p.blocks.filter(t => !verdict(b, t))).filter(l => l.length), groups = []; let failed = 0, why = '';
@@ -1131,9 +1257,9 @@ async function checkBlocks(b, status, ctrl) {
 }
 function openShare() {
   const b = cur.book, ctrl = { now: null };
-  const keep = new Set([...b.chapters.flatMap(c => toItems(c.text).map(asText)), ...shareParts(b).flatMap(p => p.blocks)].map(blockKey));
+  const keep = new Set(shareTexts(b).map(blockKey));
   for (const k in b.share || {}) if (!keep.has(k)) delete b.share[k];
-  openSheet('Copy for Claude', `<p class="hint">Makes a .txt you can upload to Claude, with explicit passages blacked out. Your book here doesn't change. The AI can miss things, so skim it first. Tap any block to black it out or bring it back.</p>
+  openSheet('Copy for Claude', `<p class="hint">Makes a .txt you can upload to Claude, with explicit passages blacked out. It includes your style rules and story bible, and one chapter also brings what came before it. Your book here doesn't change. The AI can miss things, so skim it first. Tap any block to black it out or bring it back.</p>
     <select class="in" id="shWhat"><option value="all">Whole book</option>${b.chapters.map((c, i) => `<option value="${c.id}">Ch ${i + 1}: ${esc(c.title || 'Untitled')}</option>`).join('')}</select>
     <div id="shState" class="hint" style="margin:10px 2px"></div>
     <div class="row"><button class="btn grow" id="shCheck"></button><button class="btn go grow" id="shExport">Export .txt</button></div>
