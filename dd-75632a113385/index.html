@@ -62,9 +62,37 @@ textarea.in{min-height:90px;resize:vertical}
 .toggle input:checked+span:after{left:23px}
 /* editor */
 #ed .titlein{background:none;border:0;outline:none;font:700 20px var(--head);flex:1;min-width:0;padding:4px 0}
-#page{flex:1;width:100%;border:0;outline:none;resize:none;background:#181b21;color:#eef1f5;font:18px/1.7 var(--page);padding:18px 18px 120px;-webkit-overflow-scrolling:touch}
-#page::selection{background:#ff6fae55}
+#blocks{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch;background:#15181d;padding:10px 8px 0;min-height:0;scroll-padding:12px 0 24px}
+#blocks:after{content:"";display:block;height:40vh}
+#blocks.busy{pointer-events:none}
+.blk{display:flex;background:#1b1f26;border:1px solid transparent;border-radius:10px;margin-bottom:8px}
+.blk textarea{display:block;flex:1;min-width:0;border:0;outline:none;resize:none;overflow:hidden;background:none;color:#eef1f5;font:18px/1.6 var(--page);padding:9px 12px 9px 0;margin:0}
+.blk textarea::selection{background:#ff6fae55}
+.blk.here{border-color:#3a4350}
+.blk.on{background:#2b2230;border-color:var(--pink)}
+.blk.fresh{background:#18291f;border-color:#2f6b52}
+.busy .blk.on{animation:pulse 1.1s ease-in-out infinite alternate}
+@keyframes pulse{to{background:#3d2a3d}}
+.grip{flex:none;width:34px;background:none;border:0;padding:0;position:relative}
+.grip:before{content:"";position:absolute;left:12px;top:19px;width:9px;height:9px;border-radius:50%;border:2px solid #55606e}
+.on>.grip:before,.scene.on>.shead .grip:before{background:var(--pink);border-color:var(--pink)}
+.scene{border:1px solid var(--line);border-left:3px solid var(--sun);border-radius:14px;padding:4px 6px 1px;margin:14px 0}
+.scene.on{border-color:var(--pink)}
+.shead{display:flex;align-items:center;min-height:44px}
+.shead .grip{align-self:stretch}.shead .grip:before{top:calc(50% - 6px)}
+.shead input{flex:1;min-width:0;background:none;border:0;outline:none;color:var(--sun);font:700 17px var(--head);padding:8px 0}
+.shead .fold{background:none;border:0;color:var(--dim);width:44px;height:44px;font-size:18px}
+.scene.shut .blk{display:none}
+.brk{text-align:center;color:var(--dim);padding:4px 0 12px}
+.pickbar{display:flex;align-items:center;gap:6px;padding:6px 6px 0 14px;border-top:1px solid var(--line);font-size:14px;font-weight:700;color:var(--pink)}
+.pickbar:not([style*="none"])+.dock{border-top:0}
+#ed{top:var(--vt,0px);bottom:var(--kb,0px)}
+.sheet.chat{bottom:var(--kb,0px);max-height:calc(100% - var(--kb,0px) - 12px)}
+.typing .dock,.typing .sheet.chat #shBody{padding-bottom:8px}
 .dock{display:flex;gap:8px;align-items:center;padding:8px 10px calc(8px + var(--sb));border-top:1px solid var(--line);background:var(--bg)}
+#dockMain{flex-wrap:nowrap}
+.dock .btn{white-space:nowrap}
+#pickBar:not([style*="none"])+#dockMain .btn{flex:1;padding:11px 6px}
 .dock .wc{color:var(--dim);font-size:13px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 /* sheet */
 .sheet-bg{position:fixed;inset:0;background:#0009;display:none;z-index:20}
@@ -127,8 +155,9 @@ textarea.in{min-height:90px;resize:vertical}
 <!-- EDITOR -->
 <section class="view" id="ed">
   <header><button class="ib" id="edBack" aria-label="Back">‹</button><input class="titlein" id="chTitle" placeholder="Chapter title"><button class="ib" id="edMore" aria-label="Chapter options">⋯</button></header>
-  <textarea autocomplete="off" id="page" placeholder="Start writing…" spellcheck="true"></textarea>
-  <div class="dock" id="dockMain"><span class="wc" id="wc">0 words</span><button class="ib" id="undoBtn" style="display:none" aria-label="Undo">↶</button><button class="btn" id="talkBtn">💬 Chat</button><button class="btn pk" id="enhBtn">✨ Enhance</button></div>
+  <div id="blocks"></div>
+  <div class="pickbar" id="pickBar" style="display:none"><span class="grow" id="pickN"></span><button class="mini" id="pickDel" style="font-size:14px">Delete</button><button class="mini" id="pickX" aria-label="Clear choice">✕</button></div>
+  <div class="dock" id="dockMain"><span class="wc" id="wc">0 words</span><button class="ib" id="undoBtn" style="display:none" aria-label="Undo">↶</button><button class="btn" id="sceneBtn" style="display:none">Make scene</button><button class="btn" id="talkBtn">💬 Chat</button><button class="btn pk" id="enhBtn">✨ Enhance</button></div>
   <div class="dock" id="dockBusy" style="display:none"><span class="spin"></span><span class="wc">Enhancing…</span><button class="btn" id="enhStop">Stop</button></div>
   <div class="dock" id="dockDone" style="display:none"><button class="btn grow" id="enhBack">Use mine</button><button class="btn grow" id="enhAgain">Try again</button><button class="btn go grow" id="enhKeep">Keep</button></div>
 </section>
@@ -295,35 +324,188 @@ function editEntry(e) {
 }
 
 /* ---------- editor ---------- */
-const page = $('#page');
-let lastSel = { s: 0, e: 0, none: true };
+/* ---------- editor: the chapter is a list of blocks, grouped into scenes ----------
+   The saved text stays plain: blocks are separated by a blank line, "*** Name" starts a named scene,
+   and a bare "***" is a scene break (blocks after it are loose). `items` mirrors that text on screen. */
+const blocksEl = $('#blocks');
+const SCENE = /^\*\s?\*\s?\*(?:[ \t]+(.*))?$/;
+let enh = null, items = [], pick = null, here = null, partSel = '', lastType = 0; // pick = [from, to] of chosen blocks; here = block last written in
 const undoMap = {}; let undo = [];
+const isScene = x => !!x && x.name !== undefined;
+const asText = x => isScene(x) ? ('*** ' + x.name).trim() : x.text;
+const live = () => items.filter(x => isScene(x) || x.text.trim());
+function toItems(t) {
+  return t.replace(/\r\n?/g, '\n').split(/\n[ \t]*\n\s*/).map(s => s.replace(/^\n+|\s+$/g, '')).filter(s => s.trim()).map(s => { const m = s.match(SCENE); return m ? { name: (m[1] || '').trim() } : { text: s }; });
+}
+const joinItems = list => list.map(asText).join('\n\n');
+/* where blocks i..j sit in the chapter's text */
+function spanOf(i, j) {
+  let at = 0, s = -1, e = -1;
+  for (const x of live()) { const k = items.indexOf(x), n = asText(x).length; if (k >= i && k <= j) { if (s < 0) s = at; e = at + n; } at += n + 2; }
+  return s < 0 ? null : [s, e];
+}
+function pickSpan(s, e) { // the blocks that cover text s..e
+  let at = 0, a = -1, z = -1;
+  for (const x of live()) { const n = asText(x).length, k = items.indexOf(x); if (at < e && at + n > s) { if (a < 0) a = k; z = k; } at += n + 2; }
+  return a < 0 ? null : [a, z];
+}
+function commit(typed) {
+  const c = cur.ch, t = joinItems(live()); if (t === c.text) return;
+  if (typed) { if (enh) endEnhance(); if (Date.now() - lastType > 2500) pushUndoFor(c); lastType = Date.now(); }
+  touch(c, Math.max(1, Math.abs(t.length - c.text.length))); c.text = t; c.updated = Date.now(); save(); updateWC();
+}
+const fit = ta => { ta.style.height = '0'; ta.style.height = ta.scrollHeight + 'px'; };
+function fitAll() {
+  const all = [...blocksEl.querySelectorAll('textarea')], top = blocksEl.scrollTop;
+  all.forEach(t => t.style.height = '0'); const h = all.map(t => t.scrollHeight); all.forEach((t, i) => t.style.height = h[i] + 'px'); blocksEl.scrollTop = top;
+}
+function blockEl(x) {
+  const el = document.createElement('div'); el.className = 'blk';
+  el.innerHTML = '<button class="grip" aria-label="Select block"></button><textarea autocomplete="off" spellcheck="true" rows="1"></textarea>';
+  const ta = el.lastChild; ta.value = x.text; x.el = el; x.ta = ta;
+  el.firstChild.onclick = () => choose(items.indexOf(x));
+  ta.onfocus = () => { here = x; partSel = ''; if (pick) { pick = null; paint(); } else paint(); };
+  ta.oninput = e => { x.text = ta.value; fit(ta); if (!e.isComposing && /\n[ \t]*\n/.test(ta.value)) splitBlock(x); commit(true); };
+  ta.onkeydown = e => {
+    const i = items.indexOf(x);
+    if (e.key === 'Backspace' && !ta.selectionStart && !ta.selectionEnd && !e.isComposing) { if (mergeUp(i)) e.preventDefault(); }
+    else if (e.key === 'ArrowUp' && !ta.selectionEnd) go(i - 1, -1, e); else if (e.key === 'ArrowDown' && ta.selectionStart === ta.value.length) go(i + 1, 1, e);
+  };
+  return el;
+}
+function go(i, d, e) { while (isScene(items[i])) i += d; const x = items[i]; if (!x) return; e.preventDefault(); x.ta.focus(); const p = d < 0 ? x.ta.value.length : 0; x.ta.setSelectionRange(p, p); }
+function drawBlocks() {
+  if (!items.some(x => !isScene(x))) items.push({ text: '' });
+  blocksEl.textContent = ''; let box = blocksEl, n = 0;
+  items.forEach(x => {
+    if (!isScene(x)) return box.append(blockEl(x));
+    const s = document.createElement('div'); s.className = x.name ? 'scene' : 'loose'; x.el = s; blocksEl.append(s); box = s;
+    if (!x.name) { s.innerHTML = '<div class="brk">* * *</div>'; s.firstChild.onclick = () => choose(items.indexOf(x)); return; }
+    n++; s.innerHTML = '<div class="shead"><button class="grip" aria-label="Select scene"></button><input aria-label="Scene name" maxlength="80"><button class="fold" aria-label="Fold or open scene"></button></div>';
+    const [grip, name, fold] = s.firstChild.children; name.value = x.name;
+    grip.onclick = () => choose(items.indexOf(x), true);
+    name.onchange = () => { x.name = name.value.trim() || 'Scene'; name.value = x.name; commit(true); };
+    name.onkeydown = e => { if (e.key === 'Enter') name.blur(); };
+    const mark = () => { s.classList.toggle('shut', !!x.shut); fold.textContent = x.shut ? '▸' : '▾'; };
+    fold.onclick = () => { x.shut = !x.shut; mark(); if (!x.shut) fitAll(); }; mark();
+  });
+  const only = items.length === 1 && items[0].ta; if (only) only.placeholder = 'Start writing. Press return twice for a new block.';
+  fitAll(); paint(); updateWC();
+}
+/* re-read the chapter after something other than typing changed it */
+function reblock() {
+  const shut = new Set(items.filter(x => x.shut).map(x => x.name)), top = blocksEl.scrollTop;
+  items = toItems(cur.ch.text); cur.ch.text = joinItems(items); items.forEach(x => { if (x.name && shut.has(x.name)) x.shut = true; });
+  here = null; pick = null; partSel = ''; drawBlocks(); blocksEl.scrollTop = top;
+}
+function paint() {
+  items.forEach((x, i) => { if (!x.el) return; const on = !!pick && i >= pick[0] && i <= pick[1]; x.el.classList.toggle('on', isScene(x) ? on && (sceneEnd(i) <= pick[1]) : on); if (!isScene(x)) x.el.classList.toggle('here', !pick && x === here); });
+  dock();
+}
+function splitBlock(x) {
+  const ta = x.ta, at = ta.selectionStart, cutUp = s => s.split(/\n[ \t]*\n+/), L = cutUp(ta.value.slice(0, at)), R = cutUp(ta.value.slice(at).replace(/^\n+/, ''));
+  const off = L[L.length - 1].length, ci = L.length - 1, parts = [...L.slice(0, -1), L[ci] + R[0], ...R.slice(1)].map((s, i) => s.replace(/^\n+|\n+$/g, '').replace(i < ci ? /\s+$/ : /$^/, ''));
+  if (!parts.some(s => s.trim())) { x.text = ta.value = ''; return fit(ta); }
+  const made = parts.map((s, i) => ({ text: s, keep: i === ci || s.trim() || (i === 0 && ci > 0 && parts[ci].trim()) })), i0 = items.indexOf(x), target = made[ci], fresh = made.filter(p => p.keep);
+  const marks = fresh.some(p => SCENE.test(p.text.trim()));
+  if (marks) { // the author typed a scene break
+    items.splice(i0, 1, ...fresh.map(p => { const m = p.text.trim().match(SCENE); return m ? { name: (m[1] || '').trim() } : p; }));
+    drawBlocks(); if (target.ta) { target.ta.focus(); target.ta.setSelectionRange(off, off); } return;
+  }
+  // keep the live box for the first part so the keyboard stays up
+  x.text = ta.value = fresh[0].text; ta.placeholder = ''; fit(ta); items.splice(i0 + 1, 0, ...fresh.slice(1));
+  let prev = x.el; for (const p of fresh.slice(1)) { prev.after(blockEl(p)); prev = p.el; fit(p.ta); }
+  const to = target === fresh[0] ? x : target; to.ta.focus(); to.ta.setSelectionRange(off, off); to.el.scrollIntoView({ block: 'nearest' });
+}
+function mergeUp(i) {
+  const x = items[i], p = items[i - 1];
+  if (!p || isScene(p)) { // first in its scene: only an empty block may go
+    if (x.text.trim() || !items[i + 1] || isScene(items[i + 1])) return false;
+    items[i + 1].ta.focus(); items[i + 1].ta.setSelectionRange(0, 0);
+  } else {
+    const at = p.text.length, gap = p.text.trim() && x.text.trim() && !/\s$/.test(p.text) ? ' ' : '';
+    p.text = p.ta.value = p.text + gap + x.text; fit(p.ta); p.ta.focus(); p.ta.setSelectionRange(at + gap.length, at + gap.length);
+  }
+  items.splice(i, 1); x.el.remove(); paint(); commit(true); return true;
+}
+const sceneEnd = i => { let j = i; while (items[j + 1] && !isScene(items[j + 1])) j++; return j; };
+function choose(i, whole) {
+  if (enh && enh.ctrl) return; if (enh) endEnhance();
+  if (document.activeElement && blocksEl.contains(document.activeElement)) document.activeElement.blur();
+  const a = i, z = whole ? sceneEnd(i) : i;
+  if (!pick) pick = [a, z];
+  else if (pick[0] === a && pick[1] === z) pick = null;
+  else if (a >= pick[0] && z <= pick[1]) pick = z === pick[1] && a > pick[0] ? [pick[0], a - 1] : a === pick[0] ? [z + 1, pick[1]] : [a, z];
+  else pick = [Math.min(a, pick[0]), Math.max(z, pick[1])];
+  paint();
+}
+/* the one named scene that is exactly what's chosen, if any */
+const chosenScene = () => pick && isScene(items[pick[0]]) && items[pick[0]].name && sceneEnd(pick[0]) === pick[1] ? items[pick[0]] : null;
+function tidyScenes() { for (let i = items.length - 1; i >= 0; i--) if (isScene(items[i]) && !items[i].name && (i === 0 || i === items.length - 1 || isScene(items[i + 1]))) items.splice(i, 1); }
+function restructure(fn) {
+  pushUndoFor(cur.ch); lastType = 0; items = live(); fn(); tidyScenes();
+  const keep = items.filter(x => x.chosen); items.forEach(x => delete x.chosen); here = null;
+  pick = keep.length ? [items.indexOf(keep[0]), items.indexOf(keep[keep.length - 1])] : null;
+  drawBlocks(); commit(false);
+}
+function groupPicked() {
+  const sel = items.slice(pick[0], pick[1] + 1).filter(x => isScene(x) || x.text.trim()), one = chosenScene();
+  if (!sel.some(x => !isScene(x))) return toast('Pick a block with some writing in it');
+  restructure(() => {
+    if (one) { const i = items.indexOf(one), before = items.slice(0, i).reverse().find(isScene); if (before && before.name) one.name = ''; else items.splice(i, 1); const nx = items.findIndex((x, k) => k >= i && isScene(x) && x !== one); if (nx > 0 && !items[nx].name) items.splice(nx, 1); return; }
+    const a = items.indexOf(sel[0]), z = items.indexOf(sel[sel.length - 1]), after = items[z + 1], blocks = sel.filter(x => !isScene(x));
+    const first = isScene(sel[0]) ? sel[0] : isScene(items[a - 1]) ? items[a - 1] : null, named = sel.find(x => x.name);
+    let k = items.filter(x => x.name).length + 1; while (items.some(x => x.name === 'Scene ' + k)) k++;
+    const head = { name: (first && first.name) || (named && named.name) || 'Scene ' + k };
+    const from = first ? items.indexOf(first) : a;
+    items.splice(from, z - from + 1, head, ...blocks, ...(after && !isScene(after) ? [{ name: '' }] : []));
+    head.chosen = true; blocks[blocks.length - 1].chosen = true;
+  });
+  toast(one ? 'Ungrouped' : 'Grouped into a scene. Tap its name to change it.');
+}
+function deletePicked() { const gone = new Set(items.slice(pick[0], pick[1] + 1)); restructure(() => { items = items.filter(x => !gone.has(x)); }); toast('Deleted. Tap ↶ to bring it back.'); }
+function dock() {
+  const busy = enh && enh.ctrl, done = enh && !enh.ctrl, n = pick ? items.slice(pick[0], pick[1] + 1).filter(x => !isScene(x)).length : 0;
+  $('#dockBusy').style.display = busy ? '' : 'none'; $('#dockDone').style.display = done ? '' : 'none';
+  $('#dockMain').style.display = enh ? 'none' : ''; $('#pickBar').style.display = !enh && pick ? '' : 'none';
+  $('#sceneBtn').style.display = pick ? '' : 'none'; $('#wc').style.display = pick ? 'none' : ''; $('#undoBtn').style.display = !pick && undo.length ? '' : 'none';
+  if (pick) { $('#pickN').textContent = n === 1 ? '1 block chosen. Tap another dot to add up to it.' : `${n} blocks chosen`; $('#sceneBtn').textContent = chosenScene() ? 'Ungroup' : 'Make scene'; }
+  blocksEl.classList.toggle('busy', !!busy);
+}
 function openChapter(c) {
-  endEnhance(); lastSel = { s: 0, e: 0, none: true };
-  cur.ch = c; undo = undoMap[c.id] ||= []; $('#undoBtn').style.display = undo.length ? '' : 'none';
-  $('#chTitle').value = c.title; page.value = c.text; updateWC();
-  show('ed'); page.scrollTop = 0;
+  endEnhance(); cur.ch = c; undo = undoMap[c.id] ||= []; lastType = 0; items = [];
+  $('#chTitle').value = c.title; show('ed'); reblock(); blocksEl.scrollTop = 0;
 }
-function updateWC() {
-  const s = page.selectionStart, e = page.selectionEnd;
-  const sel = e > s ? page.value.slice(s, e) : '';
-  $('#wc').textContent = sel ? `${words(sel)} of ${words(page.value).toLocaleString()} words selected` : `${words(page.value).toLocaleString()} words`;
-}
-page.addEventListener('input', () => { if (enh) endEnhance(); lastSel = { s: page.selectionStart, e: page.selectionEnd }; touch(cur.ch, Math.max(1, Math.abs(page.value.length - cur.ch.text.length))); cur.ch.text = page.value; cur.ch.updated = Date.now(); save(); updateWC(); });
+function updateWC() { $('#wc').textContent = words(items.filter(x => !isScene(x)).map(x => x.text).join(' ')).toLocaleString() + ' words'; }
 $('#chTitle').addEventListener('input', () => { cur.ch.title = $('#chTitle').value; save(); });
-document.addEventListener('selectionchange', () => { if (document.activeElement === page) { lastSel = { s: page.selectionStart, e: page.selectionEnd }; updateWC(); } });
+document.addEventListener('selectionchange', () => { const a = document.activeElement; if (here && a === here.ta) partSel = a.selectionEnd > a.selectionStart ? a.value.slice(a.selectionStart, a.selectionEnd) : ''; });
+blocksEl.addEventListener('click', e => { // tapping the empty space under the last block carries on writing
+  if (e.target !== blocksEl || (enh && enh.ctrl)) return;
+  if (pick) { pick = null; return paint(); }
+  const last = items[items.length - 1]; if (last && !isScene(last) && last.el.getBoundingClientRect().bottom > e.clientY) return;
+  if (!last || isScene(last) || last.text.trim()) { const x = { text: '' }; items.push(x); (last && last.el ? (isScene(last) ? last.el : last.el.parentNode) : blocksEl).append(blockEl(x)); fit(x.ta); x.ta.focus(); } else last.ta.focus();
+});
+addEventListener('resize', () => { if ($('#ed').classList.contains('on')) fitAll(); });
+if (document.fonts) document.fonts.ready.then(() => { if ($('#ed').classList.contains('on')) fitAll(); });
+/* keep the buttons above the iPhone keyboard */
+if (window.visualViewport) {
+  const vv = visualViewport, place = () => {
+    const kb = Math.max(0, innerHeight - vv.height - vv.offsetTop), r = document.documentElement; if (vv.scale > 1.05) return;
+    r.style.setProperty('--kb', kb + 'px'); r.style.setProperty('--vt', vv.offsetTop + 'px'); r.classList.toggle('typing', kb > 80);
+  };
+  vv.addEventListener('resize', () => { place(); const a = document.activeElement; if (here && a === here.ta && a.offsetHeight < vv.height / 2) a.scrollIntoView({ block: 'nearest' }); }); vv.addEventListener('scroll', place);
+}
 $('#edBack').onclick = () => { endEnhance(); save(true); summariseInBackground(cur.ch); scanForBible(cur.book, cur.ch); show('book'); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) save(true); });
 $('#undoBtn').onclick = () => {
-  const u = undo.pop(); if (u == null) return;
-  touch(cur.ch, 401); page.value = u; cur.ch.text = u; save(); updateWC();
-  if (!undo.length) $('#undoBtn').style.display = 'none';
-  toast('Undone');
+  let u = undo.pop(); while (u === cur.ch.text && undo.length) u = undo.pop(); if (u == null) return dock();
+  touch(cur.ch, 401); cur.ch.text = u; lastType = 0; save(); reblock(); toast('Undone');
 };
-function pushUndoFor(ch) { const u = undoMap[ch.id] ||= []; u.push(ch.text); if (u.length > 50) u.shift(); if (ch === cur.ch) $('#undoBtn').style.display = ''; }
+function pushUndoFor(ch) { const u = undoMap[ch.id] ||= []; if (u[u.length - 1] !== ch.text) u.push(ch.text); if (u.length > 100) u.shift(); if (ch === cur.ch) dock(); }
+$('#sceneBtn').onclick = groupPicked; $('#pickDel').onclick = deletePicked; $('#pickX').onclick = () => { pick = null; paint(); };
 $('#edMore').onclick = () => menu(cur.ch.title || 'Chapter', [
   { label: cur.ch.summary ? 'Edit summary (AI memory)' : 'Add summary (AI memory)', run: editSummary },
-  { label: 'Copy chapter text', run: () => navigator.clipboard.writeText(page.value).then(() => toast('Copied'), () => toast('Copy failed')) },
+  { label: 'Copy chapter text', run: () => navigator.clipboard.writeText(cleanText(cur.ch.text)).then(() => toast('Copied'), () => toast('Copy failed')) },
   { label: 'Delete chapter', danger: true, run: () => { if (confirm('Delete this chapter?')) { cur.book.chapters = cur.book.chapters.filter(c => c !== cur.ch); save(true); show('book'); } } },
 ]);
 function editSummary() {
@@ -355,7 +537,7 @@ const SYS_BASE = `You are a skilled fiction editor working privately for the aut
 const SYS_CHAT = SYS_BASE + `
 You are also the author's writing partner and coach inside their phone app, Draft Desk. Talk naturally, like a warm, honest editor friend in a text chat. Answer whatever they ask: feedback, fixing mistakes and formatting, expanding scenes, brainstorming, plot and character questions, or whether they're setting up their notes right. Be specific, explain the why briefly so they learn, and ask a question when it helps them go deeper. They read on a phone: keep replies short (under about 200 words) unless they ask for more; short paragraphs or "- " bullets, no headings.
 
-How the app works (so you can guide them): a book has chapters; each chapter has a short summary that acts as your memory of it; the Story bible holds entries (name, other names, kind: Character, Place, Thing, Group, Lore or Other, and notes); Style rules are sent with every message. Chapter summaries are written automatically, scene by scene, and are your memory of the book. You always see the style rules, the whole bible and all chapter summaries. The author picks a focus for the chat: the whole book (you also get the full text of the chapters most relevant to their message), one chapter (its full text, plus any passage they selected), the style rules, or the story bible. Stick to that focus unless they ask about something else.
+How the app works (so you can guide them): a book has chapters; each chapter has a short summary that acts as your memory of it; the Story bible holds entries (name, other names, kind: Character, Place, Thing, Group, Lore or Other, and notes); Style rules are sent with every message. In chapter text, a line "*** Name" starts a scene the author named and a bare "***" is a scene break; keep those lines as they are. Chapter summaries are written automatically, scene by scene, and are your memory of the book. You always see the style rules, the whole bible and all chapter summaries. The author picks a focus for the chat: the whole book (you also get the full text of the chapters most relevant to their message), one chapter (its full text, plus any passage they selected), the style rules, or the story bible. Stick to that focus unless they ask about something else.
 
 You can propose changes the app shows as buttons for the author to review and accept. Add these fenced blocks at the very END of a reply, only when you are actually proposing changes:
 1. Changes to the open chapter's text:
@@ -526,8 +708,8 @@ function reviewPending() {
   };
 }
 
-$('#talkBtn').addEventListener('pointerdown', () => { if (document.activeElement === page) lastSel = { s: page.selectionStart, e: page.selectionEnd }; });
-$('#talkBtn').onclick = () => { chatSel = lastSel.e > lastSel.s ? page.value.slice(lastSel.s, lastSel.e) : ''; cur.scope = cur.ch.id; page.blur(); openChat(); };
+$('#talkBtn').addEventListener('pointerdown', e => e.preventDefault()); // keeps a highlighted phrase alive
+$('#talkBtn').onclick = () => { const r = pick && spanOf(...pick); chatSel = r ? cur.ch.text.slice(...r) : partSel; cur.scope = cur.ch.id; if (document.activeElement) document.activeElement.blur(); openChat(); };
 $('#bookTalk').onclick = () => { chatSel = ''; cur.scope = { ch: 'book', bible: 'bible', style: 'style' }[cur.tab] || 'book'; openChat(); };
 
 function openChat(keepInput) {
@@ -685,7 +867,7 @@ function showEdits(edits, note, info, back) {
   if (info) h += `<p class="hint" style="font-size:12px">${esc(info)}</p>`;
   B.innerHTML = h; B.scrollTop = 0;
   const mark = (i, txt, col) => { const el = $('#sug' + i); el.classList.add('done'); const s = el.querySelector('.state'); s.textContent = txt; s.style.color = col; };
-  let touched = new Set();
+  let touched = new Set(); const redraw = () => { if ($('#ed').classList.contains('on')) reblock(); };
   const accept = i => {
     const ed = edits[i]; if (ed.done) return true;
     const ch = cur.book.chapters.find(c => c.id === ed.chId) || cur.ch;
@@ -698,15 +880,14 @@ function showEdits(edits, note, info, back) {
     ch.text = t.slice(0, at) + ed.replace + t.slice(at + ed.find.length);
     if (at < job.e) job.e += ed.replace.length - ed.find.length;
     touch(ch, ed.find.length + ed.replace.length); ch.updated = Date.now(); ed.done = true;
-    if (ch === cur.ch) page.value = ch.text;
     mark(i, '✓ Accepted', 'var(--mint)'); return true;
   };
   B.onclick = e => {
     const t = e.target;
     touched = new Set();
-    if (t.dataset.acc !== undefined) { accept(+t.dataset.acc); save(); updateWC(); }
+    if (t.dataset.acc !== undefined) { accept(+t.dataset.acc); save(); redraw(); }
     if (t.dataset.rej !== undefined) { edits[+t.dataset.rej].done = true; mark(+t.dataset.rej, 'Rejected', 'var(--dim)'); }
-    if (t.id === 'accAll') { let n = 0; edits.forEach((ed, i) => { if (!ed.done && accept(i)) n++; }); save(); updateWC(); toast(`Accepted ${n}`); }
+    if (t.id === 'accAll') { let n = 0; edits.forEach((ed, i) => { if (!ed.done && accept(i)) n++; }); save(); redraw(); toast(`Accepted ${n}`); }
     if (t.id === 'doneBtn') back ? back() : closeSheet();
   };
 }
@@ -716,37 +897,27 @@ const ENH_SYS = SYS_BASE + `\nYou are given one passage from the manuscript. Rew
 - Keep every event, fact, name and line of meaning, and the point of view, tense, tone and humour. Add no plot.
 - Use strong, specific verbs and concrete detail; show rather than explain; cut filler, repetition and needless adverbs; vary sentence length and rhythm; make dialogue sound spoken.
 - Fix all spelling, grammar, punctuation and dialogue formatting, with a new paragraph for each speaker.
-- The passage may be several paragraphs or a run of single lines. Treat it as one piece: make it flow from line to line, and join or split lines into paragraphs where that reads better. Keep a short line on its own when it lands harder that way, and keep scene breaks.
+- The passage may be several paragraphs or a run of single lines. Treat it as one piece: make it flow from line to line, and join or split lines into paragraphs where that reads better. Keep a short line on its own when it lands harder that way, and keep every line that starts with *** exactly as it is.
 - Keep it close to the original length unless it is plainly too thin. Avoid purple prose, stock phrases and piled-up similes.
 - Follow the author's style rules above all of this. Everything outside the passage is only for context.
 Reply with the rewritten passage only: no introduction, notes, quotation marks around it or code fences.`;
-let enh = null; // { ch, orig, now, at, ctrl }
-function paraRange(t, s, e) {
-  while (s < e && /\s/.test(t[s])) s++;
-  while (e > s && /\s/.test(t[e - 1])) e--;
-  s = t.lastIndexOf('\n', s - 1) + 1; if (s < 0) s = 0;
-  const n = t.indexOf('\n', e); e = n < 0 ? t.length : n;
-  while (s < e && /\s/.test(t[s])) s++;
-  while (e > s && /\s/.test(t[e - 1])) e--;
-  return [s, e];
-}
-function enhDock() {
-  const busy = enh && enh.ctrl, done = enh && !enh.ctrl;
-  $('#dockMain').style.display = enh ? 'none' : ''; $('#dockBusy').style.display = busy ? '' : 'none'; $('#dockDone').style.display = done ? '' : 'none';
-  page.readOnly = !!busy;
-}
-function endEnhance() { if (enh && enh.ctrl) enh.ctrl.abort(); enh = null; enhDock(); }
+/* enh: { ch, orig, now, at, ctrl } while a rewrite is running or waiting for a verdict */
+const enhDock = dock;
+function endEnhance() { if (enh && enh.ctrl) enh.ctrl.abort(); if (enh) { items.forEach(x => x.el && x.el.classList.remove('fresh')); pick = null; } enh = null; paint(); }
 function swapText(ch, from, to, at) {
   let i = ch.text.startsWith(from, at) ? at : ch.text.indexOf(from);
   if (i < 0) return -1;
   pushUndoFor(ch); touch(ch, from.length + to.length);
   ch.text = ch.text.slice(0, i) + to + ch.text.slice(i + from.length); ch.updated = Date.now(); save();
-  const top = page.scrollTop; page.value = ch.text; page.setSelectionRange(i, i + to.length); page.scrollTop = top;
-  lastSel = { s: i, e: i + to.length }; updateWC();
+  if (ch === cur.ch && $('#ed').classList.contains('on')) {
+    reblock(); const r = pickSpan(i, i + to.length);
+    if (r) { for (let k = r[0]; k <= r[1]; k++) if (!isScene(items[k])) items[k].el.classList.add('fresh'); items[r[0]].el.scrollIntoView({ block: 'nearest' }); }
+  }
   return i;
 }
 async function runEnhance(ch, at, orig, now, retry) {
-  const ctrl = new AbortController(), mine = enh = { ch, at, orig, now, ctrl }; enhDock();
+  const ctrl = new AbortController(), mine = enh = { ch, at, orig, now, ctrl };
+  const r0 = pickSpan(at, at + now.length); pick = r0; paint();
   try {
     let out;
     if (!getKey()) { await sleep(600); out = orig; for (const x of practiceEdits(orig, 'grammar')) out = out.replace(x.find, () => x.replace); }
@@ -759,6 +930,7 @@ async function runEnhance(ch, at, orig, now, retry) {
       if (r.cut) throw new Error('The rewrite got cut off, so your text was left alone. Try fewer paragraphs.');
       out = r.text.trim().replace(/^```\w*\n([\s\S]*?)\n?```$/, '$1').replace(/^"""\s*([\s\S]*?)\s*"""$/, '$1').trim();
     }
+    out = joinItems(toItems(out)); // same spacing as the page uses
     if (enh !== mine) return;
     if (out === now) { enh = retry ? { ch, at, orig, now } : null; enhDock(); return toast(getKey() ? 'It had nothing to improve there' : 'Practice mode found nothing to fix. Add an OpenRouter key for real rewrites.', 4000); }
     const i = swapText(ch, now, out, at);
@@ -771,16 +943,16 @@ async function runEnhance(ch, at, orig, now, retry) {
     if (e.name !== 'AbortError') toast(e.message, 5000);
   }
 }
-const holdSel = () => { if (document.activeElement === page) lastSel = { s: page.selectionStart, e: page.selectionEnd }; };
-$('#enhBtn').addEventListener('pointerdown', holdSel);
+const NOPICK = 'Tap into a block, or tap the dots beside a few, then tap Enhance';
 $('#enhBtn').onclick = () => {
-  const t = page.value;
-  if (lastSel.none) return toast('Tap in a paragraph, or select a few, then tap Enhance');
-  const [s, e] = paraRange(t, lastSel.s, lastSel.e), text = t.slice(s, e);
-  if (!text) return toast('Tap in a paragraph, or select a few, then tap Enhance');
-  if (text.length > 12000) return toast('That\'s a lot at once. Try a few paragraphs at a time.', 4000);
-  page.blur(); page.setSelectionRange(s, e); lastSel = { s, e };
-  runEnhance(cur.ch, s, text, text, false);
+  const i = pick ? pick[0] : items.indexOf(here), j = pick ? pick[1] : i, r = i < 0 ? null : spanOf(i, j);
+  if (!r) return toast(NOPICK);
+  let text = cur.ch.text.slice(...r), at = r[0]; const head = text.match(/^\*{3}[^\n]*\n+/); // a scene's name isn't prose
+  if (head) { at += head[0].length; text = text.slice(head[0].length); }
+  if (!text.trim() || /^\*{3}/.test(text)) return toast(NOPICK);
+  if (text.length > 12000) return toast('That\'s a lot at once. Try a smaller scene, or a few blocks at a time.', 4000);
+  if (document.activeElement) document.activeElement.blur();
+  runEnhance(cur.ch, at, text, text, false);
 };
 $('#enhStop').onclick = () => { const x = enh; if (!x) return; x.ctrl.abort(); enh = x.now !== x.orig ? { ch: x.ch, at: x.at, orig: x.orig, now: x.now } : null; enhDock(); };
 $('#enhKeep').onclick = endEnhance;
@@ -880,7 +1052,7 @@ function renderSettings() {
     <div class="row"><button class="btn go grow" id="expBtn">Save backup</button><button class="btn grow" id="impBtn">Restore backup</button></div>
     <p class="hint">The backup has your books, not your key.</p>
   </div>
-  <p class="hint" style="text-align:center;margin-top:24px">Draft Desk v6 · AI runs when you chat or tap Enhance, and to update summaries and spot story bible finds when you leave a chapter</p>`;
+  <p class="hint" style="text-align:center;margin-top:24px">Draft Desk v7 · AI runs when you chat or tap Enhance, and to update summaries and spot story bible finds when you leave a chapter</p>`;
   $('#keySave').onclick = () => { const v = $('#keyIn').value.trim(); if (v) { localStorage.setItem(KKEY, v); toast('Key saved on this phone'); } renderSettings(); };
   const kd = $('#keyDel'); if (kd) kd.onclick = () => { if (confirm('Remove the key from this phone?')) { localStorage.removeItem(KKEY); renderSettings(); } };
   $('#zdrIn').onchange = e => { settings.zdr = e.target.checked; saveSettings(); };
@@ -922,8 +1094,9 @@ function exportBackup() {
   download(`draft-desk-backup-${d}.json`, JSON.stringify({ app: 'draft-desk', version: 1, saved: new Date().toISOString(), books: lib.books }, null, 1), 'application/json');
   renderSettings();
 }
+const cleanText = t => t.replace(/^\*{3} .*$/gm, '***').replace(/^\s*\*{3}\s*/, '').trim();
 function exportText(b) {
-  const t = `${b.title}\n\n` + b.chapters.map(c => `${c.title}\n\n${c.text.trim()}\n`).join('\n\n');
+  const t = `${b.title}\n\n` + b.chapters.map(c => `${c.title}\n\n${cleanText(c.text)}\n`).join('\n\n');
   download(b.title.replace(/[^\w\- ]+/g, '').trim() + '.txt', t, 'text/plain');
 }
 $('#importFile').onchange = async e => {
