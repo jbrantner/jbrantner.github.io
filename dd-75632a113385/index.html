@@ -584,6 +584,7 @@ Each "find" must be copied character for character from chapter text you were gi
 \`\`\`bible
 {"entries":[{"name":"Levi","aliases":"Eli","kind":"Character","notes":"Looks: …\\nVoice: …"}]}
 \`\`\`
+To delete an entry, list it as {"name":"exact name","delete":true,"why":"a few words"}; if two entries share that name, add "notes" copied exactly from the one to delete. Only propose deleting when the author asks for it, or for a clear duplicate. When merging two entries, update the one that stays with every fact from both, and delete the other. Nothing is deleted until the author approves it, and they can undo it.
 3. A full replacement for the style rules (complete text, keeping every intention already there):
 \`\`\`style
 {"style":"- Third person past tense\\n- …"}
@@ -832,7 +833,7 @@ async function sendChat(q, again) {
         return { find: x.find, replace: x.replace, why: x.why, chId: ch && ch.id };
       }).filter(x => x.chId);
     }
-    if (e2) { const j = grabJSON(e2); if (j && Array.isArray(j.entries)) m.bible = j.entries.filter(x => x && x.name).map(x => ({ name: String(x.name), aliases: String(x.aliases || ''), kind: KINDS.includes(x.kind) ? x.kind : 'Other', notes: String(x.notes || '') })); }
+    if (e2) { const j = grabJSON(e2); if (j && Array.isArray(j.entries)) m.bible = j.entries.filter(x => x && x.name).map(x => ({ name: String(x.name), aliases: String(x.aliases || ''), kind: KINDS.includes(x.kind) ? x.kind : 'Other', notes: String(x.notes || ''), ...(x.delete === true ? { del: true, why: String(x.why || '') } : {}) })); }
     if (e3) { const j = grabJSON(e3); if (j && typeof j.style === 'string') m.style = j.style; }
     if (cut) { m.cut = true; shown = shown.replace(/```(edits|bible|style)[\s\S]*$/, '').trim() + '\n\n⚠️ This answer got cut off before the end.'; }
     if (shown !== text) m.shown = shown.trim() || 'Here\'s what I suggest.';
@@ -850,14 +851,24 @@ function reviewEdits(i) {
   showEdits(edits, '', '', () => openChat());
 }
 function reviewBible(i) {
-  const m = cur.book.chat[i], b = cur.book;
+  const m = cur.book.chat[i], b = cur.book, low = t => t.trim().toLowerCase();
   $('#sheet').classList.remove('chat');
-  const find = n => b.bible.find(e => e.name.toLowerCase() === n.toLowerCase());
-  openSheet('Story bible changes', m.bible.map((x, k) => { const old = find(x.name); return `<div class="sug" id="bb${k}"><b>${esc(x.name)}</b> <span class="pill ${old ? 'sun' : 'mint'}">${old ? 'update' : 'new'} ${esc(x.kind)}</span>${x.aliases ? `<div class="why">Also: ${esc(x.aliases)}</div>` : ''}${old ? `<div class="old" style="margin-top:6px">${esc(old.notes)}</div>` : ''}<div class="new">${esc(x.notes)}</div><div class="acts"><button class="btn ghost" data-bno="${k}">Skip</button><button class="btn go" data-bok="${k}">${old ? 'Update' : 'Add'}</button></div><div class="state"></div></div>`; }).join('') + `<button class="btn wide" id="bbBack">‹ Back to chat</button>`);
+  const find = n => b.bible.find(e => low(e.name) === low(n));
+  /* the entry a deletion means; when two share a name, the notes tell them apart, and if they don't, nothing is deleted */
+  const doomed = x => { const l = b.bible.filter(e => low(e.name) === low(x.name)); if (l.length < 2) return l[0]; const same = l.filter(e => x.notes.trim() && low(e.notes) === low(x.notes)); return same.length ? same[0] : null; };
+  const target = m.bible.map(x => x.del && !x.gone ? doomed(x) : null);
+  const card = k => {
+    const x = m.bible[k], old = x.del ? x.gone ? x.gone.entry : target[k] : find(x.name);
+    if (x.del) return `<div class="sug${old && !x.gone ? '' : ' done'}" id="bb${k}"><b>${esc(x.name)}</b> <span class="pill" style="color:var(--pink)">delete${old ? ' ' + esc(old.kind) : ''}</span>${old ? `<div class="old" style="margin-top:6px;white-space:pre-wrap">${esc(old.notes) || 'No notes'}</div>` : ''}${x.why ? `<div class="why">${esc(x.why)}</div>` : ''}${x.gone || !old ? '' : `<div class="acts"><button class="btn ghost" data-bno="${k}">Keep it</button><button class="btn" style="border-color:var(--pink);color:var(--pink)" data-bdel="${k}">Delete</button></div>`}<div class="state" style="color:var(--dim)">${x.gone ? 'Deleted' : old ? '' : old === null ? 'Two entries have this name and the AI didn\'t say which, so neither was touched.' : 'Not in your story bible any more.'}</div></div>${x.gone ? `<button class="btn wide" style="margin:-2px 0 12px" data-bundo="${k}">↶ Undo, bring ${esc(x.name)} back</button>` : ''}`;
+    return `<div class="sug" id="bb${k}"><b>${esc(x.name)}</b> <span class="pill ${old ? 'sun' : 'mint'}">${old ? 'update' : 'new'} ${esc(x.kind)}</span>${x.aliases ? `<div class="why">Also: ${esc(x.aliases)}</div>` : ''}${old ? `<div class="old" style="margin-top:6px">${esc(old.notes)}</div>` : ''}<div class="new">${esc(x.notes)}</div><div class="acts"><button class="btn ghost" data-bno="${k}">Skip</button><button class="btn go" data-bok="${k}">${old ? 'Update' : 'Add'}</button></div><div class="state"></div></div>`;
+  };
+  openSheet('Story bible changes', m.bible.map((x, k) => `<div id="bw${k}">${card(k)}</div>`).join('') + `<button class="btn wide" id="bbBack">‹ Back to chat</button>`);
   $('#shBody').onclick = e => {
     const t = e.target, done = (k, s, col) => { const el = $('#bb' + k); el.classList.add('done'); const st = el.querySelector('.state'); st.textContent = s; st.style.color = col; };
-    if (t.dataset.bok !== undefined) { const k = +t.dataset.bok, x = m.bible[k], old = find(x.name); if (old) Object.assign(old, { aliases: x.aliases || old.aliases, kind: x.kind, notes: x.notes }); else b.bible.push({ id: uid(), always: false, ...x }); save(); done(k, '✓ Saved to story bible', 'var(--mint)'); }
-    if (t.dataset.bno !== undefined) done(+t.dataset.bno, 'Skipped', 'var(--dim)');
+    if (t.dataset.bok !== undefined) { const k = +t.dataset.bok, x = m.bible[k], old = find(x.name); if (old) Object.assign(old, { aliases: x.aliases || old.aliases, kind: x.kind, notes: x.notes || old.notes }); else b.bible.push({ id: uid(), name: x.name, aliases: x.aliases, kind: x.kind, notes: x.notes, always: false }); save(); done(k, '✓ Saved to story bible', 'var(--mint)'); }
+    if (t.dataset.bdel !== undefined) { const k = +t.dataset.bdel, at = b.bible.indexOf(target[k]); if (at >= 0) { m.bible[k].gone = { entry: b.bible.splice(at, 1)[0], at }; save(true); } else target[k] = undefined; $('#bw' + k).innerHTML = card(k); }
+    if (t.dataset.bundo !== undefined) { const k = +t.dataset.bundo, g = m.bible[k].gone; delete m.bible[k].gone; if (!b.bible.some(e => e.id === g.entry.id)) b.bible.splice(Math.min(g.at, b.bible.length), 0, g.entry); target[k] = b.bible.find(e => e.id === g.entry.id); save(true); $('#bw' + k).innerHTML = card(k); toast(g.entry.name + ' is back'); }
+    if (t.dataset.bno !== undefined) done(+t.dataset.bno, m.bible[+t.dataset.bno].del ? 'Kept' : 'Skipped', 'var(--dim)');
     if (t.id === 'bbBack') openChat();
   };
 }
@@ -1105,7 +1116,7 @@ function renderSettings() {
     <div class="row"><button class="btn go grow" id="expBtn">Save backup</button><button class="btn grow" id="impBtn">Restore backup</button></div>
     <p class="hint">The backup has your books, not your key.</p>
   </div>
-  <p class="hint" style="text-align:center;margin-top:24px">Draft Desk v12 · AI runs when you chat or tap Enhance, and to update summaries and spot story bible finds when you leave a chapter</p>`;
+  <p class="hint" style="text-align:center;margin-top:24px">Draft Desk v13 · AI runs when you chat or tap Enhance, and to update summaries and spot story bible finds when you leave a chapter</p>`;
   $('#keySave').onclick = () => { const v = $('#keyIn').value.trim(); if (v) { localStorage.setItem(KKEY, v); toast('Key saved on this phone'); } renderSettings(); };
   const kd = $('#keyDel'); if (kd) kd.onclick = () => { if (confirm('Remove the key from this phone?')) { localStorage.removeItem(KKEY); renderSettings(); } };
   $('#zdrIn').onchange = e => { settings.zdr = e.target.checked; saveSettings(); };
