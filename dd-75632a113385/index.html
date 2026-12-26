@@ -128,7 +128,9 @@ textarea.in{min-height:90px;resize:vertical}
 <section class="view" id="ed">
   <header><button class="ib" id="edBack" aria-label="Back">‹</button><input class="titlein" id="chTitle" placeholder="Chapter title"><button class="ib" id="edMore" aria-label="Chapter options">⋯</button></header>
   <textarea autocomplete="off" id="page" placeholder="Start writing…" spellcheck="true"></textarea>
-  <div class="dock"><span class="wc" id="wc">0 words</span><button class="ib" id="undoBtn" style="display:none">↶ Undo</button><button class="btn pk" id="talkBtn">💬 Chat</button></div>
+  <div class="dock" id="dockMain"><span class="wc" id="wc">0 words</span><button class="ib" id="undoBtn" style="display:none" aria-label="Undo">↶</button><button class="btn" id="talkBtn">💬 Chat</button><button class="btn pk" id="enhBtn">✨ Enhance</button></div>
+  <div class="dock" id="dockBusy" style="display:none"><span class="spin"></span><span class="wc">Enhancing…</span><button class="btn" id="enhStop">Stop</button></div>
+  <div class="dock" id="dockDone" style="display:none"><button class="btn grow" id="enhBack">Use mine</button><button class="btn grow" id="enhAgain">Try again</button><button class="btn go grow" id="enhKeep">Keep</button></div>
 </section>
 
 <!-- SETTINGS -->
@@ -207,7 +209,7 @@ function renderLib() {
   const L = $('#libList');
   let h = '';
   if (!lib.books.length) {
-    h += `<div class="empty"><div class="big">Your writing desk</div>Start a book, add chapters, keep a story bible, and tap 💬 to talk about your writing. Any changes it suggests come as edits you accept or reject.</div>`;
+    h += `<div class="empty"><div class="big">Your writing desk</div>Start a book, add chapters, and tap ✨ Enhance to polish a paragraph or 💬 to talk about your writing. You decide what stays.</div>`;
   }
   for (const b of lib.books) {
     const w = b.chapters.reduce((n, c) => n + words(c.text), 0);
@@ -294,9 +296,10 @@ function editEntry(e) {
 
 /* ---------- editor ---------- */
 const page = $('#page');
-let lastSel = { s: 0, e: 0 };
+let lastSel = { s: 0, e: 0, none: true };
 const undoMap = {}; let undo = [];
 function openChapter(c) {
+  endEnhance(); lastSel = { s: 0, e: 0, none: true };
   cur.ch = c; undo = undoMap[c.id] ||= []; $('#undoBtn').style.display = undo.length ? '' : 'none';
   $('#chTitle').value = c.title; page.value = c.text; updateWC();
   show('ed'); page.scrollTop = 0;
@@ -306,10 +309,10 @@ function updateWC() {
   const sel = e > s ? page.value.slice(s, e) : '';
   $('#wc').textContent = sel ? `${words(sel)} of ${words(page.value).toLocaleString()} words selected` : `${words(page.value).toLocaleString()} words`;
 }
-page.addEventListener('input', () => { touch(cur.ch, Math.max(1, Math.abs(page.value.length - cur.ch.text.length))); cur.ch.text = page.value; cur.ch.updated = Date.now(); save(); updateWC(); });
+page.addEventListener('input', () => { if (enh) endEnhance(); lastSel = { s: page.selectionStart, e: page.selectionEnd }; touch(cur.ch, Math.max(1, Math.abs(page.value.length - cur.ch.text.length))); cur.ch.text = page.value; cur.ch.updated = Date.now(); save(); updateWC(); });
 $('#chTitle').addEventListener('input', () => { cur.ch.title = $('#chTitle').value; save(); });
 document.addEventListener('selectionchange', () => { if (document.activeElement === page) { lastSel = { s: page.selectionStart, e: page.selectionEnd }; updateWC(); } });
-$('#edBack').onclick = () => { save(true); summariseInBackground(cur.ch); scanForBible(cur.book, cur.ch); show('book'); };
+$('#edBack').onclick = () => { endEnhance(); save(true); summariseInBackground(cur.ch); scanForBible(cur.book, cur.ch); show('book'); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) save(true); });
 $('#undoBtn').onclick = () => {
   const u = undo.pop(); if (u == null) return;
@@ -708,6 +711,82 @@ function showEdits(edits, note, info, back) {
   };
 }
 
+/* ---------- Enhance: one tap rewrites the paragraph(s) in place ---------- */
+const ENH_SYS = SYS_BASE + `\nYou are given one passage from the manuscript. Rewrite it so the prose is markedly better, the way a gifted line editor would, while it still sounds like this author.
+- Keep every event, fact, name and line of meaning, and the point of view, tense, tone and humour. Add no plot.
+- Use strong, specific verbs and concrete detail; show rather than explain; cut filler, repetition and needless adverbs; vary sentence length and rhythm; make dialogue sound spoken.
+- Fix all spelling, grammar, punctuation and dialogue formatting, with a new paragraph for each speaker.
+- The passage may be several paragraphs or a run of single lines. Treat it as one piece: make it flow from line to line, and join or split lines into paragraphs where that reads better. Keep a short line on its own when it lands harder that way, and keep scene breaks.
+- Keep it close to the original length unless it is plainly too thin. Avoid purple prose, stock phrases and piled-up similes.
+- Follow the author's style rules above all of this. Everything outside the passage is only for context.
+Reply with the rewritten passage only: no introduction, notes, quotation marks around it or code fences.`;
+let enh = null; // { ch, orig, now, at, ctrl }
+function paraRange(t, s, e) {
+  while (s < e && /\s/.test(t[s])) s++;
+  while (e > s && /\s/.test(t[e - 1])) e--;
+  s = t.lastIndexOf('\n', s - 1) + 1; if (s < 0) s = 0;
+  const n = t.indexOf('\n', e); e = n < 0 ? t.length : n;
+  while (s < e && /\s/.test(t[s])) s++;
+  while (e > s && /\s/.test(t[e - 1])) e--;
+  return [s, e];
+}
+function enhDock() {
+  const busy = enh && enh.ctrl, done = enh && !enh.ctrl;
+  $('#dockMain').style.display = enh ? 'none' : ''; $('#dockBusy').style.display = busy ? '' : 'none'; $('#dockDone').style.display = done ? '' : 'none';
+  page.readOnly = !!busy;
+}
+function endEnhance() { if (enh && enh.ctrl) enh.ctrl.abort(); enh = null; enhDock(); }
+function swapText(ch, from, to, at) {
+  let i = ch.text.startsWith(from, at) ? at : ch.text.indexOf(from);
+  if (i < 0) return -1;
+  pushUndoFor(ch); touch(ch, from.length + to.length);
+  ch.text = ch.text.slice(0, i) + to + ch.text.slice(i + from.length); ch.updated = Date.now(); save();
+  const top = page.scrollTop; page.value = ch.text; page.setSelectionRange(i, i + to.length); page.scrollTop = top;
+  lastSel = { s: i, e: i + to.length }; updateWC();
+  return i;
+}
+async function runEnhance(ch, at, orig, now, retry) {
+  const ctrl = new AbortController(), mine = enh = { ch, at, orig, now, ctrl }; enhDock();
+  try {
+    let out;
+    if (!getKey()) { await sleep(600); out = orig; for (const x of practiceEdits(orig, 'grammar')) out = out.replace(x.find, () => x.replace); }
+    else {
+      if (!settings.model) throw new Error('Pick a model in Settings first.');
+      const b = cur.book, i = b.chapters.indexOf(ch), t = ch.text, before = t.slice(Math.max(0, at - 4000), at), after = t.slice(at + now.length, at + now.length + 1500);
+      const near = before + orig + after, ents = b.bible.filter(e => e.always || mentions(near, [e.name, ...(e.aliases || '').split(',')]));
+      const sofar = b.chapters.slice(Math.max(0, i - 3), i).map(p => `${p.title || 'Untitled'}: ${sumText(p)}`).join('\n');
+      const r = await callModel([{ role: 'system', content: ENH_SYS }, { role: 'user', content: `## Author's style rules\n${b.style.trim() || '(none)'}\n\n` + (ents.length ? `## Story bible\n${ents.map(e => `- ${e.name}: ${e.notes.trim()}`).join('\n')}\n\n` : '') + (sofar ? `## Story so far\n${sofar}\n\n` : '') + (before.trim() ? `## Text just before (context only)\n${before}\n\n` : '') + (after.trim() ? `## Text just after (context only)\n${after}\n\n` : '') + (retry ? `## Your last attempt (the author wants a clearly different version)\n${now}\n\n` : '') + `## Passage to rewrite\n${orig}` }], 4000 + tok(orig.length) * 3, ctrl);
+      if (r.cut) throw new Error('The rewrite got cut off, so your text was left alone. Try fewer paragraphs.');
+      out = r.text.trim().replace(/^```\w*\n([\s\S]*?)\n?```$/, '$1').replace(/^"""\s*([\s\S]*?)\s*"""$/, '$1').trim();
+    }
+    if (enh !== mine) return;
+    if (out === now) { enh = retry ? { ch, at, orig, now } : null; enhDock(); return toast(getKey() ? 'It had nothing to improve there' : 'Practice mode found nothing to fix. Add an OpenRouter key for real rewrites.', 4000); }
+    const i = swapText(ch, now, out, at);
+    enh = i < 0 ? null : { ch, at: i, orig, now: out }; enhDock();
+    if (i < 0) toast('That text changed, so nothing was replaced');
+    else if (!getKey()) toast('Practice mode: only simple fixes. Add an OpenRouter key for real rewrites.', 4000);
+  } catch (e) {
+    if (enh !== mine) return;
+    enh = retry ? { ch, at, orig, now } : null; enhDock();
+    if (e.name !== 'AbortError') toast(e.message, 5000);
+  }
+}
+const holdSel = () => { if (document.activeElement === page) lastSel = { s: page.selectionStart, e: page.selectionEnd }; };
+$('#enhBtn').addEventListener('pointerdown', holdSel);
+$('#enhBtn').onclick = () => {
+  const t = page.value;
+  if (lastSel.none) return toast('Tap in a paragraph, or select a few, then tap Enhance');
+  const [s, e] = paraRange(t, lastSel.s, lastSel.e), text = t.slice(s, e);
+  if (!text) return toast('Tap in a paragraph, or select a few, then tap Enhance');
+  if (text.length > 12000) return toast('That\'s a lot at once. Try a few paragraphs at a time.', 4000);
+  page.blur(); page.setSelectionRange(s, e); lastSel = { s, e };
+  runEnhance(cur.ch, s, text, text, false);
+};
+$('#enhStop').onclick = () => { const x = enh; if (!x) return; x.ctrl.abort(); enh = x.now !== x.orig ? { ch: x.ch, at: x.at, orig: x.orig, now: x.now } : null; enhDock(); };
+$('#enhKeep').onclick = endEnhance;
+$('#enhAgain').onclick = () => runEnhance(enh.ch, enh.at, enh.orig, enh.now, true);
+$('#enhBack').onclick = () => { const x = enh; enh = null; enhDock(); toast(swapText(x.ch, x.now, x.orig, x.at) < 0 ? 'That text changed. Use Undo instead.' : 'Yours is back'); };
+
 /* ---------- OpenRouter ---------- */
 async function callModel(messages, maxTokens, ctrl) {
   if (!ctrl) ctrl = job.ctrl = new AbortController();
@@ -743,7 +822,7 @@ async function callModel(messages, maxTokens, ctrl) {
   if (!text.trim()) throw new Error('The model sent back nothing. Try again or pick another model.');
   const u = j.usage || {};
   const costNote = `${j.model || settings.model} · ${(u.prompt_tokens || 0).toLocaleString()} in / ${(u.completion_tokens || 0).toLocaleString()} out tokens` + (u.cost != null ? ` · $${(+u.cost).toFixed(4)}` : '');
-  return { text, costNote };
+  return { text, costNote, cut: j.choices[0].finish_reason === 'length' };
 }
 
 /* ---------- practice mode (no AI, simple rules) ---------- */
@@ -801,7 +880,7 @@ function renderSettings() {
     <div class="row"><button class="btn go grow" id="expBtn">Save backup</button><button class="btn grow" id="impBtn">Restore backup</button></div>
     <p class="hint">The backup has your books, not your key.</p>
   </div>
-  <p class="hint" style="text-align:center;margin-top:24px">Draft Desk v5 · AI runs when you chat, and to update summaries and spot story bible finds when you leave a chapter</p>`;
+  <p class="hint" style="text-align:center;margin-top:24px">Draft Desk v6 · AI runs when you chat or tap Enhance, and to update summaries and spot story bible finds when you leave a chapter</p>`;
   $('#keySave').onclick = () => { const v = $('#keyIn').value.trim(); if (v) { localStorage.setItem(KKEY, v); toast('Key saved on this phone'); } renderSettings(); };
   const kd = $('#keyDel'); if (kd) kd.onclick = () => { if (confirm('Remove the key from this phone?')) { localStorage.removeItem(KKEY); renderSettings(); } };
   $('#zdrIn').onchange = e => { settings.zdr = e.target.checked; saveSettings(); };
