@@ -94,6 +94,10 @@ textarea.in{min-height:90px;resize:vertical}
 .dock .btn{white-space:nowrap}
 #pickBar:not([style*="none"])+#dockMain .btn{flex:1;padding:11px 6px}
 .dock .wc{color:var(--dim);font-size:13px;flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.shb{display:block;width:100%;text-align:left;white-space:pre-wrap;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px 12px;margin-bottom:6px;font:15px/1.5 var(--page);color:#dfe4ea}
+.shb.new{border-left:3px solid var(--sun)}
+.shb.out{background:#000;color:#6d7480;border-color:var(--pink)}
+.shb small{display:block;font:800 13px/1.4 var(--body);color:var(--pink);margin-bottom:4px}
 /* sheet */
 .sheet-bg{position:fixed;inset:0;background:#0009;display:none;z-index:20}
 .sheet{position:fixed;left:0;right:0;bottom:0;max-height:88vh;background:var(--panel);border-top:1px solid var(--line);border-radius:18px 18px 0 0;display:none;flex-direction:column;z-index:21;padding-bottom:var(--sb)}
@@ -261,6 +265,7 @@ function renderLib() {
 document.querySelectorAll('[data-tab]').forEach(t => t.onclick = () => { cur.tab = t.dataset.tab; renderBook(); });
 $('#bookMore').onclick = () => menu(cur.book.title, [
   { label: 'Rename book', run: () => { const t = prompt('Book title', cur.book.title); if (t) { cur.book.title = t.trim(); save(); renderBook(); } } },
+  { label: 'Make a copy for Claude (.txt)', run: () => { shareWhat = 'all'; openShare(); } },
   { label: 'Export book as text', run: () => exportText(cur.book) },
   { label: 'Delete book', danger: true, run: () => { if (confirm(`Delete "${cur.book.title}" and all its chapters? Make a backup first if unsure.`)) { lib.books = lib.books.filter(b => b !== cur.book); save(true); show('lib'); } } },
 ]);
@@ -960,11 +965,11 @@ $('#enhAgain').onclick = () => runEnhance(enh.ch, enh.at, enh.orig, enh.now, tru
 $('#enhBack').onclick = () => { const x = enh; enh = null; enhDock(); toast(swapText(x.ch, x.now, x.orig, x.at) < 0 ? 'That text changed. Use Undo instead.' : 'Yours is back'); };
 
 /* ---------- OpenRouter ---------- */
-async function callModel(messages, maxTokens, ctrl) {
+async function callModel(messages, maxTokens, ctrl, temp = settings.temp) {
   if (!ctrl) ctrl = job.ctrl = new AbortController();
   let late = false;
   const timer = setTimeout(() => { late = true; ctrl.abort(); }, 150000);
-  const body = { model: settings.model, messages, max_tokens: maxTokens, temperature: settings.temp, usage: { include: true } };
+  const body = { model: settings.model, messages, max_tokens: maxTokens, temperature: temp, usage: { include: true } };
   if (settings.zdr) body.provider = { zdr: true };
   let res;
   try {
@@ -1052,7 +1057,7 @@ function renderSettings() {
     <div class="row"><button class="btn go grow" id="expBtn">Save backup</button><button class="btn grow" id="impBtn">Restore backup</button></div>
     <p class="hint">The backup has your books, not your key.</p>
   </div>
-  <p class="hint" style="text-align:center;margin-top:24px">Draft Desk v8 · AI runs when you chat or tap Enhance, and to update summaries and spot story bible finds when you leave a chapter</p>`;
+  <p class="hint" style="text-align:center;margin-top:24px">Draft Desk v9 · AI runs when you chat or tap Enhance, and to update summaries and spot story bible finds when you leave a chapter</p>`;
   $('#keySave').onclick = () => { const v = $('#keyIn').value.trim(); if (v) { localStorage.setItem(KKEY, v); toast('Key saved on this phone'); } renderSettings(); };
   const kd = $('#keyDel'); if (kd) kd.onclick = () => { if (confirm('Remove the key from this phone?')) { localStorage.removeItem(KKEY); renderSettings(); } };
   $('#zdrIn').onchange = e => { settings.zdr = e.target.checked; saveSettings(); };
@@ -1082,17 +1087,100 @@ async function pickModel() {
   $('#mList').onclick = e => { const b = e.target.closest('[data-id]'); if (!b) return; const m = modelList.find(x => x.id === b.dataset.id); settings.model = m.id; settings.modelName = m.name; settings.price = m.pricing && m.pricing.prompt != null ? +m.pricing.prompt : null; saveSettings(); closeSheet(); renderSettings(); toast('Using ' + m.name); };
 }
 
-/* ---------- backup ---------- */
-function download(name, text, type) {
-  const blob = new Blob([text], { type });
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
-  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+/* ---------- a copy to share with Claude: explicit blocks blacked out, the book itself never changed ----------
+   b.share remembers a verdict per block, keyed by its exact words, so an edited block counts as unchecked again.
+   { x: 1 blacked out / 0 fine, n: neutral note on what the passage does for the story } */
+const CLEAR_SYS = `You prepare a clean copy of an adult author's novel so they can discuss it with a reader who doesn't want sexually explicit text. You get numbered blocks. Find the ones that are sexually explicit: graphic description of sex acts, or of bodies in a sexual way.
+Do NOT flag violence, gore, swearing, dark themes, kissing, romance, attraction, innuendo, non-sexual nudity, or a scene that fades out before it gets graphic. If a block is borderline, flag it.
+For each run of neighbouring explicit blocks, write a note of at most 20 words on what it does for the story (who is there, what changes between them, any plot fact revealed). The note must be completely non-explicit.
+Reply with JSON only: {"explicit":[{"from":3,"to":5,"note":"…"}]}. If there are none, reply {"explicit":[]}.`;
+const blockKey = t => { let h = 5381, g = 52711; for (let i = 0; i < t.length; i++) { const c = t.charCodeAt(i); h = (h * 33) ^ c; g = (g * 31) ^ c; } return t.length + '.' + (h >>> 0).toString(36) + (g >>> 0).toString(36); };
+let shareWhat = 'all', shareOnly = false;
+function shareParts(b) {
+  const parts = b.chapters.filter(c => shareWhat === 'all' || c.id === shareWhat).map(c => ({ title: `Chapter ${b.chapters.indexOf(c) + 1}: ${c.title || 'Untitled'}`, blocks: toItems(c.text).map(asText) }));
+  if (b.style.trim()) parts.push({ title: 'My style rules', blocks: [b.style.trim()] });
+  if (b.bible.length) parts.push({ title: 'Story bible', blocks: b.bible.map(e => `${e.name}${e.aliases ? ' (also: ' + e.aliases + ')' : ''}, ${e.kind.toLowerCase()}: ${e.notes.trim()}`) });
+  return parts.filter(p => p.blocks.length);
 }
-function exportBackup() {
+const verdict = (b, t) => (b.share || {})[blockKey(t)];
+function gapText(run) { const n = words(run.map(r => r.t).join(' ')), notes = [...new Set(run.map(r => r.v.n).filter(Boolean))]; return `[■■■ Blacked out by the author: explicit passage, about ${n < 20 ? n : Math.round(n / 10) * 10} word${n === 1 ? '' : 's'}.${notes.length ? ' What it does for the story: ' + notes.join(' ') : ''} ■■■]`; }
+function shareText(b) {
+  let out = `${b.title}\n\nA copy for talking the book over. The author has blacked out sexually explicit passages. Each gap gives its length and, where known, what it does for the story.\n`;
+  for (const p of shareParts(b)) {
+    out += `\n\n=== ${p.title} ===\n`; let run = [];
+    const flush = () => { if (run.length) out += '\n' + gapText(run) + '\n'; run = []; };
+    for (const t of p.blocks) { const v = verdict(b, t); if (v && v.x) run.push({ t, v }); else { flush(); out += '\n' + t + '\n'; } }
+    flush();
+  }
+  return out;
+}
+async function checkBlocks(b, status, ctrl) {
+  const todo = shareParts(b).map(p => p.blocks.filter(t => !verdict(b, t))).filter(l => l.length), groups = []; let failed = 0, why = '';
+  for (const l of todo) { let g = [], n = 0; for (const t of l) { if (g.length && n + t.length > 12000) { groups.push(g); g = []; n = 0; } g.push(t); n += t.length; } groups.push(g); }
+  for (let k = 0; k < groups.length; k++) {
+    status(`Checking part ${k + 1} of ${groups.length}…`); const g = groups[k];
+    try {
+      const r = await callModel([{ role: 'system', content: CLEAR_SYS }, { role: 'user', content: g.map((t, i) => `[${i + 1}] ${t}`).join('\n\n') }], 5000, ctrl, 0);
+      const j = grabJSON(r.text); if (r.cut || !j || !Array.isArray(j.explicit)) throw new Error('The model gave an answer the app couldn\'t read.');
+      const found = g.map(() => ({ x: 0 }));
+      for (const e of j.explicit) { const f = Math.round(+e.from), z = Math.round(+(e.to ?? e.from)); if (!(f >= 1 && z >= f && z <= g.length)) throw new Error('The model gave an answer the app couldn\'t read.'); for (let i = f; i <= z; i++) found[i - 1] = { x: 1, n: String(e.note || '').trim() }; }
+      b.share ||= {}; g.forEach((t, i) => { const key = blockKey(t); if (!b.share[key]) b.share[key] = found[i]; }); save();
+    } catch (e) { if (e.name === 'AbortError') throw e; failed++; why = e.message; }
+  }
+  return { failed, why };
+}
+function openShare() {
+  const b = cur.book, ctrl = { now: null };
+  const keep = new Set([...b.chapters.flatMap(c => toItems(c.text).map(asText)), ...shareParts(b).flatMap(p => p.blocks)].map(blockKey));
+  for (const k in b.share || {}) if (!keep.has(k)) delete b.share[k];
+  openSheet('Copy for Claude', `<p class="hint">Makes a .txt you can upload to Claude, with explicit passages blacked out. Your book here doesn't change. The AI can miss things, so skim it first. Tap any block to black it out or bring it back.</p>
+    <select class="in" id="shWhat"><option value="all">Whole book</option>${b.chapters.map((c, i) => `<option value="${c.id}">Ch ${i + 1}: ${esc(c.title || 'Untitled')}</option>`).join('')}</select>
+    <div id="shState" class="hint" style="margin:10px 2px"></div>
+    <div class="row"><button class="btn grow" id="shCheck"></button><button class="btn go grow" id="shExport">Export .txt</button></div>
+    <button class="btn ghost wide" id="shOnly" style="margin:10px 0"></button><div id="shList"></div>`);
+  if (shareWhat !== 'all' && !b.chapters.some(c => c.id === shareWhat)) shareWhat = 'all';
+  const sel = $('#shWhat'), list = $('#shList'); sel.value = shareWhat; let flat = [];
+  const count = () => {
+    const un = flat.filter(t => !verdict(b, t)).length, bl = flat.filter(t => (verdict(b, t) || {}).x).length;
+    $('#shState').innerHTML = `<b style="color:var(--pink)">${bl} blacked out</b> · ${un ? `<b style="color:var(--sun)">${un} not checked yet</b>` : 'everything checked'}`;
+    const c = $('#shCheck'); c.textContent = un ? 'Find explicit parts' : 'All checked'; c.disabled = !un || !!ctrl.now;
+    $('#shExport').disabled = !!ctrl.now || !flat.length; $('#shOnly').textContent = shareOnly ? 'Show everything' : 'Show only blacked out'; return un;
+  };
+  const face = (el, t) => { const v = verdict(b, t); el.className = 'shb' + (v ? v.x ? ' out' : '' : ' new'); el.setAttribute('aria-pressed', !!(v && v.x)); el.innerHTML = (v && v.x ? `<small>Blacked out${v.n ? ': ' + esc(v.n) : ''}</small>` : '') + esc(t); };
+  const draw = () => {
+    list.textContent = ''; flat = [];
+    for (const p of shareParts(b)) {
+      const h = document.createElement('div'); h.className = 'sec'; h.textContent = p.title; list.append(h);
+      for (const t of p.blocks) { flat.push(t); if (shareOnly && !(verdict(b, t) || {}).x) continue; const el = document.createElement('button'); face(el, t); el.onclick = () => { const v = verdict(b, t); (b.share ||= {})[blockKey(t)] = v && v.x ? { x: 0, n: v.n } : { x: 1, n: (v && v.n) || '' }; save(); face(el, t); count(); }; list.append(el); }
+    }
+    count();
+  };
+  draw();
+  sel.onchange = () => { shareWhat = sel.value; draw(); }; $('#shOnly').onclick = () => { shareOnly = !shareOnly; draw(); };
+  $('#shCheck').onclick = async () => {
+    if (!getKey() || !settings.model) return toast('Finding them needs your OpenRouter key and a model in Settings. You can still black out blocks by tapping them.', 5000);
+    $('#toast').classList.remove('on'); ctrl.now = job.ctrl = new AbortController(); sel.disabled = true; count(); const st = $('#shState');
+    let res = null; try { res = await checkBlocks(b, m => { if (st.isConnected) st.textContent = m; }, ctrl.now); } catch (e) { /* closed the sheet: what was checked is kept */ }
+    ctrl.now = null; if (!st.isConnected || !sel.isConnected) return; sel.disabled = false; draw();
+    if (res && res.failed) toast(`${res.failed} part${res.failed === 1 ? '' : 's'} couldn't be checked. ${res.why} Try again, or black them out by tapping.`, 7000);
+  };
+  $('#shExport').onclick = () => { const un = count(); if (un && !confirm(`${un} block${un === 1 ? ' hasn\'t' : 's haven\'t'} been checked for explicit text. Export anyway?`)) return; const c = b.chapters.find(x => x.id === shareWhat); download(`${(b.title + (c ? ' - ' + (c.title || 'chapter') : '')).replace(/[^\p{L}\p{N}\- ]+/gu, '').trim() || 'Book'} for Claude.txt`, shareText(b), 'text/plain'); };
+}
+
+/* ---------- backup ---------- */
+/* phones get the share sheet (Save to Files, or straight to another app); elsewhere it downloads. False = cancelled. */
+async function download(name, text, type) {
+  try {
+    const f = new File([text], name, { type });
+    if (matchMedia('(pointer: coarse)').matches && navigator.canShare && navigator.canShare({ files: [f] })) { await navigator.share({ files: [f] }); return true; }
+  } catch (e) { if (e.name === 'AbortError') return false; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); return true;
+}
+async function exportBackup() {
   const d = new Date().toISOString().slice(0, 10);
-  lib.lastBackup = Date.now(); save(true);
-  download(`draft-desk-backup-${d}.json`, JSON.stringify({ app: 'draft-desk', version: 1, saved: new Date().toISOString(), books: lib.books }, null, 1), 'application/json');
-  renderSettings();
+  if (!await download(`draft-desk-backup-${d}.json`, JSON.stringify({ app: 'draft-desk', version: 1, saved: new Date().toISOString(), books: lib.books }, null, 1), 'application/json')) return;
+  lib.lastBackup = Date.now(); save(true); renderSettings();
 }
 const cleanText = t => t.replace(/^\*{3} .*$/gm, '***').replace(/^\s*\*{3}\s*/, '').trim();
 function exportText(b) {
