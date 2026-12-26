@@ -243,9 +243,9 @@ function renderBook() {
       h += `<div class="card row" style="padding:8px 8px 8px 14px"><button class="tap grow" style="background:none;border:0;padding:4px 0" data-ch="${c.id}"><div class="grow"><div class="t">${i + 1}. ${esc(c.title || 'Untitled')}</div><div class="s">${words(c.text).toLocaleString()} words · ${c.summary ? '<span style="color:var(--mint)">summary ✓</span>' : 'no summary'}</div></div></button><button class="mini" data-up="${i}" aria-label="Move up">▲</button><button class="mini" data-dn="${i}" aria-label="Move down">▼</button></div>`;
     });
     h += `<button class="btn go wide" id="newCh">+ New chapter</button>`;
-    h += `<p class="hint" style="margin-top:14px">Each chapter's summary is the AI's memory of it. Earlier chapters are sent as summaries, never in full, so requests stay small and cheap.</p>`;
+    h += `<p class="hint" style="margin-top:14px">Chapters summarize themselves after you leave them (once you've added a key). The summaries are the AI's memory of the book. Edit one from the chapter's ⋯ menu and it stays yours.</p>`;
   } else if (cur.tab === 'bible') {
-    h += `<p class="hint">Characters, places and anything else the AI should know. An entry is sent only when its name (or another name) shows up near the passage you're editing, unless you pin it.</p>`;
+    h += `<p class="hint">Characters, places and anything else the AI should know. A small bible is always sent. Once it gets big, only pinned entries and ones named in the chat or chapter go along, so add nicknames.</p>`;
     for (const k of KINDS) {
       const list = b.bible.filter(e => e.kind === k); if (!list.length) continue;
       h += `<div class="sec">${k}s</div>`;
@@ -290,9 +290,9 @@ function editEntry(e) {
 /* ---------- editor ---------- */
 const page = $('#page');
 let lastSel = { s: 0, e: 0 };
-let undo = [];
+const undoMap = {}; let undo = [];
 function openChapter(c) {
-  cur.ch = c; undo = []; $('#undoBtn').style.display = 'none';
+  cur.ch = c; undo = undoMap[c.id] ||= []; $('#undoBtn').style.display = undo.length ? '' : 'none';
   $('#chTitle').value = c.title; page.value = c.text; updateWC();
   show('ed'); page.scrollTop = 0;
 }
@@ -301,10 +301,10 @@ function updateWC() {
   const sel = e > s ? page.value.slice(s, e) : '';
   $('#wc').textContent = sel ? `${words(sel)} of ${words(page.value).toLocaleString()} words selected` : `${words(page.value).toLocaleString()} words`;
 }
-page.addEventListener('input', () => { cur.ch.text = page.value; cur.ch.updated = Date.now(); save(); updateWC(); });
+page.addEventListener('input', () => { cur.ch.dirty = (cur.ch.dirty || 0) + Math.max(1, Math.abs(page.value.length - cur.ch.text.length)); cur.ch.text = page.value; cur.ch.updated = Date.now(); save(); updateWC(); });
 $('#chTitle').addEventListener('input', () => { cur.ch.title = $('#chTitle').value; save(); });
 document.addEventListener('selectionchange', () => { if (document.activeElement === page) { lastSel = { s: page.selectionStart, e: page.selectionEnd }; updateWC(); } });
-$('#edBack').onclick = () => { save(true); show('book'); };
+$('#edBack').onclick = () => { save(true); summariseInBackground(cur.ch); show('book'); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) save(true); });
 $('#undoBtn').onclick = () => {
   const u = undo.pop(); if (u == null) return;
@@ -312,7 +312,7 @@ $('#undoBtn').onclick = () => {
   if (!undo.length) $('#undoBtn').style.display = 'none';
   toast('Undone');
 };
-function pushUndo() { undo.push(page.value); if (undo.length > 50) undo.shift(); $('#undoBtn').style.display = ''; }
+function pushUndoFor(ch) { const u = undoMap[ch.id] ||= []; u.push(ch.text); if (u.length > 50) u.shift(); if (ch === cur.ch) $('#undoBtn').style.display = ''; }
 $('#edMore').onclick = () => menu(cur.ch.title || 'Chapter', [
   { label: cur.ch.summary ? 'Edit summary (AI memory)' : 'Add summary (AI memory)', run: editSummary },
   { label: 'Copy chapter text', run: () => navigator.clipboard.writeText(page.value).then(() => toast('Copied'), () => toast('Copy failed')) },
@@ -323,7 +323,8 @@ function editSummary() {
   openSheet('Chapter summary', `<p class="hint">What happens in this chapter, in a few sentences. This is how later chapters "remember" it. Write it yourself or let the AI draft it from the chapter.</p>
     <textarea autocomplete="off" class="in" id="sumIn" style="min-height:180px" placeholder="Levi reaches the lantern house…">${esc(c.summary)}</textarea>
     <div class="row" style="margin-top:10px"><button class="btn grow" id="sumAI">✨ Draft it from the chapter</button><button class="btn go grow" id="sumSave">Save</button></div><div id="sumMsg" class="hint"></div>`);
-  $('#sumSave').onclick = () => { c.summary = $('#sumIn').value.trim(); save(); closeSheet(); toast('Summary saved'); };
+  let aiDraft = null;
+  $('#sumSave').onclick = () => { const v = $('#sumIn').value.trim(); if (v !== c.summary) { c.summary = v; c.sumAuto = !v || v === aiDraft; c.dirty = 0; } save(); closeSheet(); toast(c.sumAuto || !c.summary ? 'Summary saved' : 'Summary saved. It\'s yours now, so it won\'t update itself.'); };
   $('#sumAI').onclick = async () => {
     if (!c.text.trim()) return toast('The chapter is empty');
     const msg = $('#sumMsg'); msg.innerHTML = '<span class="row"><span class="spin"></span> Reading the chapter…</span>';
@@ -331,10 +332,8 @@ function editSummary() {
       let out;
       if (!getKey()) { await sleep(700); out = practiceSummary(c.text); msg.innerHTML = '<span style="color:var(--sun)">Practice mode: this is just the first lines, not a real summary.</span>'; }
       else {
-        const r = await callModel([
-          { role: 'system', content: SYS_BASE + '\nYou write summaries for the author\'s own reference. Plain prose, past tense, 3 to 6 sentences. Name characters and places, note what changed, what was revealed, and any open threads. No commentary on quality, no warnings.' },
-          { role: 'user', content: (cur.book.style ? 'Book style notes: ' + cur.book.style + '\n\n' : '') + 'Summarise this chapter:\n\n' + c.text.slice(0, 60000) }], 600);
-        out = r.text.trim(); msg.textContent = r.costNote;
+        const r = await callModel([{ role: 'system', content: SUM_SYS }, { role: 'user', content: 'Chapter "' + (c.title || 'Untitled') + '":\n\n' + c.text.slice(0, PULL_CHARS) }], 2500);
+        out = r.text.trim(); aiDraft = out; msg.textContent = r.costNote;
       }
       $('#sumIn').value = out;
     } catch (e) { msg.innerHTML = `<span style="color:var(--pink)">${esc(e.message)}</span>`; }
@@ -348,14 +347,14 @@ const SYS_BASE = `You are a skilled fiction editor working privately for the aut
 const SYS_CHAT = SYS_BASE + `
 You are also the author's writing partner and coach inside their phone app, Draft Desk. Talk naturally, like a warm, honest editor friend in a text chat. Answer whatever they ask: feedback, fixing mistakes and formatting, expanding scenes, brainstorming, plot and character questions, or whether they're setting up their notes right. Be specific, explain the why briefly so they learn, and ask a question when it helps them go deeper. They read on a phone: keep replies short (under about 200 words) unless they ask for more; short paragraphs or "- " bullets, no headings.
 
-How the app works (so you can guide them): a book has chapters; each chapter has a short summary that acts as your memory of it; the Story bible holds entries (name, other names, kind: Character, Place, Thing, Group, Lore or Other, and notes); Style rules are sent with every message. You always see the style rules, the whole bible, all chapter summaries, and the chapter they have open (if any) plus any passage they selected.
+How the app works (so you can guide them): a book has chapters; each chapter has a short summary that acts as your memory of it; the Story bible holds entries (name, other names, kind: Character, Place, Thing, Group, Lore or Other, and notes); Style rules are sent with every message. Chapter summaries are written automatically, scene by scene, and are your memory of the book. You always see the style rules, the whole bible and all chapter summaries. The author picks a focus for the chat: the whole book (you also get the full text of the chapters most relevant to their message), one chapter (its full text, plus any passage they selected), the style rules, or the story bible. Stick to that focus unless they ask about something else.
 
 You can propose changes the app shows as buttons for the author to review and accept. Add these fenced blocks at the very END of a reply, only when you are actually proposing changes:
 1. Changes to the open chapter's text:
 \`\`\`edits
 {"edits":[{"find":"exact text copied from the chapter","replace":"new text","why":"a few words"}]}
 \`\`\`
-Each "find" must be copied character for character from the open chapter. To add new material, use the sentence it should follow as "find" and that sentence plus the new text as "replace". Use \\n\\n for paragraph breaks. Prefer several small edits over one huge one.
+Each "find" must be copied character for character from chapter text you were given in full. When you can see more than one chapter in full, add "chapter": its number to each edit. To add new material, use the sentence it should follow as "find" and that sentence plus the new text as "replace". Use \\n\\n for paragraph breaks. Prefer several small edits over one huge one.
 2. New or updated story bible entries (give the COMPLETE notes, keeping every fact already there):
 \`\`\`bible
 {"entries":[{"name":"Levi","aliases":"Eli","kind":"Character","notes":"Looks: …\\nVoice: …"}]}
@@ -366,37 +365,113 @@ Each "find" must be copied character for character from the open chapter. To add
 \`\`\`
 Never invent facts about their world and put them in the bible unless they asked you to make something up.`;
 
-let chatSel = '';
+/* What the model gets to read. Modelled on what works in Novelcrafter and Sudowrite, and on research
+   showing models lose track of novels past about 64k tokens: send a little, chosen well.
+   - always: style rules, chapter summaries, bible entries that matter here (named nearby, or pinned)
+   - one chapter: its full text plus the end of the chapter before it
+   - whole book: everything if the book is short, otherwise summaries plus the few chapters this message needs */
+let chatSel = '', pulled = [], lastQ = '';
+const scopeCh = () => cur.book.chapters.find(c => c.id === cur.scope) || null;
+const tok = n => Math.round(n / 3.6);
+const SMALL_BOOK = 20000, PULL_CHARS = 140000, BIBLE_ALL = 12000;
+const bookToks = () => tok(cur.book.chapters.reduce((n, c) => n + c.text.length + 60, 0));
+const sumText = p => p.summary || (p.text.trim().length <= 1200 ? p.text.trim() || '(empty)' : '(not summarised yet)');
+function mentions(text, names) {
+  const t = text.toLowerCase();
+  return names.map(x => x.trim().toLowerCase()).filter(x => x.length > 1).some(n => new RegExp('(^|[^\\p{L}])' + n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '($|[^\\p{L}])', 'u').test(t));
+}
+function pickBible() {
+  const b = cur.book, size = b.bible.reduce((n, e) => n + e.notes.length + 40, 0);
+  if (cur.scope === 'bible' || size <= BIBLE_ALL) return b.bible;
+  const c = scopeCh();
+  const near = [lastQ, chatSel, (b.chat || []).slice(-4).map(m => m.content).join('\n'), c ? c.text : '', ...pulled.map(p => p.text)].join('\n');
+  return b.bible.filter(e => e.always || mentions(near, [e.name, ...(e.aliases || '').split(',')]));
+}
 function chatContext() {
-  const b = cur.book, c = cur.chatCh;
-  let x = '\n\n# The author\'s book: ' + b.title + '\n\n';
-  x += b.style.trim() ? `## Style rules\n${b.style.trim()}\n\n` : `## Style rules\n(none yet)\n\n`;
-  if (b.bible.length) { let bb = b.bible.map(e => `- ${e.name}${e.aliases ? ' (also: ' + e.aliases + ')' : ''} [${e.kind}]: ${e.notes.trim()}`).join('\n'); if (bb.length > 16000) bb = bb.slice(0, 16000) + '\n…(cut)'; x += `## Story bible\n${bb}\n\n`; }
-  else x += `## Story bible\n(empty)\n\n`;
-  x += `## Chapters\n` + (b.chapters.map((p, i) => `${i + 1}. ${p.title || 'Untitled'} (${words(p.text)} words)${p.summary ? ': ' + p.summary : ' (no summary)'}`).join('\n') || '(none yet)') + '\n\n';
+  const b = cur.book, c = scopeCh();
+  let x = '\n\n# The author\'s book: ' + b.title + '\n\n## Style rules\n' + (b.style.trim() || '(none yet)') + '\n\n';
+  const ents = pickBible(), rest = b.bible.filter(e => !ents.includes(e));
+  x += `## Story bible\n` + (ents.map(e => `- ${e.name}${e.aliases ? ' (also: ' + e.aliases + ')' : ''} [${e.kind}]: ${e.notes.trim()}`).join('\n') || '(nothing relevant)') + '\n';
+  if (rest.length) x += `Entries that exist but aren't shown (don't rewrite these without seeing them; ask the author to mention them by name): ${rest.map(e => e.name).join(', ')}\n`;
+  const at = c ? b.chapters.indexOf(c) : -1;
+  x += `\n## Chapter summaries, in story order\n` + (b.chapters.map((p, i) => `### ${i + 1}. ${p.title || 'Untitled'}${at >= 0 && i > at ? ' (happens LATER than the focus chapter; never leak it into earlier scenes)' : ''}\n${p === c || pulled.includes(p) ? '(full text below)' : sumText(p)}`).join('\n') || '(no chapters yet)') + '\n\n';
+  const full = p => `### Chapter ${b.chapters.indexOf(p) + 1}: ${p.title || 'Untitled'} (full text)\n"""${p.text.length > PULL_CHARS ? '…(start cut)\n' + p.text.slice(-PULL_CHARS) : p.text}"""`;
   if (c) {
-    let t = c.text; if (t.length > 48000) t = '…(start cut)\n' + t.slice(-48000);
-    x += `## Open chapter: ${c.title || 'Untitled'} (chapter ${b.chapters.indexOf(c) + 1})\n"""${t}"""\n`;
+    const prev = b.chapters[at - 1];
+    if (prev && prev.text.trim()) x += `## How the previous chapter ends (for continuity only, don't edit)\n"""${prev.text.slice(-5000)}"""\n\n`;
+    x += `## FOCUS: this one chapter\n${full(c)}\n`;
     if (chatSel) x += `\n## Passage the author has selected\n"""${chatSel}"""\n`;
-  } else x += `(No chapter is open, so you can't propose text edits right now; bible and style changes are fine.)\n`;
+  } else if (cur.scope === 'book') {
+    x += pulled.length ? `## FOCUS: the whole book. Full text of the chapters you need for this message:\n${pulled.map(full).join('\n\n')}\n` : `## FOCUS: the whole book, from the summaries above. If they ask about exact wording you can't see, say so and suggest setting the focus to that chapter. Don't propose text edits.\n`;
+  } else x += `## FOCUS: the ${cur.scope === 'style' ? 'style rules. Help the author word and organise them so an editor (you) can follow them' : 'story bible. Help the author fill it in, organise it and keep it consistent'}. No chapter text is attached, so don't propose text edits.\n`;
   return x;
 }
+function scopeNote() {
+  const b = cur.book, small = bookToks() <= SMALL_BOOK;
+  pulled = cur.scope === 'book' && small ? b.chapters.filter(c => c.text.trim()) : [];
+  const t = tok(SYS_CHAT.length + chatContext().length + (b.chat || []).filter(m => !m.err).slice(-16).reduce((n, m) => n + m.content.length, 0));
+  const what = scopeCh() ? `Reads this chapter in full${chatSel ? ', your selected passage' : ''}, and summaries of the rest` : cur.scope === 'book' ? (small ? 'Reads the whole book' : 'Reads every summary, then opens the chapters it needs') : cur.scope === 'style' ? 'Focused on your style rules' : 'Focused on your story bible';
+  return `${what} · about ${t >= 1000 ? Math.round(t / 1000) + 'k' : t} tokens${cur.scope === 'book' && !small ? ' plus those chapters' : ''}${settings.price != null ? `, $${(t * settings.price).toFixed(4)}` : ''}`;
+}
+
+/* Chapters summarise themselves scene by scene. A summary the author wrote is never replaced. */
+const SUM_SYS = SYS_BASE + '\nYou write memory notes of a chapter for the author and their AI editor. Format: one "- " bullet per scene or part, 1-2 sentences each, naming characters and places and what changed or was revealed, including injuries, objects, promises and who knows what. End with a line "Open threads: …" if any. Past tense, no commentary on quality, no warnings.';
+const needsSummary = c => c.text.trim().length > 1200 && (!c.summary || (c.sumAuto && (c.dirty || 0) > 400));
+async function summarise(c, ctrl) {
+  const was = c.dirty || 0;
+  const r = await callModel([{ role: 'system', content: SUM_SYS }, { role: 'user', content: 'Chapter "' + (c.title || 'Untitled') + '":\n\n' + c.text.slice(0, PULL_CHARS) }], 2500, ctrl);
+  if (c.summary && !c.sumAuto) return; // the author wrote one meanwhile
+  c.summary = r.text.trim(); c.sumAuto = true; c.dirty = (c.dirty || 0) - was; save();
+}
+const bgBusy = new Set();
+async function summariseInBackground(c) {
+  if (!getKey() || !settings.model || bgBusy.has(c) || !needsSummary(c)) return;
+  bgBusy.add(c);
+  try { await summarise(c, new AbortController()); if ($('#book').classList.contains('on') && cur.tab === 'ch') renderBook(); } catch (e) { /* tried again at the next chat */ }
+  bgBusy.delete(c);
+}
+async function catchUp(list, status) {
+  const stale = list.filter(needsSummary);
+  for (let k = 0; k < stale.length; k++) {
+    status(`Catching up on "${stale[k].title || 'a chapter'}" (${k + 1} of ${stale.length})…`);
+    try { await summarise(stale[k]); } catch (e) { if (e.name === 'AbortError') throw e; break; }
+  }
+}
+async function pickChapters(q, status) {
+  const b = cur.book, live = b.chapters.filter(c => c.text.trim());
+  if (bookToks() <= SMALL_BOOK) return live;
+  await catchUp(b.chapters, status);
+  status('Choosing which chapters to open…');
+  let picks = [];
+  try {
+    const recent = b.chat.filter(m => !m.err).slice(-5, -1).map(m => (m.role === 'user' ? 'Author: ' : 'Editor: ') + (m.shown || m.content).slice(0, 600)).join('\n');
+    const r = await callModel([{ role: 'system', content: 'You decide which chapters an editor must open in full to answer the author\'s latest message well. Reply with JSON only: {"chapters":[numbers]}, most important first, at most 3. Use [] if the summaries are enough.' },
+      { role: 'user', content: 'Chapter summaries:\n' + b.chapters.map((p, i) => `${i + 1}. ${p.title || 'Untitled'}: ${sumText(p)}`).join('\n') + '\n\nRecent chat:\n' + recent + '\n\nLatest message: ' + q }], 1500);
+    picks = ((grabJSON(r.text) || {}).chapters || []).map(n => b.chapters[+n - 1]);
+  } catch (e) { if (e.name === 'AbortError') throw e; picks = live.filter(p => p.title && mentions(q, [p.title])); }
+  const out = []; let size = 0;
+  for (const p of picks) if (p && p.text.trim() && !out.includes(p) && out.length < 3 && (!out.length || size + p.text.length <= PULL_CHARS)) { out.push(p); size += p.text.length; }
+  return out;
+}
 $('#talkBtn').addEventListener('pointerdown', () => { if (document.activeElement === page) lastSel = { s: page.selectionStart, e: page.selectionEnd }; });
-$('#talkBtn').onclick = () => { chatSel = lastSel.e > lastSel.s ? page.value.slice(lastSel.s, lastSel.e) : ''; cur.chatCh = cur.ch; page.blur(); openChat(); };
-$('#bookTalk').onclick = () => { chatSel = ''; cur.chatCh = null; openChat(); };
+$('#talkBtn').onclick = () => { chatSel = lastSel.e > lastSel.s ? page.value.slice(lastSel.s, lastSel.e) : ''; cur.scope = cur.ch.id; page.blur(); openChat(); };
+$('#bookTalk').onclick = () => { chatSel = ''; cur.scope = { ch: 'book', bible: 'bible', style: 'style' }[cur.tab] || 'book'; openChat(); };
 
 function openChat(keepInput) {
   const b = cur.book; b.chat ||= [];
   const draft = keepInput ? ($('#chatIn') || {}).value || '' : '';
-  const where = cur.chatCh ? `Looking at <b>${esc(cur.chatCh.title || 'this chapter')}</b>${chatSel ? ' and your selected passage' : ''}` : 'Looking at the whole book';
   let h = `<div id="chatLog">`;
   if (!getKey()) h += '<div class="pretend">Practice mode: canned answers until you add an OpenRouter key in Settings.</div>';
-  if (!b.chat.length) h += `<p class="hint">Talk to me about anything: your writing, ideas, mistakes, or whether you're setting things up right. I can see your style rules, story bible, chapter summaries${cur.chatCh ? ' and this chapter' : ''}. When I suggest changes, you'll get a button to review them.</p>`;
+  if (!b.chat.length) h += `<p class="hint">Talk to me about anything: your writing, ideas, mistakes, or whether you're setting things up right. I always see your style rules, story bible and chapter summaries, plus whatever you pick under "Focus" below. When I suggest changes, you'll get a button to review them.</p>`;
   h += b.chat.map((m, i) => bubble(m, i)).join('') + '</div>';
-  h += `<div class="chatbar"><div class="hint" style="margin:0 0 6px;font-size:12px">${where}${b.chat.length ? ' · <button class="mini" id="chatClear" style="font-size:12px;padding:0">clear chat</button>' : ''}</div>
+  h += `<div class="chatbar"><div class="row" style="margin-bottom:4px"><span class="hint" style="margin:0;font-weight:800">Focus</span><select class="in grow" id="scopeSel" style="padding:7px 10px"><option value="book">Whole book</option><option value="style">Style rules</option><option value="bible">Story bible</option>${b.chapters.map((c, i) => `<option value="${c.id}">Ch ${i + 1}: ${esc(c.title || 'Untitled')}</option>`).join('')}</select>${b.chat.length ? '<button class="mini" id="chatClear" style="font-size:12px">clear</button>' : ''}</div>
+    <div class="hint" id="scopeNote" style="margin:0 0 6px;font-size:12px"></div>
     <div class="row" style="align-items:flex-end"><textarea autocomplete="off" class="in grow" id="chatIn" rows="1" style="min-height:44px;max-height:140px;resize:none" placeholder="Message…">${esc(draft)}</textarea><button class="btn pk" id="chatGo">Send</button></div></div>`;
   openSheet('Chat', h); $('#sheet').classList.add('chat');
   const log = $('#chatLog'); log.scrollTop = log.scrollHeight;
+  const ss = $('#scopeSel'); ss.value = cur.scope; if (ss.value !== cur.scope) { cur.scope = 'book'; ss.value = 'book'; }
+  $('#scopeNote').textContent = scopeNote();
+  ss.onchange = () => { cur.scope = ss.value; chatSel = ''; $('#scopeNote').textContent = scopeNote(); };
   const ci = $('#chatIn'); const grow = () => { ci.style.height = 'auto'; ci.style.height = Math.min(140, ci.scrollHeight + 2) + 'px'; }; ci.oninput = grow; grow();
   $('#shBody').onclick = e => {
     const t = e.target;
@@ -411,8 +486,8 @@ function bubble(m, i) {
   if (m.role === 'user') return `<div class="bub me">${esc(m.content)}</div>`;
   let btns = '';
   if (m.edits && m.edits.length) {
-    const ch = cur.book.chapters.find(c => c.id === m.chId);
-    btns += ch && cur.chatCh === ch ? `<button class="btn go wide" style="margin-top:8px" data-edits="${i}">Review ${m.edits.length} edit${m.edits.length === 1 ? '' : 's'} to the chapter</button>` : `<div class="hint" style="margin:8px 0 0">${m.edits.length} edit${m.edits.length === 1 ? '' : 's'} for "${esc(ch ? ch.title : 'a deleted chapter')}". Open that chapter and chat from there to review.</div>`;
+    const names = [...new Set(m.edits.map(x => (cur.book.chapters.find(c => c.id === x.chId) || {}).title).filter(Boolean))];
+    btns += `<button class="btn go wide" style="margin-top:8px" data-edits="${i}">Review ${m.edits.length} edit${m.edits.length === 1 ? '' : 's'}${names.length ? ' to ' + esc(names.slice(0, 2).join(', ')) + (names.length > 2 ? '…' : '') : ''}</button>`;
   }
   if (m.bible && m.bible.length) btns += `<button class="btn wide" style="margin-top:8px;border-color:var(--sun);color:var(--sun)" data-bible="${i}">Review ${m.bible.length} story bible change${m.bible.length === 1 ? '' : 's'}</button>`;
   if (m.style != null) btns += `<button class="btn wide" style="margin-top:8px;border-color:var(--sky);color:var(--sky)" data-style="${i}">Review new style rules</button>`;
@@ -422,10 +497,11 @@ function md(t) { return esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(
 function grabJSON(s) { const m = s.match(/\{[\s\S]*\}/); if (!m) return null; try { return JSON.parse(m[0]); } catch (e) { try { return JSON.parse(m[0].replace(/,\s*([}\]])/g, '$1')); } catch (e2) { return null; } } }
 
 async function sendChat(q) {
-  const b = cur.book, c = cur.chatCh;
-  b.chat.push({ role: 'user', content: q + (c ? '' : ''), }); save();
+  const b = cur.book, c = scopeCh(), scope = cur.scope;
+  b.chat.push({ role: 'user', content: q }); save();
   openChat();
-  $('#chatLog').insertAdjacentHTML('beforeend', '<div class="row" style="margin:10px 0"><span class="spin"></span><span class="hint" style="margin:0">Thinking…</span></div>');
+  $('#chatLog').insertAdjacentHTML('beforeend', '<div class="row" style="margin:10px 0"><span class="spin"></span><span class="hint" id="thinkMsg" style="margin:0">Thinking…</span></div>');
+  const status = t => { const el = $('#thinkMsg'); if (el) el.textContent = t; };
   $('#chatLog').scrollTop = 1e9; $('#chatGo').disabled = true;
   try {
     let text, info = '';
@@ -434,15 +510,29 @@ async function sendChat(q) {
       const pe = c ? practiceEdits(chatSel || c.text, 'polish') : [];
       text = 'Practice mode here! Once you add an OpenRouter key I\'ll actually read your book and answer properly.' + (pe.length ? ' Here are some pretend fixes so you can see how edits work.\n```edits\n' + JSON.stringify({ edits: pe }) + '\n```' : '');
     } else {
+      if (!settings.model) throw new Error('Pick a model in Settings first.');
+      pulled = []; lastQ = q; $('#scopeSel').disabled = true;
+      if (scope === 'book') pulled = await pickChapters(q, status);
+      else if (c) await catchUp(b.chapters.filter(p => p !== c), status);
+      status(pulled.length ? 'Reading ' + (pulled.length > 3 ? 'the book' : pulled.map(p => p.title || 'a chapter').join(', ')) + '…' : 'Thinking…');
+      const ents = pickBible().map(e => e.name);
       const hist = b.chat.filter(m => !m.err).slice(-16).map(m => ({ role: m.role, content: m.content }));
-      const r = await callModel([{ role: 'system', content: SYS_CHAT + chatContext() }, ...hist], 3000);
-      text = r.text; info = r.costNote;
+      const r = await callModel([{ role: 'system', content: SYS_CHAT + chatContext() }, ...hist], 6000);
+      text = r.text; const read = c ? [c] : pulled;
+      info = [read.length ? 'Read: ' + (read.length > 3 ? 'whole book' : read.map(p => p.title || 'Untitled').join(', ')) : '', ents.length ? 'Bible: ' + ents.slice(0, 6).join(', ') + (ents.length > 6 ? ` +${ents.length - 6}` : '') : '', r.costNote].filter(Boolean).join(' · ');
     }
     const m = { role: 'assistant', content: text, info };
     let shown = text;
     const blk = name => { const re = new RegExp('```' + name + '\\s*([\\s\\S]*?)```'); const x = shown.match(re); if (!x) return null; shown = shown.replace(x[0], ''); return x[1]; };
     const e1 = blk('edits'), e2 = blk('bible'), e3 = blk('style');
-    if (e1 && c) { m.edits = parseEdits(e1, c.text).edits; m.chId = c.id; }
+    const pool = c ? [c] : scope === 'book' ? pulled : [];
+    if (e1 && pool.length) {
+      m.edits = parseEdits(e1, pool.map(p => p.text).join('\n\n')).edits.map(x => {
+        let ch = c || b.chapters[(+x.chapter || 0) - 1];
+        if (!ch || !ch.text.includes(x.find)) ch = pool.find(p => p.text.includes(x.find)) || pool.find(p => fuzzyFind(p.text, x.find)) || ch || pool[0];
+        return { find: x.find, replace: x.replace, why: x.why, chId: ch && ch.id };
+      }).filter(x => x.chId);
+    }
     if (e2) { const j = grabJSON(e2); if (j && Array.isArray(j.entries)) m.bible = j.entries.filter(x => x && x.name).map(x => ({ name: String(x.name), aliases: String(x.aliases || ''), kind: KINDS.includes(x.kind) ? x.kind : 'Other', notes: String(x.notes || '') })); }
     if (e3) { const j = grabJSON(e3); if (j && typeof j.style === 'string') m.style = j.style; }
     if (shown !== text) m.shown = shown.trim() || 'Here\'s what I suggest.';
@@ -454,8 +544,8 @@ async function sendChat(q) {
   if ($('#sheet').classList.contains('on')) openChat(true);
 }
 function reviewEdits(i) {
-  const m = cur.book.chat[i]; job.s = 0; job.e = page.value.length;
-  const edits = m.edits.map(x => { const y = { ...x, done: false }; if (!page.value.includes(y.find)) { const f = fuzzyFind(page.value, y.find); if (f) y.find = f; else y.lost = true; } return y; });
+  const m = cur.book.chat[i]; job.s = 0; job.e = 1e9;
+  const edits = m.edits.map(x => { const y = { ...x, chId: x.chId || m.chId, done: false }; const ch = cur.book.chapters.find(c => c.id === y.chId); const t = ch ? ch.text : ''; if (!t.includes(y.find)) { const f = fuzzyFind(t, y.find); if (f) y.find = f; else y.lost = true; } return y; });
   $('#sheet').classList.remove('chat');
   showEdits(edits, '', '', () => openChat());
 }
@@ -485,7 +575,7 @@ function parseEdits(text, passage) {
   if (m) { try { j = JSON.parse(m[0]); } catch (e) { try { j = JSON.parse(m[0].replace(/,\s*([}\]])/g, '$1')); } catch (e2) { } } }
   if (j && Array.isArray(j.edits)) {
     const edits = j.edits.filter(x => x && typeof x.find === 'string' && typeof x.replace === 'string' && x.find && x.find !== x.replace)
-      .map(x => ({ find: x.find, replace: x.replace, why: String(x.why || '') }));
+      .map(x => ({ find: x.find, replace: x.replace, why: String(x.why || ''), chapter: x.chapter }));
     // repair finds that differ only in quotes/spaces from the passage
     for (const ed of edits) if (!passage.includes(ed.find)) { const f = fuzzyFind(passage, ed.find); if (f) ed.find = f; else ed.lost = true; }
     return { edits, note: String(j.note || '') };
@@ -513,53 +603,65 @@ function showEdits(edits, note, info, back) {
   if (note) h += `<p class="hint" style="color:var(--txt)">💬 ${esc(note)}</p>`;
   if (!edits.length) h += `<div class="empty" style="padding:24px"><div class="big">Looks good</div>No changes suggested for this passage.</div>`;
   else h += `<div class="row" style="margin-bottom:10px"><span class="grow hint" style="margin:0">${edits.length} suggestion${edits.length === 1 ? '' : 's'}</span><button class="btn go" id="accAll">Accept all</button></div>`;
+  const multi = new Set(edits.map(e => e.chId)).size > 1;
   edits.forEach((ed, i) => {
-    h += `<div class="sug" id="sug${i}"><div class="old">${esc(ed.find)}</div><div class="new">${esc(ed.replace) || '<i>(delete)</i>'}</div>${ed.why ? `<div class="why">${esc(ed.why)}</div>` : ''}${ed.lost ? '<div class="why" style="color:var(--sun)">Couldn\'t match this exactly in your text, so it may not apply.</div>' : ''}<div class="acts"><button class="btn ghost" data-rej="${i}">Reject</button><button class="btn go" data-acc="${i}">Accept</button></div><div class="state"></div></div>`;
+    const chn = multi ? (cur.book.chapters.find(c => c.id === ed.chId) || {}).title : '';
+    h += `<div class="sug" id="sug${i}">${chn ? `<div class="pill" style="display:inline-block;margin-bottom:6px">${esc(chn)}</div>` : ''}<div class="old">${esc(ed.find)}</div><div class="new">${esc(ed.replace) || '<i>(delete)</i>'}</div>${ed.why ? `<div class="why">${esc(ed.why)}</div>` : ''}${ed.lost ? '<div class="why" style="color:var(--sun)">Couldn\'t match this exactly in your text, so it may not apply.</div>' : ''}<div class="acts"><button class="btn ghost" data-rej="${i}">Reject</button><button class="btn go" data-acc="${i}">Accept</button></div><div class="state"></div></div>`;
   });
   h += `<button class="btn wide" id="doneBtn" style="margin-top:6px">${back ? '‹ Back to chat' : 'Done'}</button>`;
   if (info) h += `<p class="hint" style="font-size:12px">${esc(info)}</p>`;
   B.innerHTML = h; B.scrollTop = 0;
   const mark = (i, txt, col) => { const el = $('#sug' + i); el.classList.add('done'); const s = el.querySelector('.state'); s.textContent = txt; s.style.color = col; };
+  let touched = new Set();
   const accept = i => {
     const ed = edits[i]; if (ed.done) return true;
-    const t = page.value;
+    const ch = cur.book.chapters.find(c => c.id === ed.chId) || cur.ch;
+    if (!ch) { mark(i, 'That chapter is gone, skipped', 'var(--sun)'); ed.done = true; return false; }
+    const t = ch.text;
     let at = t.indexOf(ed.find, Math.max(0, job.s - 200));
     if (at < 0) at = t.indexOf(ed.find);
     if (at < 0) { mark(i, 'Couldn\'t find that text any more, skipped', 'var(--sun)'); ed.done = true; return false; }
-    page.value = t.slice(0, at) + ed.replace + t.slice(at + ed.find.length);
+    if (!touched.has(ch)) { pushUndoFor(ch); touched.add(ch); }
+    ch.text = t.slice(0, at) + ed.replace + t.slice(at + ed.find.length);
     if (at < job.e) job.e += ed.replace.length - ed.find.length;
-    cur.ch.text = page.value; cur.ch.updated = Date.now(); ed.done = true;
+    ch.dirty = (ch.dirty || 0) + ed.find.length + ed.replace.length; ch.updated = Date.now(); ed.done = true;
+    if (ch === cur.ch) page.value = ch.text;
     mark(i, '✓ Accepted', 'var(--mint)'); return true;
   };
   B.onclick = e => {
     const t = e.target;
-    if (t.dataset.acc !== undefined) { pushUndo(); accept(+t.dataset.acc); save(); updateWC(); }
+    touched = new Set();
+    if (t.dataset.acc !== undefined) { accept(+t.dataset.acc); save(); updateWC(); }
     if (t.dataset.rej !== undefined) { edits[+t.dataset.rej].done = true; mark(+t.dataset.rej, 'Rejected', 'var(--dim)'); }
-    if (t.id === 'accAll') { pushUndo(); let n = 0; edits.forEach((ed, i) => { if (!ed.done && accept(i)) n++; }); save(); updateWC(); toast(`Accepted ${n}`); }
+    if (t.id === 'accAll') { let n = 0; edits.forEach((ed, i) => { if (!ed.done && accept(i)) n++; }); save(); updateWC(); toast(`Accepted ${n}`); }
     if (t.id === 'doneBtn') back ? back() : closeSheet();
   };
 }
 
 /* ---------- OpenRouter ---------- */
-async function callModel(messages, maxTokens) {
-  job.ctrl = new AbortController();
-  const timer = setTimeout(() => job.ctrl.abort(), 150000);
+async function callModel(messages, maxTokens, ctrl) {
+  if (!ctrl) ctrl = job.ctrl = new AbortController();
+  let late = false;
+  const timer = setTimeout(() => { late = true; ctrl.abort(); }, 150000);
   const body = { model: settings.model, messages, max_tokens: maxTokens, temperature: settings.temp, usage: { include: true } };
   if (settings.zdr) body.provider = { zdr: true };
   let res;
   try {
     res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
-      method: 'POST', signal: job.ctrl.signal,
+      method: 'POST', signal: ctrl.signal,
       headers: { 'Authorization': 'Bearer ' + getKey(), 'Content-Type': 'application/json', 'X-Title': 'Draft Desk' },
       body: JSON.stringify(body),
     });
   } catch (e) {
     clearTimeout(timer);
+    if (late) throw new Error('The model took too long. Try again, or pick a faster one.');
     if (e.name === 'AbortError') throw e;
     throw new Error('Could not reach OpenRouter. Check your signal and try again.');
   }
-  clearTimeout(timer);
   const j = await res.json().catch(() => ({}));
+  clearTimeout(timer);
+  if (late) throw new Error('The model took too long. Try again, or pick a faster one.');
+  if (ctrl.signal.aborted) throw new DOMException('Stopped', 'AbortError');
   if (!res.ok || j.error) {
     const m = (j.error && j.error.message) || res.statusText || 'Unknown error';
     if (res.status === 401) throw new Error('OpenRouter didn\'t accept the key. Check it in Settings.');
@@ -629,7 +731,7 @@ function renderSettings() {
     <div class="row"><button class="btn go grow" id="expBtn">Save backup</button><button class="btn grow" id="impBtn">Restore backup</button></div>
     <p class="hint">The backup has your books, not your key.</p>
   </div>
-  <p class="hint" style="text-align:center;margin-top:24px">Draft Desk v3 · no AI runs until you tap ✨</p>`;
+  <p class="hint" style="text-align:center;margin-top:24px">Draft Desk v4 · AI runs when you chat, and to update a chapter's summary when you leave it</p>`;
   $('#keySave').onclick = () => { const v = $('#keyIn').value.trim(); if (v) { localStorage.setItem(KKEY, v); toast('Key saved on this phone'); } renderSettings(); };
   const kd = $('#keyDel'); if (kd) kd.onclick = () => { if (confirm('Remove the key from this phone?')) { localStorage.removeItem(KKEY); renderSettings(); } };
   $('#zdrIn').onchange = e => { settings.zdr = e.target.checked; saveSettings(); };
@@ -637,7 +739,7 @@ function renderSettings() {
   $('#pickModel').onclick = pickModel;
   $('#testBtn').onclick = async () => {
     const m = $('#testMsg'); m.innerHTML = '<span class="row"><span class="spin"></span> Testing…</span>';
-    try { const r = await callModel([{ role: 'user', content: 'Reply with the single word: ready' }], 20); m.innerHTML = `<span style="color:var(--mint)">✓ Works. Model said "${esc(r.text.trim().slice(0, 40))}".</span><br>${esc(r.costNote)}`; }
+    try { const r = await callModel([{ role: 'user', content: 'Reply with the single word: ready' }], 500); m.innerHTML = `<span style="color:var(--mint)">✓ Works. Model said "${esc(r.text.trim().slice(0, 40))}".</span><br>${esc(r.costNote)}`; }
     catch (e) { m.innerHTML = `<span style="color:var(--pink)">${esc(e.message)}</span>`; }
   };
   $('#expBtn').onclick = exportBackup;
@@ -656,7 +758,7 @@ async function pickModel() {
     $('#mList').innerHTML = list.map(m => `<button class="model ${m.id === settings.model ? 'on' : ''}" data-id="${esc(m.id)}"><div class="n">${esc(m.name)}</div><div class="p">${esc(m.id)} · ${price(m.pricing?.prompt)} / ${price(m.pricing?.completion)} · ${Math.round((m.context_length || 0) / 1000)}k context</div></button>`).join('') || '<p class="hint">No matches.</p>';
   };
   draw(); $('#mSearch').oninput = draw;
-  $('#mList').onclick = e => { const b = e.target.closest('[data-id]'); if (!b) return; const m = modelList.find(x => x.id === b.dataset.id); settings.model = m.id; settings.modelName = m.name; saveSettings(); closeSheet(); renderSettings(); toast('Using ' + m.name); };
+  $('#mList').onclick = e => { const b = e.target.closest('[data-id]'); if (!b) return; const m = modelList.find(x => x.id === b.dataset.id); settings.model = m.id; settings.modelName = m.name; settings.price = m.pricing && m.pricing.prompt != null ? +m.pricing.prompt : null; saveSettings(); closeSheet(); renderSettings(); toast('Using ' + m.name); };
 }
 
 /* ---------- backup ---------- */
