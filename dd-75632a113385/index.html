@@ -722,10 +722,11 @@ $('#bookTalk').onclick = () => { chatSel = ''; cur.scope = { ch: 'book', bible: 
 function openChat(keepInput) {
   const b = cur.book; b.chat ||= [];
   const draft = keepInput ? ($('#chatIn') || {}).value || '' : '';
+  const last = b.chat[b.chat.length - 1], stuck = !sending && last && (last.role === 'user' || last.err || last.cut);
   let h = `<div id="chatLog">`;
   if (!getKey()) h += '<div class="pretend">Practice mode: canned answers until you add an OpenRouter key in Settings.</div>';
   if (!b.chat.length) h += `<p class="hint">Talk to me about anything: your writing, ideas, mistakes, or whether you're setting things up right. I always see your style rules, story bible and chapter summaries, plus whatever you pick under "Focus" below. When I suggest changes, you'll get a button to review them.</p>`;
-  h += b.chat.map((m, i) => bubble(m, i)).join('') + '</div>';
+  h += b.chat.map((m, i) => bubble(m, i)).join('') + (stuck ? '<button class="btn wide" id="chatRetry" style="margin:4px 0 10px">↻ Try again</button>' : '') + '</div>';
   h += `<div class="chatbar"><div class="row" style="margin-bottom:4px"><span class="hint" style="margin:0;font-weight:800">Focus</span><select class="in grow" id="scopeSel" style="padding:7px 10px"><option value="book">Whole book</option><option value="style">Style rules</option><option value="bible">Story bible</option>${b.chapters.map((c, i) => `<option value="${c.id}">Ch ${i + 1}: ${esc(c.title || 'Untitled')}</option>`).join('')}</select>${b.chat.length ? '<button class="mini" id="chatClear" style="font-size:12px">clear</button>' : ''}</div>
     <div class="hint" id="scopeNote" style="margin:0 0 6px;font-size:12px"></div>
     <div class="row" style="align-items:flex-end"><textarea autocomplete="off" class="in grow" id="chatIn" rows="1" style="min-height:44px;max-height:140px;resize:none" placeholder="Message…">${esc(draft)}</textarea><button class="btn pk" id="chatGo">Send</button></div></div>`;
@@ -738,6 +739,7 @@ function openChat(keepInput) {
   $('#shBody').onclick = e => {
     const t = e.target;
     if (t.id === 'chatGo') { const v = ci.value.trim(); if (v) sendChat(v); }
+    if (t.id === 'chatRetry') chatAgain();
     if (t.id === 'chatClear' && confirm('Clear this book\'s chat? The model forgets it too.')) { b.chat = []; save(); openChat(); }
     const ed = t.closest('[data-edits]'); if (ed) reviewEdits(+ed.dataset.edits);
     const bi = t.closest('[data-bible]'); if (bi) reviewBible(+bi.dataset.bible);
@@ -758,15 +760,22 @@ function bubble(m, i) {
 function md(t) { return esc(t).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(^|\n)[-*] /g, '$1• ').replace(/\n/g, '<br>'); }
 function grabJSON(s) { const m = s.match(/\{[\s\S]*\}/); if (!m) return null; try { return JSON.parse(m[0]); } catch (e) { try { return JSON.parse(m[0].replace(/,\s*([}\]])/g, '$1')); } catch (e2) { return null; } } }
 
-async function sendChat(q) {
+let sending = null;
+/* asks the last question again, in place of the failed or cut-off answer */
+function chatAgain() {
+  const c = cur.book.chat; while (c.length && c[c.length - 1].role !== 'user') c.pop();
+  const m = c.pop(); if (m) sendChat(m.content, true);
+}
+async function sendChat(q, again) {
   const b = cur.book, c = scopeCh(), scope = cur.scope;
+  const me = sending = {};
   b.chat.push({ role: 'user', content: q }); save();
-  openChat();
+  openChat(again);
   $('#chatLog').insertAdjacentHTML('beforeend', '<div class="row" style="margin:10px 0"><span class="spin"></span><span class="hint" id="thinkMsg" style="margin:0">Thinking…</span></div>');
   const status = t => { const el = $('#thinkMsg'); if (el) el.textContent = t; };
   $('#chatLog').scrollTop = 1e9; $('#chatGo').disabled = true;
   try {
-    let text, info = '';
+    let text, info = '', cut = false;
     if (!getKey()) {
       await sleep(800);
       const pe = c ? practiceEdits(chatSel || c.text, 'polish') : [];
@@ -779,8 +788,8 @@ async function sendChat(q) {
       status(pulled.length ? 'Reading ' + (pulled.length > 3 ? 'the book' : pulled.map(p => p.title || 'a chapter').join(', ')) + '…' : 'Thinking…');
       const ents = pickBible().map(e => e.name);
       const hist = b.chat.filter(m => !m.err).slice(-16).map(m => ({ role: m.role, content: m.content }));
-      const r = await callModel([{ role: 'system', content: SYS_CHAT + chatContext() }, ...hist], 6000);
-      text = r.text; const read = c ? [c] : pulled;
+      const r = await callModel([{ role: 'system', content: SYS_CHAT + chatContext() }, ...hist], again ? 20000 : 10000);
+      text = r.text; cut = r.cut; const read = c ? [c] : pulled;
       info = [read.length ? 'Read: ' + (read.length > 3 ? 'whole book' : read.map(p => p.title || 'Untitled').join(', ')) : '', ents.length ? 'Bible: ' + ents.slice(0, 6).join(', ') + (ents.length > 6 ? ` +${ents.length - 6}` : '') : '', r.costNote].filter(Boolean).join(' · ');
     }
     const m = { role: 'assistant', content: text, info };
@@ -797,12 +806,13 @@ async function sendChat(q) {
     }
     if (e2) { const j = grabJSON(e2); if (j && Array.isArray(j.entries)) m.bible = j.entries.filter(x => x && x.name).map(x => ({ name: String(x.name), aliases: String(x.aliases || ''), kind: KINDS.includes(x.kind) ? x.kind : 'Other', notes: String(x.notes || '') })); }
     if (e3) { const j = grabJSON(e3); if (j && typeof j.style === 'string') m.style = j.style; }
+    if (cut) { m.cut = true; shown = shown.replace(/```(edits|bible|style)[\s\S]*$/, '').trim() + '\n\n⚠️ This answer got cut off before the end.'; }
     if (shown !== text) m.shown = shown.trim() || 'Here\'s what I suggest.';
     b.chat.push(m); save();
   } catch (e) {
     if (e.name === 'AbortError') { save(); return; }
     b.chat.push({ role: 'assistant', content: '⚠️ ' + e.message, err: true }); save();
-  }
+  } finally { if (sending === me) sending = null; }
   if ($('#sheet').classList.contains('on')) openChat(true);
 }
 function reviewEdits(i) {
@@ -967,11 +977,14 @@ $('#enhAgain').onclick = () => runEnhance(enh.ch, enh.at, enh.orig, enh.now, tru
 $('#enhBack').onclick = () => { const x = enh; enh = null; enhDock(); toast(swapText(x.ch, x.now, x.orig, x.at) < 0 ? 'That text changed. Use Undo instead.' : 'Yours is back'); };
 
 /* ---------- OpenRouter ---------- */
+/* Models like GLM 5.3 think before they write, can't be told not to, and think as hard as they can unless asked for less.
+   OpenRouter counts that thinking against max_tokens, so every request asks for light thinking and gets extra room for it. */
+const THINK_ROOM = 10000;
 async function callModel(messages, maxTokens, ctrl, temp = settings.temp) {
   if (!ctrl) ctrl = job.ctrl = new AbortController();
   let late = false;
-  const timer = setTimeout(() => { late = true; ctrl.abort(); }, 150000);
-  const body = { model: settings.model, messages, max_tokens: maxTokens, temperature: temp, usage: { include: true } };
+  const timer = setTimeout(() => { late = true; ctrl.abort(); }, 240000);
+  const body = { model: settings.model, messages, max_tokens: Math.min(maxTokens + THINK_ROOM, settings.maxOut || 1e9), reasoning: { effort: 'low' }, temperature: temp, usage: { include: true } };
   if (settings.zdr) body.provider = { zdr: true };
   let res;
   try {
@@ -997,11 +1010,16 @@ async function callModel(messages, maxTokens, ctrl, temp = settings.temp) {
     if (settings.zdr && /zdr|data retention|no endpoints|no allowed providers/i.test(m)) throw new Error('No zero-retention provider serves this model. Pick another model, or switch off "Zero data retention" in Settings. (' + m + ')');
     throw new Error('OpenRouter: ' + m);
   }
-  const text = j.choices?.[0]?.message?.content || '';
-  if (!text.trim()) throw new Error('The model sent back nothing. Try again or pick another model.');
-  const u = j.usage || {};
+  const ch = j.choices?.[0] || {}, text = ch.message?.content || '', u = j.usage || {};
+  if (!text.trim()) {
+    const spent = u.cost != null ? ` It cost $${(+u.cost).toFixed(4)}.` : '', out = (u.completion_tokens || 0).toLocaleString();
+    if (ch.error) throw new Error('The model stopped partway: ' + (ch.error.message || 'no reason given') + '.' + spent);
+    if (ch.finish_reason === 'length') throw new Error(`The model used all its room (${out} tokens) thinking and ran out before it wrote an answer.${spent}`);
+    if (ch.finish_reason === 'content_filter' || ch.message?.refusal) throw new Error('The company running the model blocked this one.' + (ch.message?.refusal ? ' It said: ' + ch.message.refusal : '') + spent);
+    throw new Error(`The model finished without writing anything (reason given: ${ch.finish_reason || 'none'}, ${out} tokens used).${spent}`);
+  }
   const costNote = `${j.model || settings.model} · ${(u.prompt_tokens || 0).toLocaleString()} in / ${(u.completion_tokens || 0).toLocaleString()} out tokens` + (u.cost != null ? ` · $${(+u.cost).toFixed(4)}` : '');
-  return { text, costNote, cut: j.choices[0].finish_reason === 'length' };
+  return { text, costNote, cut: ch.finish_reason === 'length' };
 }
 
 /* ---------- practice mode (no AI, simple rules) ---------- */
@@ -1059,7 +1077,7 @@ function renderSettings() {
     <div class="row"><button class="btn go grow" id="expBtn">Save backup</button><button class="btn grow" id="impBtn">Restore backup</button></div>
     <p class="hint">The backup has your books, not your key.</p>
   </div>
-  <p class="hint" style="text-align:center;margin-top:24px">Draft Desk v10 · AI runs when you chat or tap Enhance, and to update summaries and spot story bible finds when you leave a chapter</p>`;
+  <p class="hint" style="text-align:center;margin-top:24px">Draft Desk v11 · AI runs when you chat or tap Enhance, and to update summaries and spot story bible finds when you leave a chapter</p>`;
   $('#keySave').onclick = () => { const v = $('#keyIn').value.trim(); if (v) { localStorage.setItem(KKEY, v); toast('Key saved on this phone'); } renderSettings(); };
   const kd = $('#keyDel'); if (kd) kd.onclick = () => { if (confirm('Remove the key from this phone?')) { localStorage.removeItem(KKEY); renderSettings(); } };
   $('#zdrIn').onchange = e => { settings.zdr = e.target.checked; saveSettings(); };
@@ -1086,7 +1104,7 @@ async function pickModel() {
     $('#mList').innerHTML = list.map(m => `<button class="model ${m.id === settings.model ? 'on' : ''}" data-id="${esc(m.id)}"><div class="n">${esc(m.name)}</div><div class="p">${esc(m.id)} · ${price(m.pricing?.prompt)} / ${price(m.pricing?.completion)} · ${Math.round((m.context_length || 0) / 1000)}k context</div></button>`).join('') || '<p class="hint">No matches.</p>';
   };
   draw(); $('#mSearch').oninput = draw;
-  $('#mList').onclick = e => { const b = e.target.closest('[data-id]'); if (!b) return; const m = modelList.find(x => x.id === b.dataset.id); settings.model = m.id; settings.modelName = m.name; settings.price = m.pricing && m.pricing.prompt != null ? +m.pricing.prompt : null; saveSettings(); closeSheet(); renderSettings(); toast('Using ' + m.name); };
+  $('#mList').onclick = e => { const b = e.target.closest('[data-id]'); if (!b) return; const m = modelList.find(x => x.id === b.dataset.id); settings.model = m.id; settings.modelName = m.name; settings.maxOut = (m.top_provider && m.top_provider.max_completion_tokens) || null; settings.price = m.pricing && m.pricing.prompt != null ? +m.pricing.prompt : null; saveSettings(); closeSheet(); renderSettings(); toast('Using ' + m.name); };
 }
 
 /* ---------- a copy to share with Claude: explicit blocks blacked out, the book itself never changed ----------
