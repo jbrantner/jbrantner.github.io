@@ -494,7 +494,7 @@ const sceneEnd = i => { let j = i; while (items[j + 1] && !isScene(items[j + 1])
 function choose(i, whole) {
   if (enh && enh.ctrl) return; if (enh) endEnhance();
   if (document.activeElement && blocksEl.contains(document.activeElement)) document.activeElement.blur();
-  const a = i, z = whole ? sceneEnd(i) : i;
+  partSel = ''; const a = i, z = whole ? sceneEnd(i) : i;
   if (!pick) pick = [a, z];
   else if (pick[0] === a && pick[1] === z) pick = null;
   else if (a >= pick[0] && z <= pick[1]) pick = z === pick[1] && a > pick[0] ? [pick[0], a - 1] : a === pick[0] ? [z + 1, pick[1]] : [a, z];
@@ -634,14 +634,14 @@ const SYS_BASE = `You are a skilled fiction editor working privately for the aut
 const SYS_CHAT = SYS_BASE + `
 You are also the author's writing partner and coach inside their phone app, Draft Desk. Talk naturally, like a warm, honest editor friend in a text chat. Answer whatever they ask: feedback, fixing mistakes and formatting, expanding scenes, brainstorming, plot and character questions, or whether they're setting up their notes right. Be specific, explain the why briefly so they learn, and ask a question when it helps them go deeper. They read on a phone: keep replies short (under about 200 words) unless they ask for more; short paragraphs or "- " bullets, no headings.
 
-How the app works (so you can guide them): a book has chapters; each chapter has a short summary that acts as your memory of it; the Story bible holds entries (name, other names, kind: Character, Place, Thing, Group, Lore or Other, and notes); Style rules are sent with every message. In chapter text, a line "*** Name" starts a scene the author named and a bare "***" is a scene break; keep those lines as they are. Chapter summaries are written automatically, scene by scene, and are your memory of the book. You always see the style rules, the whole bible and all chapter summaries. The author picks a focus for the chat: the whole book (you also get the full text of the chapters most relevant to their message), one chapter (its full text, plus any passage they selected), the style rules, or the story bible. Stick to that focus unless they ask about something else.
+How the app works (so you can guide them): a book has chapters; each chapter has a short summary that acts as your memory of it; the Story bible holds entries (name, other names, kind: Character, Place, Thing, Group, Lore or Other, and notes); Style rules are sent with every message. In chapter text, a line "*** Name" starts a scene the author named and a bare "***" is a scene break; keep those lines as they are. Chapter summaries are written automatically, scene by scene, and are your memory of the book. You always see the style rules, the whole bible and all chapter summaries. The author picks a focus for the chat: the whole book (you also get the full text of the chapters most relevant to their message), one chapter (its full text), just a passage they selected (that text plus a little around it), the style rules, or the story bible. Stick to that focus unless they ask about something else.
 
 You can propose changes the app shows as buttons for the author to review and accept. Add these fenced blocks at the very END of a reply, only when you are actually proposing changes:
 1. Changes to the open chapter's text:
 \`\`\`edits
 {"edits":[{"find":"exact text copied from the chapter","replace":"new text","why":"a few words"}]}
 \`\`\`
-Each "find" must be copied character for character from chapter text you were given in full. When you can see more than one chapter in full, add "chapter": its number to each edit. To add new material, use the sentence it should follow as "find" and that sentence plus the new text as "replace". Use \\n\\n for paragraph breaks. Prefer several small edits over one huge one.
+Each "find" must be copied character for character from chapter text you were given in full, or from inside the selected passage when that is the focus. When you can see more than one chapter in full, add "chapter": its number to each edit. To add new material, use the sentence it should follow as "find" and that sentence plus the new text as "replace". Use \\n\\n for paragraph breaks. Prefer several small edits over one huge one.
 2. New or updated story bible entries (give the COMPLETE notes, keeping every fact already there):
 \`\`\`bible
 {"entries":[{"name":"the entry's name","aliases":"","kind":"Character","notes":"Looks: …\\nVoice: …"}]}
@@ -658,9 +658,26 @@ Never invent facts about their world and put them in the bible unless they asked
    showing models lose track of novels past about 64k tokens: send a little, chosen well.
    - always: style rules, chapter summaries, bible entries that matter here (named nearby, or pinned)
    - one chapter: its full text plus the end of the chapter before it
+   - selected blocks: just those, plus a little text on either side
    - whole book: everything if the book is short, otherwise summaries plus the few chapters this message needs */
-let chatSel = '', pulled = [], lastQ = '';
-const scopeCh = () => cur.book.chapters.find(c => c.id === cur.scope) || null;
+let sel = null, pulled = [], lastQ = ''; // sel = what the author chose before tapping Chat
+const scopeCh = () => cur.book.chapters.find(c => c.id === (cur.scope === 'sel' && sel ? sel.ch : cur.scope)) || null;
+/* A selection is remembered by the text on either side of it, so it still fits after its own words are edited or undone */
+const markSpan = (t, s, e) => ({ pre: s, post: t.length - e, a: t.slice(Math.max(0, s - 60), s), z: t.slice(e, e + 60) });
+function nearest(t, n, at) { let best = -1; for (let i = t.indexOf(n); i >= 0; i = t.indexOf(n, i + 1)) if (best < 0 || Math.abs(i - at) < Math.abs(best - at)) best = i; return best; }
+function findSpan(t, m) {
+  let s = 0, e = t.length;
+  if (m.a) { s = nearest(t, m.a, m.pre - m.a.length); if (s < 0) return null; s += m.a.length; }
+  if (m.z) { e = nearest(t, m.z, t.length - m.post); if (e < 0) return null; }
+  return e > s ? [s, e] : null;
+}
+/* the chosen text as it reads right now, or null when it's gone */
+function selNow() {
+  const c = sel && cur.book.chapters.find(c => c.id === sel.ch), r = c && findSpan(c.text, sel); if (!r) return null;
+  const text = c.text.slice(...r), n = toItems(text).filter(x => !isScene(x)).length; if (!text.trim() || !n) return null;
+  return { text, before: c.text.slice(Math.max(0, r[0] - 1500), r[0]), after: c.text.slice(r[1], r[1] + 800), what: sel.words ? 'selected words' : n === 1 ? 'selected block' : n + ' selected blocks' };
+}
+const focusSel = () => cur.scope === 'sel' ? selNow() : null;
 const tok = n => Math.round(n / 3.6);
 const SMALL_BOOK = 20000, PULL_CHARS = 140000, BIBLE_ALL = 12000;
 const bookToks = () => tok(cur.book.chapters.reduce((n, c) => n + c.text.length + 60, 0));
@@ -672,24 +689,28 @@ function mentions(text, names) {
 function pickBible() {
   const b = cur.book, size = b.bible.reduce((n, e) => n + e.notes.length + 40, 0);
   if (cur.scope === 'bible' || size <= BIBLE_ALL) return b.bible;
-  const c = scopeCh();
-  const near = [lastQ, chatSel, (b.chat || []).slice(-4).map(m => m.content).join('\n'), c ? c.text : '', ...pulled.map(p => p.text)].join('\n');
+  const c = scopeCh(), f = focusSel();
+  const near = [lastQ, (b.chat || []).slice(-4).map(m => m.content).join('\n'), f ? f.before + f.text + f.after : c ? c.text : '', ...pulled.map(p => p.text)].join('\n');
   return b.bible.filter(e => e.always || mentions(near, [e.name, ...(e.aliases || '').split(',')]));
 }
 function chatContext() {
-  const b = cur.book, c = scopeCh();
+  const b = cur.book, c = scopeCh(), f = focusSel();
   let x = '\n\n# The author\'s book: ' + b.title + '\n\n## Style rules\n' + (b.style.trim() || '(none yet)') + '\n\n';
   const ents = pickBible(), rest = b.bible.filter(e => !ents.includes(e));
   x += `## Story bible\n` + (ents.map(e => `- ${e.name}${e.aliases ? ' (also: ' + e.aliases + ')' : ''} [${e.kind}]: ${e.notes.trim()}`).join('\n') || '(nothing relevant)') + '\n';
   if (rest.length) x += `Entries that exist but aren't shown (don't rewrite these without seeing them; ask the author to mention them by name): ${rest.map(e => e.name).join(', ')}\n`;
   const at = c ? b.chapters.indexOf(c) : -1;
-  x += `\n## Chapter summaries, in story order\n` + (b.chapters.map((p, i) => `### ${i + 1}. ${p.title || 'Untitled'}${at >= 0 && i > at ? ' (happens LATER than the focus chapter; never leak it into earlier scenes)' : ''}\n${p === c || pulled.includes(p) ? '(full text below)' : sumText(p)}`).join('\n') || '(no chapters yet)') + '\n\n';
+  x += `\n## Chapter summaries, in story order\n` + (b.chapters.map((p, i) => `### ${i + 1}. ${p.title || 'Untitled'}${at >= 0 && i > at ? ' (happens LATER than the focus chapter; never leak it into earlier scenes)' : ''}\n${(p === c && !f) || pulled.includes(p) ? '(full text below)' : sumText(p)}`).join('\n') || '(no chapters yet)') + '\n\n';
   const full = p => `### Chapter ${b.chapters.indexOf(p) + 1}: ${p.title || 'Untitled'} (full text)\n"""${p.text.length > PULL_CHARS ? '…(start cut)\n' + p.text.slice(-PULL_CHARS) : p.text}"""`;
-  if (c) {
+  if (f) {
+    x += `## FOCUS: only the passage the author selected, in chapter ${at + 1}: ${c.title || 'Untitled'}\n`;
+    if (f.before.trim()) x += `Text just before it (context only, don't edit or review):\n"""${f.before}"""\n\n`;
+    if (f.after.trim()) x += `Text just after it (context only, don't edit or review):\n"""${f.after}"""\n\n`;
+    x += `THE SELECTED PASSAGE:\n"""${f.text}"""\n\n"This", "it", "here" and any general request for feedback or fixes mean the selected passage. Talk about that passage only, and copy every "find" from inside it.\n`;
+  } else if (c) {
     const prev = b.chapters[at - 1];
     if (prev && prev.text.trim()) x += `## How the previous chapter ends (for continuity only, don't edit)\n"""${prev.text.slice(-5000)}"""\n\n`;
     x += `## FOCUS: this one chapter\n${full(c)}\n`;
-    if (chatSel) x += `\n## Passage the author has selected\n"""${chatSel}"""\n`;
   } else if (cur.scope === 'book') {
     x += pulled.length ? `## FOCUS: the whole book. Full text of the chapters you need for this message:\n${pulled.map(full).join('\n\n')}\n` : `## FOCUS: the whole book, from the summaries above. If they ask about exact wording you can't see, say so and suggest setting the focus to that chapter. Don't propose text edits.\n`;
   } else x += `## FOCUS: the ${cur.scope === 'style' ? 'style rules. Help the author word and organise them so an editor (you) can follow them' : 'story bible. Help the author fill it in, organise it and keep it consistent'}. No chapter text is attached, so don't propose text edits.\n`;
@@ -699,7 +720,7 @@ function scopeNote() {
   const b = cur.book, small = bookToks() <= SMALL_BOOK;
   pulled = cur.scope === 'book' && small ? b.chapters.filter(c => c.text.trim()) : [];
   const t = tok(SYS_CHAT.length + chatContext().length + (b.chat || []).filter(m => !m.err).slice(-16).reduce((n, m) => n + m.content.length, 0));
-  const what = scopeCh() ? `Reads this chapter in full${chatSel ? ', your selected passage' : ''}, and summaries of the rest` : cur.scope === 'book' ? (small ? 'Reads the whole book' : 'Reads every summary, then opens the chapters it needs') : cur.scope === 'style' ? 'Focused on your style rules' : 'Focused on your story bible';
+  const f = focusSel(), what = f ? `Only the ${f.what}, with a little text around ${f.what === 'selected block' ? 'it' : 'them'} for context` : scopeCh() ? 'Reads this chapter in full, and summaries of the rest' : cur.scope === 'book' ? (small ? 'Reads the whole book' : 'Reads every summary, then opens the chapters it needs') : cur.scope === 'style' ? 'Focused on your style rules' : 'Focused on your story bible';
   return `${what} · about ${t >= 1000 ? Math.round(t / 1000) + 'k' : t} tokens${cur.scope === 'book' && !small ? ' plus those chapters' : ''}${settings.price != null ? `, $${(t * settings.price).toFixed(4)}` : ''}`;
 }
 
@@ -808,26 +829,29 @@ function reviewPending() {
 }
 
 $('#talkBtn').addEventListener('pointerdown', e => e.preventDefault()); // keeps a highlighted phrase alive
-$('#talkBtn').onclick = () => { const r = pick && spanOf(...pick); chatSel = r ? cur.ch.text.slice(...r) : partSel; cur.scope = cur.ch.id; if (document.activeElement) document.activeElement.blur(); openChat(); };
-$('#bookTalk').onclick = () => { chatSel = ''; cur.scope = { ch: 'book', bible: 'bible', style: 'style' }[cur.tab] || 'book'; openChat(); };
+$('#talkBtn').onclick = () => { const t = cur.ch.text; let r = pick && spanOf(...pick), words = false;
+  if (!r && partSel && here) { const k = items.indexOf(here), own = k >= 0 && spanOf(k, k), at = own ? own[0] + here.ta.selectionStart : -1; if (at >= 0 && t.startsWith(partSel, at)) { r = [at, at + partSel.length]; words = true; } }
+  sel = r ? { ch: cur.ch.id, words, ...markSpan(t, ...r) } : null; cur.scope = selNow() ? 'sel' : cur.ch.id;
+  if (document.activeElement) document.activeElement.blur(); openChat(); };
+$('#bookTalk').onclick = () => { sel = null; cur.scope = { ch: 'book', bible: 'bible', style: 'style' }[cur.tab] || 'book'; openChat(); };
 
 const drafts = {}; // an unsent message survives closing the chat
 function openChat() {
   const b = cur.book; b.chat ||= [];
-  const draft = drafts[b.id] || '';
+  const draft = drafts[b.id] || '', f = selNow(); if (!f && cur.scope === 'sel') cur.scope = sel ? sel.ch : 'book';
   const last = b.chat[b.chat.length - 1], stuck = !sending && last && (last.role === 'user' || last.err || last.cut);
   let h = `<div id="chatLog">`;
   if (!getKey()) h += '<div class="pretend">Practice mode: canned answers until you add an OpenRouter key in Settings.</div>';
   if (!b.chat.length) h += `<p class="hint">Ask about your writing, ideas or mistakes. I can see your style rules, story bible and chapter summaries, plus whatever you pick under Focus. You review every change I suggest.</p>`;
   h += b.chat.map((m, i) => bubble(m, i)).join('') + (stuck ? '<button class="btn wide" id="chatRetry" style="margin:4px 0 10px">↻ Try again</button>' : '') + '</div>';
-  h += `<div class="chatbar"><div class="row" id="scopeRow" style="margin-bottom:4px"><span class="hint" style="margin:0;font-weight:800">Focus</span><select class="in grow" id="scopeSel" style="padding:7px 10px"><option value="book">Whole book</option><option value="style">Style rules</option><option value="bible">Story bible</option>${b.chapters.map((c, i) => `<option value="${c.id}">Ch ${i + 1}: ${esc(c.title || 'Untitled')}</option>`).join('')}</select>${b.chat.length ? '<button class="mini" id="chatClear" style="font-size:12px">clear</button>' : ''}</div>
+  h += `<div class="chatbar"><div class="row" id="scopeRow" style="margin-bottom:4px"><span class="hint" style="margin:0;font-weight:800">Focus</span><select class="in grow" id="scopeSel" style="padding:7px 10px">${f ? `<option value="sel">Just the ${f.what}</option>` : ''}<option value="book">Whole book</option><option value="style">Style rules</option><option value="bible">Story bible</option>${b.chapters.map((c, i) => `<option value="${c.id}">Ch ${i + 1}: ${esc(c.title || 'Untitled')}</option>`).join('')}</select>${b.chat.length ? '<button class="mini" id="chatClear" style="font-size:12px">clear</button>' : ''}</div>
     <div class="hint" id="scopeNote" style="margin:0 0 6px;font-size:12px"></div>
     <div class="row" style="align-items:flex-end"><textarea autocomplete="off" class="in grow" id="chatIn" rows="1" style="min-height:44px;max-height:140px;resize:none" placeholder="Message…">${esc(draft)}</textarea><button class="btn pk" id="chatGo">Send</button></div></div>`;
   openSheet('Chat', h); $('#sheet').classList.add('chat');
   const log = $('#chatLog'); log.scrollTop = log.scrollHeight;
   const ss = $('#scopeSel'); ss.value = cur.scope; if (ss.value !== cur.scope) { cur.scope = 'book'; ss.value = 'book'; }
   $('#scopeNote').textContent = scopeNote();
-  ss.onchange = () => { cur.scope = ss.value; chatSel = ''; $('#scopeNote').textContent = scopeNote(); };
+  ss.onchange = () => { cur.scope = ss.value; $('#scopeNote').textContent = scopeNote(); };
   const ci = $('#chatIn'); const grow = () => { ci.style.height = 'auto'; ci.style.height = Math.min(140, ci.scrollHeight + 2) + 'px'; }; ci.oninput = () => { drafts[b.id] = ci.value; grow(); }; grow();
   $('#shBody').onclick = e => {
     const t = e.target;
@@ -860,7 +884,7 @@ function chatAgain() {
   const m = c.pop(); if (m) sendChat(m.content, true);
 }
 async function sendChat(q, again) {
-  const b = cur.book, c = scopeCh(), scope = cur.scope;
+  const b = cur.book, c = scopeCh(), scope = cur.scope, f = focusSel(), mark = f && { a: sel.a, z: sel.z, pre: sel.pre, post: sel.post };
   const me = sending = {};
   b.chat.push({ role: 'user', content: q }); save();
   openChat();
@@ -871,7 +895,7 @@ async function sendChat(q, again) {
     let text, info = '', cut = false;
     if (!getKey()) {
       await sleep(800);
-      const pe = c ? practiceEdits(chatSel || c.text, 'polish') : [];
+      const pe = c ? practiceEdits(f ? f.text : c.text, 'polish') : [];
       text = 'Practice mode here! Once you add an OpenRouter key I\'ll actually read your book and answer properly.' + (pe.length ? ' Here are some pretend fixes so you can see how edits work.\n```edits\n' + JSON.stringify({ edits: pe }) + '\n```' : '');
     } else {
       if (!settings.model) throw new Error('Pick a model in Settings first.');
@@ -883,14 +907,18 @@ async function sendChat(q, again) {
       const hist = b.chat.filter(m => !m.err).slice(-16).map(m => ({ role: m.role, content: m.content }));
       const r = await callModel([{ role: 'system', content: SYS_CHAT + chatContext() }, ...hist], again ? 20000 : 10000);
       text = r.text; cut = r.cut; const read = c ? [c] : pulled;
-      info = [read.length ? 'Read: ' + (read.length > 3 ? 'whole book' : read.map(p => p.title || 'Untitled').join(', ')) : '', ents.length ? 'Bible: ' + ents.slice(0, 6).join(', ') + (ents.length > 6 ? ` +${ents.length - 6}` : '') : '', r.costNote].filter(Boolean).join(' · ');
+      info = [f ? 'Read: ' + f.what : read.length ? 'Read: ' + (read.length > 3 ? 'whole book' : read.map(p => p.title || 'Untitled').join(', ')) : '', ents.length ? 'Bible: ' + ents.slice(0, 6).join(', ') + (ents.length > 6 ? ` +${ents.length - 6}` : '') : '', r.costNote].filter(Boolean).join(' · ');
     }
     const m = { role: 'assistant', content: text, info };
     let shown = text;
     const blk = name => { const re = new RegExp('```' + name + '\\s*([\\s\\S]*?)```'); const x = shown.match(re); if (!x) return null; shown = shown.replace(x[0], ''); return x[1]; };
     const e1 = blk('edits'), e2 = blk('bible'), e3 = blk('style');
     const pool = c ? [c] : scope === 'book' ? pulled : [];
-    if (e1 && pool.length) {
+    if (e1 && f) { // edits stay inside the selection
+      const all = parseEdits(e1, f.text).edits, ok = all.filter(x => f.text.includes(x.find)), out = all.length - ok.length;
+      m.edits = ok.map(x => ({ find: x.find, replace: x.replace, why: x.why, chId: c.id })); m.span = mark;
+      if (out) shown = shown.trim() + `\n\nLeft out ${out} edit${out === 1 ? '' : 's'} that didn't match your ${f.what}.`;
+    } else if (e1 && pool.length) {
       m.edits = parseEdits(e1, pool.map(p => p.text).join('\n\n')).edits.map(x => {
         let ch = c || b.chapters[(+x.chapter || 0) - 1];
         if (!ch || !ch.text.includes(x.find)) ch = pool.find(p => p.text.includes(x.find)) || pool.find(p => fuzzyFind(p.text, x.find)) || ch || pool[0];
@@ -910,7 +938,7 @@ async function sendChat(q, again) {
 }
 function reviewEdits(i) {
   const m = cur.book.chat[i]; job.s = 0; job.e = 1e9;
-  const edits = m.edits.map(x => { const y = { ...x, chId: x.chId || m.chId, done: false }; const ch = cur.book.chapters.find(c => c.id === y.chId); const t = ch ? ch.text : ''; if (!t.includes(y.find)) { const f = fuzzyFind(t, y.find); if (f) y.find = f; else y.lost = true; } return y; });
+  const edits = m.edits.map(x => { const y = { ...x, chId: x.chId || m.chId, span: m.span, done: false }; const ch = cur.book.chapters.find(c => c.id === y.chId); const t = ch ? ch.text : ''; if (!t.includes(y.find)) { const f = fuzzyFind(t, y.find); if (f) y.find = f; else y.lost = true; } return y; });
   $('#sheet').classList.remove('chat');
   showEdits(edits, '', '', () => openChat());
 }
@@ -987,14 +1015,18 @@ function showEdits(edits, note, info, back) {
   if (info) h += `<p class="hint" style="font-size:12px">${esc(info)}</p>`;
   B.innerHTML = h; B.scrollTop = 0;
   const mark = (i, txt, col) => { const el = $('#sug' + i); el.classList.add('done'); const s = el.querySelector('.state'); s.textContent = txt; s.style.color = col; };
-  let touched = new Set(); const redraw = () => { if ($('#ed').classList.contains('on')) reblock(); };
+  let touched = new Set(); const redraw = () => {
+    if (!$('#ed').classList.contains('on')) return; reblock();
+    if (cur.scope === 'sel' && sel && !sel.words && sel.ch === cur.ch.id && !enh) { const r = findSpan(cur.ch.text, sel); if (r) { pick = pickSpan(...r); paint(); } } // the blocks stay chosen
+  };
   const accept = i => {
     const ed = edits[i]; if (ed.done) return true;
     const ch = cur.book.chapters.find(c => c.id === ed.chId) || cur.ch;
     if (!ch) { mark(i, 'That chapter is gone, skipped', 'var(--sun)'); ed.done = true; return false; }
     const t = ch.text;
-    let at = t.indexOf(ed.find, Math.max(0, job.s - 200));
-    if (at < 0) at = t.indexOf(ed.find);
+    let at;
+    if (ed.span) { const r = findSpan(t, ed.span), k = r ? t.slice(...r).indexOf(ed.find) : -1; at = k < 0 ? -1 : r[0] + k; } // never a lookalike elsewhere in the chapter
+    else { at = t.indexOf(ed.find, Math.max(0, job.s - 200)); if (at < 0) at = t.indexOf(ed.find); }
     if (at < 0) { mark(i, 'Couldn\'t find that text any more, skipped', 'var(--sun)'); ed.done = true; return false; }
     if (!touched.has(ch)) { pushUndoFor(ch); touched.add(ch); }
     ch.text = t.slice(0, at) + ed.replace + t.slice(at + ed.find.length);
@@ -1180,7 +1212,7 @@ function renderSettings() {
     <div class="row"><button class="btn go grow" id="expBtn">Save backup</button><button class="btn grow" id="impBtn">Restore backup</button></div>
     <p class="hint">The backup has your books, not your key.</p>
   </div>
-  <p class="hint" style="text-align:center;margin-top:24px">Draft Desk v15 · AI runs when you chat or tap Enhance, and to update summaries and spot story bible finds when you leave a chapter</p>`;
+  <p class="hint" style="text-align:center;margin-top:24px">Draft Desk v16 · AI runs when you chat or tap Enhance, and to update summaries and spot story bible finds when you leave a chapter</p>`;
   $('#keySave').onclick = () => { const v = $('#keyIn').value.trim(); if (v) { localStorage.setItem(KKEY, v); toast('Key saved on this phone'); } renderSettings(); };
   const kd = $('#keyDel'); if (kd) kd.onclick = () => { if (confirm('Remove the key from this phone?')) { localStorage.removeItem(KKEY); renderSettings(); } };
   $('#zdrIn').onchange = e => { settings.zdr = e.target.checked; saveSettings(); };
