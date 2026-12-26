@@ -105,6 +105,8 @@ textarea.in{min-height:90px;resize:vertical}
 .bub{margin:8px 0;padding:9px 12px;border:1px solid var(--line)}
 .bub.me{margin-left:40px;background:#ff6fae1c;border-color:#6b2f4a;border-radius:16px 16px 4px 16px;white-space:pre-wrap}
 .bub.ai{margin-right:24px;background:var(--bg);border-radius:16px 16px 16px 4px}
+.tabs button{position:relative}
+.count{position:absolute;top:-7px;right:-3px;background:var(--pink);color:#2a0d1b;border-radius:99px;padding:1px 7px;font-size:12px}
 .mini{background:none;border:0;color:var(--dim);font-weight:800;padding:6px 8px;font-size:18px}
 </style>
 </head><body>
@@ -236,6 +238,7 @@ function renderBook() {
   const b = cur.book; if (!b) return show('lib');
   $('#bookTitle').textContent = b.title;
   document.querySelectorAll('[data-tab]').forEach(t => t.classList.toggle('on', t.dataset.tab === cur.tab));
+  const nPend = (b.pending || []).length; $('[data-tab=bible]').innerHTML = 'Story bible' + (nPend ? ` <span class="count">${nPend}</span>` : '');
   const B = $('#bookBody'); let h = '';
   if (cur.tab === 'ch') {
     if (!b.chapters.length) h += `<p class="hint">No chapters yet.</p>`;
@@ -246,6 +249,7 @@ function renderBook() {
     h += `<p class="hint" style="margin-top:14px">Chapters summarize themselves after you leave them (once you've added a key). The summaries are the AI's memory of the book. Edit one from the chapter's ⋯ menu and it stays yours.</p>`;
   } else if (cur.tab === 'bible') {
     h += `<p class="hint">Characters, places and anything else the AI should know. A small bible is always sent. Once it gets big, only pinned entries and ones named in the chat or chapter go along, so add nicknames.</p>`;
+    if (nPend) h += `<button class="btn go wide" id="pendBtn" style="margin-bottom:12px">Review ${nPend} new find${nPend === 1 ? '' : 's'} from your chapters</button>`;
     for (const k of KINDS) {
       const list = b.bible.filter(e => e.kind === k); if (!list.length) continue;
       h += `<div class="sec">${k}s</div>`;
@@ -267,6 +271,7 @@ function renderBook() {
     if (t.id === 'newCh') { const c = { id: uid(), title: 'Chapter ' + (b.chapters.length + 1), text: '', summary: '', updated: Date.now() }; b.chapters.push(c); save(); openChapter(c); }
     const be = t.closest('[data-be]'); if (be) editEntry(b.bible.find(x => x.id === be.dataset.be));
     if (t.id === 'newBe') editEntry(null);
+    if (t.id === 'pendBtn') reviewPending();
   };
 }
 function editEntry(e) {
@@ -301,14 +306,14 @@ function updateWC() {
   const sel = e > s ? page.value.slice(s, e) : '';
   $('#wc').textContent = sel ? `${words(sel)} of ${words(page.value).toLocaleString()} words selected` : `${words(page.value).toLocaleString()} words`;
 }
-page.addEventListener('input', () => { cur.ch.dirty = (cur.ch.dirty || 0) + Math.max(1, Math.abs(page.value.length - cur.ch.text.length)); cur.ch.text = page.value; cur.ch.updated = Date.now(); save(); updateWC(); });
+page.addEventListener('input', () => { touch(cur.ch, Math.max(1, Math.abs(page.value.length - cur.ch.text.length))); cur.ch.text = page.value; cur.ch.updated = Date.now(); save(); updateWC(); });
 $('#chTitle').addEventListener('input', () => { cur.ch.title = $('#chTitle').value; save(); });
 document.addEventListener('selectionchange', () => { if (document.activeElement === page) { lastSel = { s: page.selectionStart, e: page.selectionEnd }; updateWC(); } });
-$('#edBack').onclick = () => { save(true); summariseInBackground(cur.ch); show('book'); };
+$('#edBack').onclick = () => { save(true); summariseInBackground(cur.ch); scanForBible(cur.book, cur.ch); show('book'); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) save(true); });
 $('#undoBtn').onclick = () => {
   const u = undo.pop(); if (u == null) return;
-  page.value = u; cur.ch.text = u; save(); updateWC();
+  touch(cur.ch, 401); page.value = u; cur.ch.text = u; save(); updateWC();
   if (!undo.length) $('#undoBtn').style.display = 'none';
   toast('Undone');
 };
@@ -453,6 +458,71 @@ async function pickChapters(q, status) {
   for (const p of picks) if (p && p.text.trim() && !out.includes(p) && out.length < 3 && (!out.length || size + p.text.length <= PULL_CHARS)) { out.push(p); size += p.text.length; }
   return out;
 }
+/* When the author leaves a chapter, look for story bible news in it. Finds wait in book.pending until approved.
+   Updates only ever add lines to an entry, so nothing the author wrote gets lost. */
+const touch = (c, n) => { c.dirty = (c.dirty || 0) + n; c.scanDirty = (c.scanDirty || 0) + n; };
+const SCAN_SYS = SYS_BASE + `\nYou keep the author's story bible up to date. Read the chapter and list only what is worth remembering later and is NOT already in the bible: named or clearly recurring characters, places, things, groups and lore, plus new or changed facts about existing entries (looks, voice, relationships, injuries, deaths, possessions, secrets, who knows what). Skip passers-by, one-off props and plot recap. Use only what the text says; never guess or invent. At most 6 items, most important first.
+Reply with JSON only: {"items":[{"name":"exact existing entry name, or the new name","aliases":"other names used in the text, comma separated","kind":"Character, Place, Thing, Group, Lore or Other","notes":"for an existing entry ONLY the new facts; short lines such as Looks: … or Voice: …"}]}. If there is nothing new, reply {"items":[]}.`;
+const allNames = e => [e.name, ...(e.aliases || '').split(',')].map(x => x.trim().toLowerCase()).filter(Boolean);
+const findEntry = (b, n) => { n = n.trim().toLowerCase(); return b.bible.find(e => e.name.trim().toLowerCase() === n) || b.bible.find(e => allNames(e).includes(n)); };
+const scanBusy = new Set();
+async function scanForBible(b, c) {
+  if (!getKey() || !settings.model || scanBusy.has(c) || c.text.trim().length < 200 || (c.scanned && (c.scanDirty || 0) < 200)) return;
+  scanBusy.add(c); const was = c.scanDirty || 0;
+  try {
+    const known = b.bible.map(e => `- ${e.name}${e.aliases ? ' (also: ' + e.aliases + ')' : ''}${mentions(c.text, [e.name, ...(e.aliases || '').split(',')]) ? ': ' + e.notes.trim() : ''}`).join('\n') || '(empty)';
+    const line = x => `- ${x.name}: ${x.notes}`;
+    const r = await callModel([{ role: 'system', content: SCAN_SYS }, { role: 'user', content: `Story bible now:\n${known}\n\nAlready suggested and waiting (don't repeat):\n${(b.pending || []).map(line).join('\n') || '(none)'}\n\nThe author turned these down (don't suggest again):\n${(b.skipped || []).map(line).join('\n') || '(none)'}\n\nChapter ${b.chapters.indexOf(c) + 1}, "${c.title || 'Untitled'}":\n"""${c.text.slice(-PULL_CHARS)}"""` }], 3000, new AbortController());
+    const j = grabJSON(r.text); if (!j || !Array.isArray(j.items)) throw new Error('unreadable');
+    b.pending ||= [];
+    for (const x of j.items.slice(0, 6)) {
+      const name = String(x && x.name || '').trim(), notes = String(x && x.notes || '').trim(); if (!name || !notes) continue;
+      const old = findEntry(b, name), key = (old ? old.name : name).toLowerCase();
+      if ((old && old.notes.includes(notes)) || (b.skipped || []).some(s => s.name.toLowerCase() === key && s.notes === notes)) continue;
+      const wait = b.pending.find(p => p.name.toLowerCase() === key);
+      if (wait) { if (!wait.notes.includes(notes)) wait.notes += '\n' + notes; }
+      else b.pending.push({ id: uid(), name: old ? old.name : name, aliases: String(x.aliases || ''), kind: KINDS.includes(x.kind) ? x.kind : 'Other', notes, from: c.title || 'Untitled' });
+    }
+    c.scanned = true; c.scanDirty = (c.scanDirty || 0) - was; save(); showPending();
+  } catch (e) { /* tried again next time they leave the chapter */ }
+  scanBusy.delete(c);
+}
+function showPending() {
+  const n = cur.book && (cur.book.pending || []).length;
+  $('[data-tab=bible]').innerHTML = 'Story bible' + (n ? ` <span class="count">${n}</span>` : '');
+  if (cur.tab === 'bible' && $('#book').classList.contains('on') && !$('#sheet').classList.contains('on')) renderBook();
+}
+function addPending(b, x) {
+  const old = findEntry(b, x.name);
+  if (old) {
+    old.notes = (old.notes.trim() + '\n' + x.notes).trim();
+    const have = allNames(old), more = x.aliases.split(',').map(s => s.trim()).filter(s => s && !have.includes(s.toLowerCase()));
+    if (more.length) old.aliases = [old.aliases.trim(), ...more].filter(Boolean).join(', ');
+  } else b.bible.push({ id: uid(), name: x.name, aliases: x.aliases, kind: x.kind, notes: x.notes, always: false });
+}
+function reviewPending() {
+  const b = cur.book, list = [...(b.pending || [])];
+  openSheet('New for your story bible', `<div class="row" style="margin-bottom:10px"><span class="grow hint" style="margin:0">Found in your chapters</span><button class="btn go" data-pall>Add all</button></div>` + list.map((x, k) => {
+    const old = findEntry(b, x.name);
+    return `<div class="sug" id="pp${k}"><b>${esc(x.name)}</b> <span class="pill ${old ? 'sun' : 'mint'}">${old ? 'adds to entry' : 'new ' + esc(x.kind)}</span><div class="why">From ${esc(x.from)}${x.aliases ? ' · also: ' + esc(x.aliases) : ''}</div><div class="new">${old ? '+ ' : ''}${esc(x.notes)}</div><div class="acts"><button class="btn ghost" data-pno="${k}">Skip</button><button class="btn go" data-pok="${k}">Add</button></div><div class="state"></div></div>`; }).join('') + '<button class="btn wide" data-pdone>Done</button>');
+  const settle = (k, add) => {
+    const x = list[k]; if (!b.pending.includes(x)) return;
+    b.pending = b.pending.filter(p => p !== x);
+    if (add) addPending(b, x); else (b.skipped ||= []).push({ name: x.name, notes: x.notes });
+    if (b.skipped && b.skipped.length > 60) b.skipped.shift();
+    const el = $('#pp' + k), st = el.querySelector('.state'); el.classList.add('done'); st.textContent = add ? '✓ Added' : 'Skipped'; st.style.color = add ? 'var(--mint)' : 'var(--dim)';
+  };
+  $('#shBody').onclick = e => {
+    const t = e.target;
+    if (t.dataset.pok !== undefined) settle(+t.dataset.pok, true);
+    else if (t.dataset.pno !== undefined) settle(+t.dataset.pno, false);
+    else if (t.dataset.pall !== undefined) list.forEach((x, k) => settle(k, true));
+    else if (t.dataset.pdone !== undefined) return closeSheet();
+    else return;
+    save(); showPending();
+  };
+}
+
 $('#talkBtn').addEventListener('pointerdown', () => { if (document.activeElement === page) lastSel = { s: page.selectionStart, e: page.selectionEnd }; });
 $('#talkBtn').onclick = () => { chatSel = lastSel.e > lastSel.s ? page.value.slice(lastSel.s, lastSel.e) : ''; cur.scope = cur.ch.id; page.blur(); openChat(); };
 $('#bookTalk').onclick = () => { chatSel = ''; cur.scope = { ch: 'book', bible: 'bible', style: 'style' }[cur.tab] || 'book'; openChat(); };
@@ -624,7 +694,7 @@ function showEdits(edits, note, info, back) {
     if (!touched.has(ch)) { pushUndoFor(ch); touched.add(ch); }
     ch.text = t.slice(0, at) + ed.replace + t.slice(at + ed.find.length);
     if (at < job.e) job.e += ed.replace.length - ed.find.length;
-    ch.dirty = (ch.dirty || 0) + ed.find.length + ed.replace.length; ch.updated = Date.now(); ed.done = true;
+    touch(ch, ed.find.length + ed.replace.length); ch.updated = Date.now(); ed.done = true;
     if (ch === cur.ch) page.value = ch.text;
     mark(i, '✓ Accepted', 'var(--mint)'); return true;
   };
@@ -731,7 +801,7 @@ function renderSettings() {
     <div class="row"><button class="btn go grow" id="expBtn">Save backup</button><button class="btn grow" id="impBtn">Restore backup</button></div>
     <p class="hint">The backup has your books, not your key.</p>
   </div>
-  <p class="hint" style="text-align:center;margin-top:24px">Draft Desk v4 · AI runs when you chat, and to update a chapter's summary when you leave it</p>`;
+  <p class="hint" style="text-align:center;margin-top:24px">Draft Desk v5 · AI runs when you chat, and to update summaries and spot story bible finds when you leave a chapter</p>`;
   $('#keySave').onclick = () => { const v = $('#keyIn').value.trim(); if (v) { localStorage.setItem(KKEY, v); toast('Key saved on this phone'); } renderSettings(); };
   const kd = $('#keyDel'); if (kd) kd.onclick = () => { if (confirm('Remove the key from this phone?')) { localStorage.removeItem(KKEY); renderSettings(); } };
   $('#zdrIn').onchange = e => { settings.zdr = e.target.checked; saveSettings(); };
