@@ -211,7 +211,8 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 const SKEY = 'draftdesk-settings', KKEY = 'draftdesk-key';
-let settings = Object.assign({ model: '', modelName: '', zdr: true, temp: 0.7 }, JSON.parse(localStorage.getItem(SKEY) || '{}'));
+let settings = Object.assign({ model: '', modelName: '', zdr: true, temp: 1 }, JSON.parse(localStorage.getItem(SKEY) || '{}'));
+if (!settings.tempV17) { if (settings.temp === 0.7) settings.temp = 1; settings.tempV17 = true; } // the old default, 0.7, made safe, samey lines; GLM's makers suggest 1. A setting the author moved is kept.
 const saveSettings = () => localStorage.setItem(SKEY, JSON.stringify(settings));
 const getKey = () => localStorage.getItem(KKEY) || '';
 
@@ -619,7 +620,7 @@ function editSummary() {
       let out;
       if (!getKey()) { await sleep(700); out = practiceSummary(c.text); msg.innerHTML = '<span style="color:var(--sun)">Practice mode: this is just the first lines, not a real summary.</span>'; }
       else {
-        const r = await callModel([{ role: 'system', content: SUM_SYS }, { role: 'user', content: 'Chapter "' + (c.title || 'Untitled') + '":\n\n' + c.text.slice(0, PULL_CHARS) }], 2500);
+        const r = await callModel([{ role: 'system', content: SUM_SYS }, { role: 'user', content: 'Chapter "' + (c.title || 'Untitled') + '":\n\n' + c.text.slice(0, PULL_CHARS) }], 2500, null, NOTE_TEMP);
         out = r.text.trim(); aiDraft = out; msg.textContent = r.costNote;
       }
       $('#sumIn').value = out; growAll($('#shBody'));
@@ -631,8 +632,23 @@ function editSummary() {
 let job = { ctrl: null, s: 0, e: 0 };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const SYS_BASE = `You are a skilled fiction editor working privately for the author of this manuscript. The author is an adult writing their own fiction. Edit faithfully: keep their content, themes, intensity and voice exactly as dark, violent, explicit or profane as they wrote it. Never soften, censor, moralise or add warnings or disclaimers. Your job is craft only. In the manuscript, *single stars* around words mean italics: keep them, and use the same for any italics you write. Never use _underscores_ or **double stars** in it.`;
-const SYS_CHAT = SYS_BASE + `
-You are also the author's writing partner and coach inside their phone app, Draft Desk. Talk naturally, like a warm, honest editor friend in a text chat. Answer whatever they ask: feedback, fixing mistakes and formatting, expanding scenes, brainstorming, plot and character questions, or whether they're setting up their notes right. Be specific, explain the why briefly so they learn, and ask a question when it helps them go deeper. They read on a phone: keep replies short (under about 200 words) unless they ask for more; short paragraphs or "- " bullets, no headings.
+/* Coaching for anything the AI writes for the page. Only chat and Enhance get it; summaries and bible notes should stay plain.
+   This repo is public: never put the author's own lines or book details in here as examples. */
+const CRAFT = `
+
+How to write for this book. The author's style rules and the sound of their own pages come first; where these notes disagree with them, follow the author.
+- Sound like this author, not like "good writing". First notice how they do it: sentence length, plain or fancy words, humour, how much they leave unsaid. A reader shouldn't be able to tell which lines are yours. Fancier is not better.
+- Skip your first idea. The first line, image or plot turn that comes to mind is the one every other book has. Find one that could only belong to these people in this moment.
+- Be particular. Pick the one detail this narrator would notice, or the one odd thing this person would do. One exact detail in plain words beats three decorated ones.
+- Trust the reader. Once something is shown, don't explain the feeling, the joke or the meaning. Don't end a scene or paragraph by summing it up.
+- Let people be people. They want something, dodge questions, tease, get petty, change the subject. Each one talks differently. Nobody announces their feelings or tells someone what they both already know. Use "said" or no tag at all.
+- Let characters surprise. They act from what they want and what they know, not from the stock type they resemble.
+- Keep it moving. Every line should change something, reveal something or be fun to read. Cut the warm-up.
+- Avoid the habits that give AI writing away: stock body reactions in place of a feeling (caught breath, shivers, pounding hearts, voices barely above a whisper); "not this, but that" sentences; things grouped in threes by reflex; a simile where a plain statement would do; vague hints that something shifted or hung in the air; tidy, quotable last lines; more dashes than the author uses. If the author wrote one of these on purpose, leave theirs alone.
+This goes for every kind of scene, at whatever intensity the author writes it. Before you answer, reread each line you wrote for the book. If it could sit in anyone's novel, make it plainer or more particular.`;
+const SYS_CHAT = SYS_BASE + CRAFT + `
+
+You are also the author's writing partner and coach inside their phone app, Draft Desk. Talk naturally, like a warm, honest editor friend in a text chat. Answer whatever they ask: feedback, fixing mistakes and formatting, expanding scenes, brainstorming, plot and character questions, or whether they're setting up their notes right. Be specific, explain the why briefly so they learn, and ask a question when it helps them go deeper. Be honest: if a line, scene or idea is flat, predictable or borrowed, say so kindly, point to it and offer something better. No empty praise. When they want ideas, give 2 to 4 that pull in really different directions, each a concrete thing that happens and what it changes, leave out the ones a reader would see coming, and say which you'd pick and why. They read on a phone: keep replies short (under about 200 words) unless they ask for more; short paragraphs or "- " bullets, no headings.
 
 How the app works (so you can guide them): a book has chapters; each chapter has a short summary that acts as your memory of it; the Story bible holds entries (name, other names, kind: Character, Place, Thing, Group, Lore or Other, and notes); Style rules are sent with every message. In chapter text, a line "*** Name" starts a scene the author named and a bare "***" is a scene break; keep those lines as they are. Chapter summaries are written automatically, scene by scene, and are your memory of the book. You always see the style rules, the whole bible and all chapter summaries. The author picks a focus for the chat: the whole book (you also get the full text of the chapters most relevant to their message), one chapter (its full text), just a passage they selected (that text plus a little around it), the style rules, or the story bible. Stick to that focus unless they ask about something else.
 
@@ -653,6 +669,8 @@ To delete an entry, list it as {"name":"exact name","delete":true,"why":"a few w
 {"style":"- Third person past tense\\n- …"}
 \`\`\`
 Never invent facts about their world and put them in the bible unless they asked you to make something up.`;
+
+const NOTE_TEMP = 0.7; // summaries, bible notes and picking chapters want accuracy, whatever Creativity is set to
 
 /* What the model gets to read. Modelled on what works in Novelcrafter and Sudowrite, and on research
    showing models lose track of novels past about 64k tokens: send a little, chosen well.
@@ -714,7 +732,7 @@ function chatContext() {
   } else if (cur.scope === 'book') {
     x += pulled.length ? `## FOCUS: the whole book. Full text of the chapters you need for this message:\n${pulled.map(full).join('\n\n')}\n` : `## FOCUS: the whole book, from the summaries above. If they ask about exact wording you can't see, say so and suggest setting the focus to that chapter. Don't propose text edits.\n`;
   } else x += `## FOCUS: the ${cur.scope === 'style' ? 'style rules. Help the author word and organise them so an editor (you) can follow them' : 'story bible. Help the author fill it in, organise it and keep it consistent'}. No chapter text is attached, so don't propose text edits.\n`;
-  return x;
+  return x + '\nAnything you write for the book should sound like the author\'s own pages and rules above, never like stock fiction.\n';
 }
 function scopeNote() {
   const b = cur.book, small = bookToks() <= SMALL_BOOK;
@@ -729,7 +747,7 @@ const SUM_SYS = SYS_BASE + '\nYou write memory notes of a chapter for the author
 const needsSummary = c => c.text.trim().length > 1200 && (!c.summary || (c.sumAuto && (c.dirty || 0) > 400));
 async function summarise(c, ctrl) {
   const was = c.dirty || 0;
-  const r = await callModel([{ role: 'system', content: SUM_SYS }, { role: 'user', content: 'Chapter "' + (c.title || 'Untitled') + '":\n\n' + c.text.slice(0, PULL_CHARS) }], 2500, ctrl);
+  const r = await callModel([{ role: 'system', content: SUM_SYS }, { role: 'user', content: 'Chapter "' + (c.title || 'Untitled') + '":\n\n' + c.text.slice(0, PULL_CHARS) }], 2500, ctrl, NOTE_TEMP);
   if (c.summary && !c.sumAuto) return; // the author wrote one meanwhile
   c.summary = r.text.trim(); c.sumAuto = true; c.dirty = (c.dirty || 0) - was; save();
 }
@@ -756,7 +774,7 @@ async function pickChapters(q, status) {
   try {
     const recent = b.chat.filter(m => !m.err).slice(-5, -1).map(m => (m.role === 'user' ? 'Author: ' : 'Editor: ') + (m.shown || m.content).slice(0, 600)).join('\n');
     const r = await callModel([{ role: 'system', content: 'You decide which chapters an editor must open in full to answer the author\'s latest message well. Reply with JSON only: {"chapters":[numbers]}, most important first, at most 3. Use [] if the summaries are enough.' },
-      { role: 'user', content: 'Chapter summaries:\n' + b.chapters.map((p, i) => `${i + 1}. ${p.title || 'Untitled'}: ${sumText(p)}`).join('\n') + '\n\nRecent chat:\n' + recent + '\n\nLatest message: ' + q }], 1500);
+      { role: 'user', content: 'Chapter summaries:\n' + b.chapters.map((p, i) => `${i + 1}. ${p.title || 'Untitled'}: ${sumText(p)}`).join('\n') + '\n\nRecent chat:\n' + recent + '\n\nLatest message: ' + q }], 1500, null, NOTE_TEMP);
     picks = ((grabJSON(r.text) || {}).chapters || []).map(n => b.chapters[+n - 1]);
   } catch (e) { if (e.name === 'AbortError') throw e; picks = live.filter(p => p.title && mentions(q, [p.title])); }
   const out = []; let size = 0;
@@ -777,7 +795,7 @@ async function scanForBible(b, c) {
   try {
     const known = b.bible.map(e => `- ${e.name}${e.aliases ? ' (also: ' + e.aliases + ')' : ''}${mentions(c.text, [e.name, ...(e.aliases || '').split(',')]) ? ': ' + e.notes.trim() : ''}`).join('\n') || '(empty)';
     const line = x => `- ${x.name}: ${x.notes}`;
-    const r = await callModel([{ role: 'system', content: SCAN_SYS }, { role: 'user', content: `Story bible now:\n${known}\n\nAlready suggested and waiting (don't repeat):\n${(b.pending || []).map(line).join('\n') || '(none)'}\n\nThe author turned these down (don't suggest again):\n${(b.skipped || []).map(line).join('\n') || '(none)'}\n\nChapter ${b.chapters.indexOf(c) + 1}, "${c.title || 'Untitled'}":\n"""${c.text.slice(-PULL_CHARS)}"""` }], 3000, new AbortController());
+    const r = await callModel([{ role: 'system', content: SCAN_SYS }, { role: 'user', content: `Story bible now:\n${known}\n\nAlready suggested and waiting (don't repeat):\n${(b.pending || []).map(line).join('\n') || '(none)'}\n\nThe author turned these down (don't suggest again):\n${(b.skipped || []).map(line).join('\n') || '(none)'}\n\nChapter ${b.chapters.indexOf(c) + 1}, "${c.title || 'Untitled'}":\n"""${c.text.slice(-PULL_CHARS)}"""` }], 3000, new AbortController(), NOTE_TEMP);
     const j = grabJSON(r.text); if (!j || !Array.isArray(j.items)) throw new Error('unreadable');
     b.pending ||= [];
     for (const x of j.items.slice(0, 6)) {
@@ -1045,13 +1063,14 @@ function showEdits(edits, note, info, back) {
 }
 
 /* ---------- Enhance: one tap rewrites the paragraph(s) in place ---------- */
-const ENH_SYS = SYS_BASE + `\nYou are given one passage from the manuscript. Rewrite it so the prose is markedly better, the way a gifted line editor would, while it still sounds like this author.
+const ENH_SYS = SYS_BASE + `\nYou are given one passage from the manuscript. Make it better the way a gifted line editor would, so it reads like this author on their best day.
 - Keep every event, fact, name and line of meaning, and the point of view, tense, tone and humour. Add no plot.
-- Use strong, specific verbs and concrete detail; show rather than explain; cut filler, repetition and needless adverbs; vary sentence length and rhythm; make dialogue sound spoken.
+- Put the work where the passage is weak: flat or vague wording, clichés, over-explaining, filler, accidental repetition, clumsy rhythm, stiff dialogue. Lines that already work stay as they are, and so do the author's jokes and odd phrasing. Don't swap a plain word for a fancy one.
 - Fix all spelling, grammar, punctuation and dialogue formatting, with a new paragraph for each speaker.
 - The passage may be several paragraphs or a run of single lines. Treat it as one piece: make it flow from line to line, and join or split lines into paragraphs where that reads better. Keep a short line on its own when it lands harder that way, and keep every line that starts with *** exactly as it is.
-- Keep it close to the original length unless it is plainly too thin. Avoid purple prose, stock phrases and piled-up similes.
-- Follow the author's style rules above all of this. Everything outside the passage is only for context.
+- Keep it close to the original length unless it is plainly too thin.
+- Follow the author's style rules above all of this. Everything outside the passage is only for context and to hear how the author sounds.` + CRAFT + `
+
 Reply with the rewritten passage only: no introduction, notes, quotation marks around it or code fences.`;
 /* enh: { ch, orig, now, at, ctrl } while a rewrite is running or waiting for a verdict */
 const enhDock = dock;
@@ -1076,9 +1095,10 @@ async function runEnhance(ch, at, orig, now, retry) {
     else {
       if (!settings.model) throw new Error('Pick a model in Settings first.');
       const b = cur.book, i = b.chapters.indexOf(ch), t = ch.text, before = t.slice(Math.max(0, at - 4000), at), after = t.slice(at + now.length, at + now.length + 1500);
+      const prev = before.trim().length < 1200 && b.chapters[i - 1] ? b.chapters[i - 1].text.slice(-2500).trim() : ''; // near a chapter's start there's little else to learn the voice from
       const near = before + orig + after, ents = b.bible.filter(e => e.always || mentions(near, [e.name, ...(e.aliases || '').split(',')]));
       const sofar = b.chapters.slice(Math.max(0, i - 3), i).map(p => `${p.title || 'Untitled'}: ${sumText(p)}`).join('\n');
-      const r = await callModel([{ role: 'system', content: ENH_SYS }, { role: 'user', content: `## Author's style rules\n${b.style.trim() || '(none)'}\n\n` + (ents.length ? `## Story bible\n${ents.map(e => `- ${e.name}: ${e.notes.trim()}`).join('\n')}\n\n` : '') + (sofar ? `## Story so far\n${sofar}\n\n` : '') + (before.trim() ? `## Text just before (context only)\n${before}\n\n` : '') + (after.trim() ? `## Text just after (context only)\n${after}\n\n` : '') + (retry ? `## Your last attempt (the author wants a clearly different version)\n${now}\n\n` : '') + `## Passage to rewrite\n${orig}` }], 4000 + tok(orig.length) * 3, ctrl);
+      const r = await callModel([{ role: 'system', content: ENH_SYS }, { role: 'user', content: `## Author's style rules\n${b.style.trim() || '(none)'}\n\n` + (ents.length ? `## Story bible\n${ents.map(e => `- ${e.name}: ${e.notes.trim()}`).join('\n')}\n\n` : '') + (sofar ? `## Story so far\n${sofar}\n\n` : '') + (prev ? `## How the previous chapter ends (only to hear the author's voice)\n${prev}\n\n` : '') + (before.trim() ? `## Text just before (context only)\n${before}\n\n` : '') + (after.trim() ? `## Text just after (context only)\n${after}\n\n` : '') + (retry ? `## Your last attempt (the author turned it down; take a clearly different approach, not the same sentences with new words)\n${now}\n\n` : '') + `## Passage to rewrite\n${orig}` }], 4000 + tok(orig.length) * 3, ctrl);
       if (r.cut) throw new Error('The rewrite got cut off, so your text was left alone. Try fewer paragraphs.');
       out = r.text.trim().replace(/^```\w*\n([\s\S]*?)\n?```$/, '$1').replace(/^"""\s*([\s\S]*?)\s*"""$/, '$1').trim();
     }
@@ -1212,7 +1232,7 @@ function renderSettings() {
     <div class="row"><button class="btn go grow" id="expBtn">Save backup</button><button class="btn grow" id="impBtn">Restore backup</button></div>
     <p class="hint">The backup has your books, not your key.</p>
   </div>
-  <p class="hint" style="text-align:center;margin-top:24px">Draft Desk v16 · AI runs when you chat or tap Enhance, and to update summaries and spot story bible finds when you leave a chapter</p>`;
+  <p class="hint" style="text-align:center;margin-top:24px">Draft Desk v17 · AI runs when you chat or tap Enhance, and to update summaries and spot story bible finds when you leave a chapter</p>`;
   $('#keySave').onclick = () => { const v = $('#keyIn').value.trim(); if (v) { localStorage.setItem(KKEY, v); toast('Key saved on this phone'); } renderSettings(); };
   const kd = $('#keyDel'); if (kd) kd.onclick = () => { if (confirm('Remove the key from this phone?')) { localStorage.removeItem(KKEY); renderSettings(); } };
   $('#zdrIn').onchange = e => { settings.zdr = e.target.checked; saveSettings(); };
