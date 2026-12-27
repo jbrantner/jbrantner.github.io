@@ -1266,17 +1266,22 @@ function crawlTick(){ // safety only: if the surface under the circle tips too f
 // On the shape, the closer the circle gets to the outline it is heading for, the more of the thumb's travel turns the shape instead, so the next side comes round to the circle.
 // Zoomed in, the edge of the screen does the same by sliding the view. While a line is being drawn the circle stops on the outline first and only turns the shape once you push on past EDGE_PUSH px, so ending a line on an edge stays easy. false = the circle never moves the view
 const EDGE_TURN=true,EDGE_ZONE=52,EDGE_PUSH=40;
+// v158 (Jordan: "When the cursor is out let's have it always slightly rotate toward where it's going and it just gets faster when it gets to the edges"): while aiming, every move also turns the shape a little:
+// WALK_TURN of what an edge does, about double that by the time the outline is WALK_ZONE px closer, then the edge takes over. The circle itself isn't slowed. Not while a line, ink or the eraser is on: a stroke stays where the thumb puts it. 0 = only near the outline
+const WALK_TURN=0.2,WALK_ZONE=120;
 function onShape(x,y){return !!hitModel(rayAt(x,y));}
 function outlineAhead(ux,uy,Z){ // px from the circle to the outline in this direction, Z if further; a gap with more shape behind it is no outline
   let a=0,b=Z;for(let i=8;i>=1;i--)if(onShape(cur[0]+ux*Z*1.5*i/8,cur[1]+uy*Z*1.5*i/8)){if(Z*1.5*i/8>=Z)return Z;a=Z*1.5*i/8;b=a+Z*1.5/8;break;}else b=Math.min(b,Z*1.5*i/8);
   for(let i=0;i<4;i++){const m=(a+b)/2;if(onShape(cur[0]+ux*m,cur[1]+uy*m))a=m;else b=m;}return Math.min(Z,a);}
 function edgeWalk(mx,my){const L=Math.hypot(mx,my),n=Math.max(1,Math.min(40,Math.ceil(L/8)));for(let i=0;i<n;i++)edgeStep(mx/n,my/n);}
 function edgeStep(mx,my){const l=Math.hypot(mx,my);if(l<1e-6)return;camera();
-  const put=(x,y)=>{cur=[Math.max(0,Math.min(innerWidth,x)),Math.max(0,Math.min(innerHeight,y))];},h=hitModel(rayAt(cur[0],cur[1]));if(!h){put(cur[0]+mx,cur[1]+my);return;}
+  const put=(x,y)=>{cur=[Math.max(0,Math.min(innerWidth,x)),Math.max(0,Math.min(innerHeight,y))];},h=hitModel(rayAt(cur[0],cur[1]));const aim=mode==='cursor'?WALK_TURN:0;if(!h&&!aim){put(cur[0]+mx,cur[1]+my);return;}
   const M=shapeMid(),ppu=innerHeight/(2*Math.tan(FOV/2)*Math.max(0.05,len(sub(M,eye)))),b=bounds(),R=len(sub(b.b,b.a))/2*ppu,Z=Math.max(16,Math.min(EDGE_ZONE,R*0.4));
-  const ease=t=>{t=Math.max(0,Math.min(1,t));return t*t*(3-2*t);},ah=outlineAhead(mx/l,my/l,Z);let w=ease((Z-ah)/(Z-5));
+  const ease=t=>{t=Math.max(0,Math.min(1,t));return t*t*(3-2*t);},Zw=aim?Math.max(Z,Math.min(WALK_ZONE,R*.8)):Z,ah=h?outlineAhead(mx/l,my/l,Zw):Zw;let w=h?ease((Z-ah)/(Z-5)):0;
   if(mode==='draw'&&g){w=0;if(ah<l+3){g.push=(g.push||0)+l-Math.max(0,ah-2);w=ease((g.push-EDGE_PUSH)/40);if(w&&g.via===undefined)g.via=target&&anchor&&facesAt(target.p).some(i=>facesAt(anchor.p).includes(i))?target.p.slice():null;if(!w){const t=Math.max(0,ah-2)/l;put(cur[0]+mx*t,cur[1]+my*t);return;}}}
   let fx=mx*(1-w),fy=my*(1-w);
+  if(aim){const mid=toScreen(M),s=len(sub(M,eye)),k=1.1/Math.max(110,Math.min(260,R)),t=Math.max(0,aim*(1+ease((Zw-ah)/Zw))-w);
+    cam.yaw+=mx*t*k;cam.pitch=Math.max(-1.45,Math.min(1.45,cam.pitch-my*t*k));keepAt(M,mid,s);}
   if(w>0){const mid=toScreen(M),s=len(sub(M,eye)),k=1.1/Math.max(90,Math.hypot(mid[0]-cur[0],mid[1]-cur[1])),p0=cam.pitch;
     cam.yaw+=mx*w*k;cam.pitch=Math.max(-1.45,Math.min(1.45,cam.pitch-my*w*k));fy+=my*w-(p0-cam.pitch)/k; // straight above or below there is nothing more to turn: the circle just moves on
     keepAt(M,mid,s);}
@@ -1711,12 +1716,13 @@ function zoomTick(){const now=performance.now(),dt=Math.min(50,now-zoomT);zoomT=
 const haloEl=document.getElementById('halo'),halo={p:0,r0:0,z:0,v:0,at:0,rot:0,key:''};
 const penG=(c,w=2.2,f)=>`<g class="${c}">${f?'<path class="f"/>':''}<path class="r" stroke-width="${w+2.2}"/><path class="m" stroke-width="${w}"/></g>`,penD=(G,d)=>{for(const q of G.children)q.setAttribute('d',d);};
 haloEl.innerHTML=penG('h1')+penG('h2')+penG('h3',2.2,true)+`<g class="h4">${penG('ud',2.4)}${penG('lr',2.4)}</g><g class="h5" style="opacity:0"><circle r="5" style="fill:none;stroke:var(--cu)"/>${penG('fr',2)}${penG('up',2.4)}${penG('dn',2.2)}</g>`;
+const HALO_FADE=.45; // v158 (Jordan: "have the other symbols be faded like the default so they blend in"): pan and zoom as faint as Orbit's own cursor
 function haloDraw(){const M=halo,now=performance.now(),dt=Math.min(34,now-M.at)/1000,pan=panOn(),want=zoomOn?1:pan?.45:0,w=want?17:15,z=want?.62:1;M.at=now;
   for(let h=0;h<4;h++){const d=dt/4;M.v+=(w*w*(want-M.z)-2*z*w*M.v)*d;M.z+=M.v*d;}if(Math.abs(want-M.z)<.003&&Math.abs(M.v)<.04){M.z=want;M.v=0;}
   M.p+=((pan?1:0)-M.p)*(1-Math.exp(-dt/.07));if(Math.abs((pan?1:0)-M.p)<.004)M.p=pan?1:0; // panning: half open, four arrowheads instead of the ring of lines
   const goal=Math.log(cam.dist)*130;if(M.z<=0&&!want)M.rot=goal;if(pan||M.z<=0)M.r0=M.rot;M.rot+=(goal-M.rot)*(1-Math.exp(-dt/.05)); // closer = smaller = turns left
   const o=Math.max(0,M.z),k=Math.max(0,Math.min(1,morph.k));haloEl.style.left=cur[0]+'px';haloEl.style.top=cur[1]+'px';const lev=Math.max(0,Math.min(1,Math.log(ZM[1]/cam.dist)/Math.log(ZM[1]/ZM[0])));
-  const key=[o,k,M.rot,M.p,lev].map(v=>v.toFixed(2)).join();if(key===M.key)return;M.key=key;haloEl.style.opacity=Math.min(1,o*(1.3+1.2*M.p));if(!o)return;
+  const key=[o,k,M.rot,M.p,lev].map(v=>v.toFixed(2)).join();if(key===M.key)return;M.key=key;haloEl.style.opacity=HALO_FADE*Math.min(1,o*(1.3+1.2*M.p));if(!o)return;
   const [h1,h2,h3,h4]=haloEl.children,zz=Math.max(0,Math.min(1.15,(o-.45*M.p)/(1-.45*M.p))); // zz: 0 = panning, 1 = zooming
   // the shape: broken outside, whole inside; the inside grows as you come closer. The outside has a sight on every piece and turns with the zoom, left going in and right going out
   const gap=.13+.11*zz,big=3.4+.2*o+.4*zz-k*(.3-.05*zz),turn=(M.rot-M.r0)*zz/57.29578,rr=(k>.5?0:.5236)*Math.min(1,o*1.2)+turn,sm=o<.45?3.4-3.4*o:1.75*(1-zz)+zz*(.95+1.2*lev);let d='';for(let i=0;i<6;i++)d+=ringLine(i/2-.25+gap*.5,i/2+.25-gap*.5,k,big,rr,0);penD(h1,d);
