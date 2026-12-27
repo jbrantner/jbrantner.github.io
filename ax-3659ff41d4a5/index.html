@@ -787,6 +787,10 @@ for(int i=0;i<4;i+=2){ float lo=min(zz[i],zz[i+1]),hi=max(zz[i],zz[i+1]);
 // halftone dots running down to purple at the bottom, crimson edges whose thickness changes
 // in steps, heavy plum outline that leans to the bottom-right, cream sticker border.
 const EDGE_PEN=true;
+// v166 (Jordan: "New plan, let's have the polygon lines hidden when line art mode is active. I think switching to inking should keep the grid on but very very light and when you tap to change to orbit it goes away
+// completely so you can see the sculpt without them"): in Ink the polygon lines and the grid's dots stay very faint (INK_GRID), in Orbit both go completely; only ink and the outline are left. false = v165
+// INK_TONE (my addition): without lines the shape was a flat cutout, so in Ink its sides get a little lighter or darker by the way they face. 0 = off
+const INK_CLEAN=true,INK_GRID=.16,INK_TONE=.52;let gridA=0,gridT=0;
 const FS_FINAL=`#version 300 es
 precision highp float;
 uniform sampler2D uN; uniform sampler2D uS; uniform sampler2D uE; uniform highp sampler2D uDp; uniform mat4 uVP;
@@ -798,7 +802,7 @@ uniform float uShade; uniform float uSky; uniform vec3 uHor,uSun,uSunD;
 // uMono 1 = Sculpt (plain clay, every line, floor grid), 0 = Color (the paint, no working lines, no floor grid); it follows the cursor's change of shape
 uniform float uMono,uArt; // uArt: how much the lines drawn in line art / Color show
  const vec3 cTop=vec3(0.855,0.840,0.815),cDot=vec3(0.640,0.630,0.640),cLt=vec3(0.415,0.405,0.440),cInk=vec3(0.130,0.120,0.165),cEd=vec3(0.305,0.280,0.340),cRim=vec3(0.965,0.950,0.915);
-uniform float uCell,uLw,uPen,uPk; uniform vec3 uSel; uniform mat4 uIVP; uniform vec3 uEye; uniform float uFloor,uVox; uniform vec2 uRes;
+uniform float uCell,uLw,uPen,uPk,uGa; uniform vec3 uSel; uniform mat4 uIVP; uniform vec3 uEye; uniform float uFloor,uVox; uniform vec2 uRes;
 out vec4 o;
 float hsh(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
 float vn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f);
@@ -934,9 +938,11 @@ void main(){
   bool picked=c.a>1.5/255.0;
   float t=1.0-yN;                                   // 0 top .. 1 bottom
   float cov=clamp((t-0.06)/0.94,0.0,1.0)*0.5;
+  cov=mix(cov,clamp(cov*0.6+${INK_TONE.toFixed(3)}*clamp(0.42-0.62*dot(normalize(c.xyz*2.0-1.0),vec3(-0.42,0.74,0.52)),0.0,1.0),0.0,0.6),uArt*${INK_CLEAN&&INK_TONE>0?'1.0':'0.0'});
   vec3 cT=sf.rgb, cD=dotsFor(cT);
-  float gd=${DOT_GRID}&&uArt<0.999? gridDots(fc,normalize(c.xyz*2.0-1.0)) : 0.0;
+  float gd=${DOT_GRID}&&(uArt<0.999||uGa>0.004)? gridDots(fc,normalize(c.xyz*2.0-1.0)) : 0.0;
   vec3 col=mix(mix(cT,cTop,uMono),mix(cD,${DOT_GRID}? mix(vec3(0.545,0.535,0.565),cDot,uArt) : cDot,uMono),${DOT_GRID}? mix(gd,htN(cov),uArt) : htN(cov));
+  col=mix(col,cLt,gd*uGa*uArt);
   if(uShade>0.5){ // lit: the clean colour; halfway: its halftone; shadow: a deep blue-violet shade of it. sf.a = light here
     vec3 m=lum(cT)<0.17? cT*0.6+vec3(0.0,0.0,0.03) : cD, sh=mix(m*0.72,vec3(0.20,0.14,0.52),lum(cT)<0.17?0.12:0.36);
     col= t<0.5? mix(cT,m,htN(smoothstep(0.08,0.5,t)*0.95)) : mix(m,sh,htN(smoothstep(0.5,0.92,t)*0.95));
@@ -946,14 +952,14 @@ void main(){
   vec3 inn=mix(cT,cD,cov*0.8); inn*=0.72; float lu=dot(inn,vec3(0.3,0.59,0.11)); inn=clamp(mix(vec3(lu),inn,1.3),0.0,1.0);
   if(picked) col=uPickHT>0.5? mix(col,uPick,htN(0.42)) : mix(col,uPick,uPickAmt);
 
-  float dB=99.0,dE=99.0,dS=99.0,dV=99.0,eT=0.0,dC=99.0,dA=99.0,dN=99.0,dP=99.0,dQ=99.0,dW=99.0,dK=99.0; ivec2 kq=p; int lp=0,la=0; vec2 nv=vec2(0); int lc=0; ivec2 eq=p;
+  float dB=99.0,dE=99.0,dS=99.0,dV=99.0,eT=0.0,dC=99.0,dA=99.0,dN=99.0,dP=99.0,dQ=99.0,dW=99.0,dT=99.0,dK=99.0; ivec2 kq=p; int lp=0,la=0; vec2 nv=vec2(0); int lc=0; ivec2 eq=p;
   for(int y=-6;y<=6;y++)for(int x=-6;x<=6;x++){
     vec4 e=texelFetch(uE,p+ivec2(x,y),0);
     vec2 v=vec2(x,y);
     if(e.g>0.5&&e.a>0.0){ float w=penW(e); if(w>0.0){ float l=length(v)-w; if(l<dK){ dK=l; kq=p+ivec2(x,y); } if(e.r>0.75) continue; } }
     if(e.g>0.5&&e.a>0.24){ int k=int(e.a*255.0+0.5); float l=length(v); if(k>127){ if(l<dP){ dP=l; lp=k&63; } } else if(l<dQ){ dQ=l; la=k&63; } }   // lines drawn in Color mode
     if(e.g<0.5){ dB=min(dB,length(v-OFS)); float l=length(v); if(l<dN){ dN=l; nv=v; } }
-    else if(${EDGE_PEN}&&e.r>0.1&&e.r<0.4){ float l=length(v)-e.a*4.25*uLw*uPk*1.25; if(e.r<0.25) dW=min(dW,l); else dA=min(dA,l); }
+    else if(${EDGE_PEN}&&e.r>0.1&&e.r<0.4){ float l=length(v); dT=min(dT,l); l-=e.a*4.25*uLw*uPk*1.25; if(e.r<0.25) dW=min(dW,l); else dA=min(dA,l); }
     else if(e.r>0.1&&e.r<0.25) dW=min(dW,length(v));   // a working line: only in Sculpt
     else if(e.r>0.1&&e.r<0.4)dA=min(dA,length(v));
     else if(e.r>0.1){ float l=length(v); // v105: e.a = how wide the ink is here (a dark line running out into a light one narrows to a point, the light line shows beside it)
@@ -972,7 +978,7 @@ void main(){
   float wIn=uLw*(BRUSH? (eT>0.75? mix(0.42,1.12,br) : mix(0.3,0.95,br)) : (dV<=dE+1.0? mix(0.45,1.5,sw) : mix(0.2,1.4,sw)));   // traced edges run out as thin as the old box edges did
   float wOut=uLw*(BRUSH? mix(0.75,1.6,vn(fc/22.0+9.0)) : mix(0.85,1.6,stepW(fc,9.0)));
   float wLt=uLw*(BRUSH? mix(0.3,0.52,br) : mix(0.42,0.6,vn(fc/30.0+3.0))), rk=BRUSH?1.0:0.0;
-  if(${EDGE_PEN}){ if(dW<=0.0) col=mix(col,lightLine(cT),uMono); if(dA<=0.0) col=mix(lightLine(cT),cEd,uMono); }
+  if(${EDGE_PEN}){ float pl=${INK_CLEAN}? 1.0-uArt : 1.0; if(dW<=0.0) col=mix(col,lightLine(cT),uMono*pl); if(dA<=0.0) col=mix(col,mix(lightLine(cT),cEd,uMono),pl); if(dT<=0.8) col=mix(col,cLt,uGa*3.0*uArt); }
   else { if(dW<=wLt) col=mix(col,lightLine(cT),uMono); if(dA<=wLt+rag*0.35*rk) col=lightLine(cT); }
   if(dE<=wIn+rag*0.6*rk) col=inkOf(darkSide(eq,dC<=dE+2.5? uPal[lc] : sf.rgb))*(uShade>0.5? mix(1.0,0.62,smoothstep(0.35,0.8,t)) : 1.0);
   // v126: a line drawn in Color mode has the shades of the fill colour it was drawn with; v129: gone in Sculpt
@@ -1166,7 +1172,7 @@ function draw(){
   {const ks=Object.keys(dots).filter(c=>faces.some(f=>(f.c||'')===c)).slice(0,24),K=new Float32Array(72),D=new Float32Array(72),F=new Float32Array(96);ks.forEach((c,i)=>{K.set(c?C(c):PAL.top,i*3);D.set(dotMix(c,dots[c]),i*3);const q=dots[c];F.set([...C(hsv2hex(q.slice(0,3))),q[3]],i*4);});
     gl.uniform1i(P_F.u.uDN,ks.length);gl.uniform3fv(P_F.u['uDK[0]'],K);gl.uniform3fv(P_F.u['uDV[0]'],D);gl.uniform4fv(P_F.u['uDF[0]'],F);}
   gl.uniform1f(P_F.u.uMono,LINE_ART?1:TWO_LOOKS?1-Math.max(0,Math.min(1,morph.k)):0);gl.uniform1f(P_F.u.uArt,Math.max(0,Math.min(1,morph.k)));gl.uniform1f(P_F.u.uShade,SHADE?1:0);gl.uniform1f(P_F.u.uSky,LOOKS[LOOK].sky?1:0);gl.uniform3fv(P_F.u.uHor,PAL.hor);gl.uniform3fv(P_F.u.uSun,PAL.sun);gl.uniform3fv(P_F.u.uSunD,norm([-0.7,0.12,-0.7]));
-  gl.uniform1f(P_F.u.uCell,Math.max(5,Math.min(8,Math.min(W,H)/58)));gl.uniform1f(P_F.u.uLw,3.2);gl.uniform1f(P_F.u.uPk,Math.max(.72,Math.min(1.12,Math.sqrt(4.4/cam.dist))));gl.uniform1f(P_F.u.uPen,Math.max(3,Math.min(5.2,3.9*Math.sqrt(5.5/cam.dist))));
+  gl.uniform1f(P_F.u.uCell,Math.max(5,Math.min(8,Math.min(W,H)/58)));gl.uniform1f(P_F.u.uLw,3.2);gl.uniform1f(P_F.u.uGa,gridA);gl.uniform1f(P_F.u.uPk,Math.max(.72,Math.min(1.12,Math.sqrt(4.4/cam.dist))));gl.uniform1f(P_F.u.uPen,Math.max(3,Math.min(5.2,3.9*Math.sqrt(5.5/cam.dist))));
   gl.drawArrays(gl.TRIANGLES,0,3);
   if(INK_HD)inkLayer();
 }
@@ -1221,7 +1227,8 @@ function settleTick(){if(!settle)return;if(mode!=='orbit'||g){settle=null;return
   cam.yaw=settle.y0+settle.dy*e;cam.pitch=settle.p0+settle.dp*e;if(u>=1)settle=null;
   camera();if(settle0P){const u=settle?Math.min(1,(performance.now()-settle.t0)/settle.T):1,e=u<0.5?4*u*u*u:1-Math.pow(-2*u+2,3)/2;keepAt(lerp(settle0P.p0,settle0P.p1,e),cur,settle0P.s);if(crawl&&settle0P.p1!==settle0P.p0&&u>=1){crawl.p=settle0P.p1.slice();}}refresh();if(!settle)settle0P=null;}
 let settle0P=null;
-function loop(){spinTick();zoomTick();camEaseTick();recentreTick();glideTick();settleTick();hybTick();crawlTick();draw();overlay();requestAnimationFrame(loop);}
+function gridTick(){const now=performance.now(),dt=Math.min(50,now-gridT),w=INK_CLEAN&&cmode&&mode!=='orbit'?INK_GRID:0;gridT=now;if(gridA===w)return;gridA+=(w-gridA)*(1-Math.exp(-dt/90));if(Math.abs(gridA-w)<.004)gridA=w;dirty=true;} // in Ink the grid fades out for Orbit and back in
+function loop(){spinTick();zoomTick();camEaseTick();recentreTick();glideTick();settleTick();hybTick();crawlTick();gridTick();draw();overlay();requestAnimationFrame(loop);}
 // ---------- Jordan v34: Orbit crawls over the surface ----------
 // Orbit = the big moves, Cursor = the detail. In Orbit the circle stays where it is on screen and the shape rolls
 // under it: dragging walks the spot under the circle across the surface (over edges onto the next face), and the
@@ -1362,7 +1369,7 @@ const szNow=er=>Math.pow(1.075,inkSz[er?1:0]-SZ0),inkMark=()=>ARTC+'d'+szMark(in
 const isPaint=q=>TWO_LOOKS&&typeof q[2]==='string';
 // v163 (Jordan: "I don't think there's currently a way to remove these lines from ink mode. Maybe these drawn edges are light ink in ink mode that can be erased with the eraser tool but still show in sculpt mode?"):
 // mark 2 = a light Sculpt line rubbed out in Ink: gone from Ink's picture only, Sculpt shows and uses it as ever. Inking over it brings it back. Creases of the shape itself stay. false = v162
-const RUB_EDGES=true,rubbed=q=>RUB_EDGES&&cmode&&q[2]===2;
+const RUB_EDGES=!INK_CLEAN,rubbed=q=>RUB_EDGES&&cmode&&q[2]===2;
 function allSegs(all){const o=[];for(const g of lines)for(const sg of g)if(!noInk(sg)&&!rubbed(sg)&&(all||cmode||!isPaint(sg)))o.push(sg);if(live)for(const sg of live)o.push(sg);return o;}
 // each line is stored once per side it lies on, so it shows whenever any of those sides faces you
 function lineBuf(L,buf){const f=new Float32Array(L.length*24);let k=0; // [a,b,normal of this side,number of its colour,normal of the winning side,number of the winning colour]
@@ -1447,7 +1454,7 @@ const TWO_LOOKS=true,SHARP=0.87,sharpAt=at=>at.length<2||at.some((i,x)=>at.some(
 const artLine=q=>!TWO_LOOKS||q[2]!==1; // a drawn line that shows in Color mode
 // v164 (Jordan, with a picture of a pulled out peak: "I want to also be able to erase these lines even though they're edges"): the eraser hides the shape's own edges in Ink as well.
 // Where no Sculpt line lies on the edge the hidden stretch is remembered as paint nobody sees (RUBC), so it moves along with its side and Sculpt never notices it. false = v163
-const RUB_FOLDS=true,RUBC='#dad6d1',rubSegs=()=>RUB_FOLDS?lines.flat().filter(q=>q[2]===2||q[2]===RUBC):[];
+const RUB_FOLDS=!INK_CLEAN,RUBC='#dad6d1',rubSegs=()=>RUB_FOLDS?lines.flat().filter(q=>q[2]===2||q[2]===RUBC):[];
 const rubKey=()=>{if(!cmode||!RUB_FOLDS)return '';let h=0,n=0;for(const q of rubSegs()){n++;for(const p of [q[0],q[1]])h=(h*31+p[0]*7919+p[1]*104729+p[2]*1299709)%1e9;}return n?n+':'+h:'';};let foldRub='';
 function rubLeft(a,b,S){if(!S.length)return [[a,b]];const l=len(sub(b,a)),o=[];let at=0;const q=(x,y)=>{if((y-x)*l>2e-3)o.push([x<1e-9?a:lerp(a,b,x),y>1-1e-9?b:lerp(a,b,y)]);};for(const [x,y] of along(a,b,S)){q(at,x);at=Math.max(at,y);}q(at,1);return o;}
 // v165 (Jordan, with two pictures of the old look: "Let's give the edges more personality line wise like they used to"): the shape's edges are drawn with the stepped pen again, heavy here and hair-thin there,
@@ -1617,7 +1624,7 @@ function curTone(){camera();const h=hitModel(rayAt(cur[0],cur[1]));let l=0;
 // v153 (Jordan: "It also might be a good idea to have text at the top saying what tool your on, name each one"): [name, what it does]
 const toolEl=document.getElementById('tool');
 function toolInfo(){const many=(n,a)=>n===1?a:a+'s',home=cmode?LINE_ART?'Ink':'Color':'Sculpt',held=m=>{ // the tool under Orbit, or the one in hand
-    if(inkLine)return cmode?'Ink line':'Line';if(m==='face')return grp?'Edit faces':'Edit face';if(m==='lmove')return 'Edit line';if(m==='pmove')return 'Edit point';
+    if(inkLine||ruleOn())return cmode?'Ink line':'Line';if(m==='face')return grp?'Edit faces':'Edit face';if(m==='lmove')return 'Edit line';if(m==='pmove')return 'Edit point';
     if(m==='mmove'){const k=msel&&msel.kind;return 'Edit '+many(msel&&msel.multi?msel.multi:1,k==='mvert'?'corner':k==='mface'?'face':'edge');}return cmode?LINE_ART?INK_BRUSH&&inkEr?'Eraser':'Ink':'Color':'Sculpt';};
   if(wheel)return [wheel.pick<0?held(mode==='orbit'?null:mode)&&(mode==='orbit'?armed==='zoom'?'Zoom':armed==='pan'?'Pan':'Orbit':held(mode)):wheel.L[wheel.pick][1],wheel.pick<0?'slide to a tool · lift here to stay':'lift to pick'];
   if(armed==='size'&&mode==='cursor'||g&&g.bs&&!g.two)return [inkEr?'Eraser size':'Brush size','drag up: bigger · down: smaller'];
@@ -1626,7 +1633,8 @@ function toolInfo(){const many=(n,a)=>n===1?a:a+'s',home=cmode?LINE_ART?'Ink':'C
   if(mode==='orbit')return ['Orbit','drag: turn · hold: pan · longer: zoom · tap: '+held(back)];
   if(mode==='sweep'&&sweep){const n=sweepN();return ['Select',n+' '+many(n,{face:'face',edge:'edge',vert:'corner'}[sweep.kind])+' · drag over more'];}
   if(armed==='select')return ['Select','drag over more · double tap: done'];
-  const n=held(mode);if(inkLine&&LINE_ONE&&!cmode)return [n,'drag, lift to put it down'];if(inkLine)return [n,'drag, lift, drag on · double tap: '+home];
+  const n=held(mode);if(inkLine&&(cmode?LINE_HOLD:LINE_ONE))return [n,'drag, lift to put it down'];if(inkLine)return [n,'drag, lift, drag on · double tap: '+home];
+  if(n==='Ink line')return [n,'hold: draw · longer: free draw · longest: tools'];
   if(n==='Ink')return [n,INK_THREE?'hold: draw · longer: line · longest: tools':'hold: draw · longer: tools · double tap: eraser'];if(n==='Eraser')return [n,'hold: erase · longer: tools · double tap: Ink'];if(n==='Color')return [n,'hold: draw · double tap: pick a color'];
   if(n==='Sculpt')return mode==='draw'?['Line','drag, lift to put it down']:[n,HOLD_LINE?'hold: line · longer: tools · scribble: ink':'hold: edit · longer: line · scribble: ink'];
   return [n,(mode==='face'?'drag: push, pull, slide · pinch: resize':'drag to move')+' · double tap: done'];}
@@ -1730,7 +1738,7 @@ const TWIST=52,dialEl=document.getElementById('dial'),darc=document.getElementBy
 function pcShow(){if(LINE_ART){curCc=null;return;}document.body.style.setProperty('--pc',pc||LOOKS.warm.top);}
 function letGo(quiet){inkLine=null;armed=null;mode='cursor';back=null;anchor=null;live=null;pending=null;sel=-1;grp=null;lsel=null;psel=null;msel=null;traceSeam=null;trace=[];lastTap=null;linesDirty=true;if(!quiet)meshDirty=true;}
 function swapMode(){const held=mode!=='cursor'&&mode!=='orbit'||back;letGo(!held);if(held)tidy(); // nothing in hand: no rebuilding, so the switch doesn't hitch
-  cmode=!cmode;palOpen=false;inkEr=false;pcShow();document.body.classList.toggle('cm',cmode);document.body.classList.toggle('la',LINE_ART);morphTo(cmode?1:0);refresh();say(cmode?LINE_ART?'Line art':'Color':'Sculpt');}
+  cmode=!cmode;palOpen=false;inkEr=false;inkRule=false;pcShow();document.body.classList.toggle('cm',cmode);document.body.classList.toggle('la',LINE_ART);morphTo(cmode?1:0);refresh();say(cmode?LINE_ART?'Line art':'Color':'Sculpt');}
 // the cursor's shape: k 0 = circle, 1 = triangle. v119 (Jordan: "it's like distractingly abrupt", wanted smoother, not faster): one soft spring moves k, and everything
 // else (spin, pieces apart, size, line, fill) simply follows k, so nothing starts, stops or jumps on its own. A scribble already pulls k part of the way.
 const morph={k:0,v:0,to:0,want:0,at:0,key:''},MORPH_W=9.5; // spring speed: about 0.6 s all in
@@ -1739,9 +1747,9 @@ function morphTo(k){morph.to=k;morph.want=0;}
 // like it's a mechanical thing opening up. We could do it for the circle and triangle both"): one spring o, 0 = the plain cursor, 1 = open. The inner ring stays whole and turns one way,
 // the outer one breaks into six and turns the other way with a small click past its place; on lifting they slide back together
 const opening={o:0,v:0,q:0,u:0,at:0,key:''},HOLD_OPENS=true;
-function openDraw(){const M=opening,now=performance.now(),dt=Math.min(34,now-M.at)/1000,want=HOLD_OPENS&&g&&!g.two&&(g.held||g.sweep||g.got)||inkLine&&mode!=='orbit'?1:0,want2=inkLine&&mode!=='orbit'?1:0,w=want?24:20,z=want?.55:1;M.at=now;
+function openDraw(){const M=opening,now=performance.now(),dt=Math.min(34,now-M.at)/1000,want=HOLD_OPENS&&g&&!g.two&&(g.held||g.sweep||g.got)||inkLine&&mode!=='orbit'?1:0,want2=(inkLine||ruleOn())&&mode!=='orbit'?1:0,w=want?24:20,z=want?.55:1;M.at=now;
   for(let h=0;h<4;h++){const d=dt/4;M.v+=(w*w*(want-M.o)-2*z*w*M.v)*d;M.o+=M.v*d;M.u+=(576*(want2-M.q)-26*M.u)*d;M.q+=M.u*d;}if(Math.abs(want2-M.q)<.004&&Math.abs(M.u)<.05){M.q=want2;M.u=0;}if(Math.abs(want-M.o)<.004&&Math.abs(M.v)<.05){M.o=want;M.v=0;}
-  const o=Math.max(0,M.o),k=Math.max(0,Math.min(1,morph.k)),q=Math.max(0,M.q),key=o.toFixed(3)+','+k.toFixed(3)+','+q.toFixed(3);if(key===M.key)return;M.key=key;const svg=curEl.firstElementChild;svg.classList.toggle('opn',o>0);if(!o)return;
+  const o=Math.max(0,M.o),k=Math.max(0,Math.min(1,morph.k)),q=Math.max(0,M.q),key=o.toFixed(3)+','+k.toFixed(3)+','+q.toFixed(3);if(key===M.key)return;M.key=key;const svg=curEl.firstElementChild;svg.classList.toggle('opn',o>0||q>.02);if(!o&&q<=.02)return;
   const base=1+.15*k,line=(a,b,sc,rot)=>ringLine(a,b,k,sc,rot);
   const inner=line(0,3,base*(1-.32*o-.2*q),-1.0472*o)+'Z',gap=.13*Math.min(1,o)+.12*Math.min(1,q);let outer='';for(let i=0;i<6;i++)outer+=line(i/2-.25+gap*.5,i/2+.25-gap*.5,base*(1+.42*o+.34*q),(k>.5?0:.5236)*o);
   if(q>.02)for(let i=0;i<(k>.5?3:4);i++){const A=(-90+(k>.5?120*i+60:90*i))/57.29578,r0=base*(k>.5?7.2:10),r1=r0+base*(k>.5?4.6:5)*q;outer+=`M${(15+r0*Math.cos(A)).toFixed(2)} ${(15+r0*Math.sin(A)).toFixed(2)}L${(15+r1*Math.cos(A)).toFixed(2)} ${(15+r1*Math.sin(A)).toFixed(2)}`;} // line tool: it opens a step further and sights slide out
@@ -1876,7 +1884,7 @@ function artPlace(L){const segs=L.map(([a,b])=>[snapPt(a),snapPt(b)]).filter(([a
 const INK_BRUSH=true,INK_HOLD=400,INK_STEP=6,INK_EDGE=6,ERASE_R=13;let ink=null,inkEr=false;const inkOn=()=>INK_BRUSH&&LINE_ART&&cmode;
 // v146 (Jordan: "continuing to hold without moving the cursor changes the cursor again... which makes it the line tool that you drag straight lines. When it's activated this mode letting go of drawing a line
 // will set the line and touching the screen again and dragging will continue the line. Exit this mode by double taping"): inkLine = the line tool is on, trail = the ends set so far (last = where the next line starts)
-const INK_LINE_MS=680,INK_STILL=7;let inkLine=null;
+const INK_LINE_MS=680,INK_STILL=7,LINE_HOLD=true;let inkLine=null,inkRule=false;const ruleOn=()=>LINE_HOLD&&inkRule&&cmode&&!inkEr;
 function lineOn(){ink=null;const t=inkAt(cur[0],cur[1],true);if(!t)return false;inkLine={trail:[{p:t.p.slice(),n:hist.length}],gone:[]};lineGrab();return true;}
 // v149 (Jordan: "have holding on the sculpting cursor mode activate edit mode on whatever it's on... tap and hold for longer then turns it into the line tool, but this time it acts like the ink line tool where you release
 // and it just keeps drawing. Tap and holding takes it out of this mode"): in Sculpt a hold grabs like a double tap does (keep dragging to move it, or lift and it stays grabbed); held on without moving it lets go again,
@@ -1917,9 +1925,9 @@ function wheelDraw(){const M=plates,now=performance.now(),dt=Math.min(34,now-M.a
 // v159 (Jordan: "On ink I find myself wanting to hold down longer for the line ink tool so maybe we keep that and a third even longer hold is how you get the menu"): Ink has three steps: brush, line tool, menu.
 // The menu then lets go of the line tool this hold turned on, so lifting in the middle = the brush. INK_THREE=false = v158 (menu on the second step)
 const INK_THREE=true,INK_MENU_MORE=1000;
-function wheelTimer(gg){if(mode==='orbit'&&!WHEEL_VIEW)return;const wait=armed||zoomOn||inkLine&&mode!=='orbit'?WHEEL_ALONE:mode==='orbit'?ZOOM_HOLD_MS+WHEEL_MORE:mode!=='cursor'?WHEEL_ALONE:inkOn()&&INK_THREE&&!inkEr?INK_HOLD+INK_LINE_MS+INK_MENU_MORE:(inkOn()?INK_HOLD:EDIT_HOLD)+WHEEL_MORE;gg.il0=!!inkLine;
+function wheelTimer(gg){if(mode==='orbit'&&!WHEEL_VIEW)return;const wait=armed||zoomOn||inkLine&&mode!=='orbit'?WHEEL_ALONE:mode==='orbit'?ZOOM_HOLD_MS+WHEEL_MORE:mode!=='cursor'?WHEEL_ALONE:inkOn()&&INK_THREE&&!inkEr?INK_HOLD+INK_LINE_MS+INK_MENU_MORE:(inkOn()?INK_HOLD:EDIT_HOLD)+WHEEL_MORE;gg.il0=!!inkLine;gg.r0=inkRule;
   gg.wh=setTimeout(()=>{if(g===gg&&!gg.moved&&!gg.two&&!gg.sweep&&!gg.got&&!gg.bs&&!gg.brush&&!gg.circ&&ptrs.size===1&&!(ink&&ink.moved))wheelOpen(gg);},wait);}
-function wheelOpen(gg){if(gg.hold)clearTimeout(gg.hold);if(gg.swt)clearTimeout(gg.swt);glide=null;lastTap=null;if(ink)inkCancel();if(gg.il){lineDrop();pinLine();if((cmode||LINE_ONE)&&!gg.il0)inkLine=null;}if(gg.hold2)clearTimeout(gg.hold2);gg.il=gg.ink=gg.held=gg.pan=false;gg.wheel=true;
+function wheelOpen(gg){if(gg.hold)clearTimeout(gg.hold);if(gg.swt)clearTimeout(gg.swt);glide=null;lastTap=null;if(ink)inkCancel();if(LINE_HOLD)inkRule=gg.r0;if(gg.il){lineDrop();pinLine();if((cmode||LINE_ONE)&&!gg.il0)inkLine=null;}if(gg.hold2)clearTimeout(gg.hold2);gg.il=gg.ink=gg.held=gg.pan=false;gg.wheel=true;
   const [tx,ty]=gg.l,m=WHEEL_R+36,top=170+m-60;let x=Math.max(m,Math.min(innerWidth-m,cur[0])),y=Math.min(innerHeight-m,cur[1]);if(Math.abs(tx-x)<m+20&&ty>y-40)y=Math.min(y,ty-m-34);y=Math.max(top,y); // clear of the thumb and of the name at the top
   const M=plates,L=wheelTools();wheel={s:[tx,ty],d:[0,0],pick:-1,L};M.L=L;M.h=L.map(()=>0);M.o=M.v=0;M.d=[0,0];M.f=cur.slice();M.c=[x,y];M.tri=morph.k>.5&&mode!=='orbit';M.R=mode==='orbit'?41:opening.o>.5?22:14;M.at=performance.now();
   wheelEl.innerHTML=L.map(([,n,d])=>`<g><path stroke-linejoin="round"/><g><path transform="translate(-12 -20)" d="${d}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><text y="16.5" text-anchor="middle" fill="currentColor">${n}</text></g></g>`).join('')+'<circle fill="#f19e52" stroke="#3a0c2c" stroke-width="3"/>';
@@ -1929,13 +1937,19 @@ function wheelMove(x,y){if(!wheel)return;const dx=x-wheel.s[0],dy=y-wheel.s[1],d
 function wheelShut(){const k=wheel&&wheel.pick>=0?wheel.L[wheel.pick][0]:null;wheel=null;return k;}
 function toolBase(ink){if(cmode!==ink){swapMode();said=null;return;}const held=mode!=='cursor'&&mode!=='orbit'||back;letGo(!held);if(held)tidy();}
 function toolPick(id,was){if(!id){if(inkLine&&mode==='cursor')pinLine();return;}said=null;
+  if(LINE_HOLD&&cmode&&id==='line'){toolBase(true);inkEr=false;inkRule=true;curCc=null;linesDirty=true;return;}
   if(id==='line'){if(inkLine){if(mode==='orbit'){mode='cursor';back=null;}armed=null;pinLine();return;}toolBase(cmode);inkEr=false;curCc=null;refresh();const t=cmode?inkAt(cur[0],cur[1],true):target;if(!t){say('Put the circle on the shape first');return;}inkLine={trail:[{p:t.p.slice(),n:hist.length}],gone:[]};pinLine();linesDirty=true;return;}
   if(id==='pan'||id==='zoom'){if(inkLine&&!was.il0)inkLine=null;if(mode!=='orbit'){back=mode==='cursor'?null:mode;mode='orbit';}armed=id;zoomOn=id==='zoom';zoomP=null;zoomV=0;return;}
   if(id==='edit'||id==='select'){const has=!cmode&&(mode==='orbit'?back:mode);if(!(id==='select'&&has&&/^(face|lmove|mmove)$/.test(has))){toolBase(false);refresh();dtap();}else if(mode==='orbit'){mode=back;back=null;}
     if(id==='select')armed='select';if(mode==='cursor')say(id==='edit'?'Nothing under the circle':'Put the circle on something, then drag');meshDirty=true;linesDirty=true;return;}
-  const er=inkEr&&cmode;toolBase(true);inkEr=id==='eraser'||id==='size'&&er;curCc=null;if(id==='size')armed='size';linesDirty=true;}
+  const er=inkEr&&cmode;toolBase(true);inkEr=id==='eraser'||id==='size'&&er;if(id!=='size')inkRule=false;curCc=null;if(id==='size')armed='size';linesDirty=true;}
 // v160 (Jordan: "I also sort of miss needing to tap and hold each edge line so maybe we bring that back"): in Sculpt one hold = one line, lifting it is Sculpt again. The ink line tool still draws on. LINE_ONE=false = v149-v159
-const LINE_ONE=true,lineOnce=()=>{if(LINE_ONE&&!cmode)inkLine=null;};
+// v166 (Jordan: "For ink I'd also like the tap and hold longer to just draw a line and when you release it stays that tool but doesn't draw another line immediately. Taping and holding longer switches to free draw
+// and line draw basically and tapping and holding short makes it draw"): inkRule = Ink draws straight lines. Short hold = draw with the tool in hand, one line per hold; longer hold = the other tool, in hand at once.
+// LINE_HOLD=false = v165 (the line tool drew on with every drag)
+const LINE_ONE=true,lineOnce=()=>{if(cmode?LINE_HOLD:LINE_ONE)inkLine=null;};
+function ruleHold(gg){if(!lineOn())return;lastTap=null;gg.held=true;gg.hold2=setTimeout(()=>{if(g!==gg||gg.moved||gg.two||ptrs.size!==1||!inkLine)return;lineDrop();inkLine=null;inkRule=false;gg.il=false;brushHold(gg);say('Ink');refresh();},INK_LINE_MS);refresh();}
+function brushHold(gg){gg.held=true;gg.ink=true;lastTap=null;pending=null;back=null;anchor=null;live=null;mode='draw';inkStart();}
 function holdLine(gg){refresh();if(!target)return;const at=cur.slice(),keep={lastPull,trace};lastTap=null;inkLine={trail:[{p:target.p.slice(),n:hist.length}],gone:[]};lineGrab();
   if(!WHEEL)gg.hold2=setTimeout(()=>{if(g!==gg||gg.moved||gg.two||ptrs.size!==1||!inkLine)return;letGo();lastPull=keep.lastPull;trace=keep.trace;cur=at;gg.il=false;gg.held=false;refresh();dtap();if(mode!=='cursor'){gg.got=true;meshDirty=true;linesDirty=true;}refresh();},INK_LINE_MS);
   refresh();}
@@ -2140,7 +2154,8 @@ cv.addEventListener('pointerdown',e=>{if(!g&&hybHome){cur=hybHome.t.slice();hybH
       inkLine=null;if(!cmode){letGo();gg.out=true;say('Sculpt');refresh();return;}gg.held=true;gg.ink=true;lastTap=null;anchor=null;live=null;mode='draw';inkStart();say('Ink brush');refresh();},INK_LINE_MS);
     else if(HOLD_EDIT&&!cmode&&mode==='cursor'&&!back)gg.hold=setTimeout(()=>{if(g===gg&&!gg.sweep&&!gg.moved&&!gg.two&&ptrs.size===1&&mode==='cursor')(HOLD_LINE?holdLine:holdGrab)(gg);},EDIT_HOLD);
     else if((mode==='cursor'||mode==='orbit')&&!back&&!zoomOn&&!inkLine)gg.hold=setTimeout(()=>{if(g!==gg||gg.sweep||gg.brush||gg.moved||gg.two||ptrs.size!==1)return;
-      if(inkOn()){gg.held=true;gg.ink=true;lastTap=null;pending=null;back=null;anchor=null;mode='draw';inkStart();if(!inkEr&&(!WHEEL||INK_THREE))gg.hold2=setTimeout(()=>{if(g===gg&&ink&&!ink.moved&&!gg.two&&ptrs.size===1&&lineOn()){say('Line');refresh();}},INK_LINE_MS);refresh();return;}
+      if(ruleOn()){ruleHold(gg);return;}
+      if(inkOn()){gg.held=true;gg.ink=true;lastTap=null;pending=null;back=null;anchor=null;mode='draw';inkStart();if(!inkEr&&(!WHEEL||INK_THREE))gg.hold2=setTimeout(()=>{if(g===gg&&ink&&!ink.moved&&!gg.two&&ptrs.size===1&&lineOn()){if(LINE_HOLD)inkRule=true;say('Line');refresh();}},INK_LINE_MS);refresh();return;}
       refresh();if(!target)return;
       gg.held=true;mode='draw';back=null;lastTap=null;pending=null;anchor={p:target.p.slice(),kind:target.kind};if(cmode&&LINE_ART)artHold(...ptrs.values().next().value);refresh();},inkOn()&&mode==='cursor'?INK_HOLD:420);}
   else if(ptrs.size>2){twistEnd();if(psize)sizeEnd();pinch=null;if(tt&&ptrs.size===3){tt.n=3;tt.p.set(e.pointerId,[e.clientX,e.clientY]);}else tt=null;}
@@ -2839,7 +2854,7 @@ function slideLoose(v){const B=JSON.parse(msel.loose.before),p=msel.pts[0],q=add
 function dtap(){
   {const a=armed;armed=null;if(a==='select'&&mode==='cursor'){say('Sculpt');return;}}
   if(inkLine&&!cmode){letGo();say('Sculpt');return;}
-  if(cmode&&LINE_ART){const ln=inkLine;letGo(true);if(ln){inkEr=false;say('Ink brush');return;}if(INK_BRUSH){inkEr=!inkEr;curCc=null;say(inkEr?'Eraser':'Ink');}return;}
+  if(cmode&&LINE_ART){const ln=inkLine||ruleOn();letGo(true);inkRule=false;if(ln){inkEr=false;say('Ink brush');return;}if(INK_BRUSH){inkEr=!inkEr;curCc=null;say(inkEr?'Eraser':'Ink');}return;}
   if(cmode){letGo(true);pickColour(cur[0],cur[1]);return;} // Color mode: take the colour
   const editing=mode==='draw'||mode==='face'||mode==='lmove'||mode==='pmove'||mode==='mmove'||(mode==='orbit'&&(back==='draw'||back==='face'||back==='lmove'||back==='pmove'||back==='mmove'));
   traceSeam=null;
@@ -3298,7 +3313,7 @@ function up(e){
   if(!was.got&&e.timeStamp-was.t0<450&&(!was.moved||travel<16)&&!(was.grab&&travel>=16)){cancelDrag();
     // v120 (Jordan: "This should not grab the edge. The dot is on the face"): a thumb rolls a little while tapping. A tap leaves the circle and the view exactly where they were when it touched down, so what the dot showed is what gets grabbed
     cur=was.cur.slice();Object.assign(cam,JSON.parse(was.cam));camera();refresh();
-    if(was.dt&&mode==='orbit'){lastTap=null;const b=back;if(inkLine||b&&b!=='cursor'||inkOn()&&inkEr)dtap();mode='cursor';back=null;refresh();return;} // v153 (Jordan: "double tap in any tool sort of exit out back to the base one"): from Orbit too, whatever was paused there
+    if(was.dt&&mode==='orbit'){lastTap=null;const b=back;if(inkLine||b&&b!=='cursor'||inkOn()&&(inkEr||ruleOn()))dtap();mode='cursor';back=null;refresh();return;} // v153 (Jordan: "double tap in any tool sort of exit out back to the base one"): from Orbit too, whatever was paused there
     tap(e.timeStamp);return;}
   if(mode==='face'){faceDragEnd();return;}
   if(mode==='lmove'){lineDragEnd();return;}
