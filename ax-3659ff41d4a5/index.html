@@ -1122,12 +1122,20 @@ function draw(){
 }
 let glide=null,orbitPiv=null,orbitPivS=null,glideT=0;
 // Jordan v54: "try orbit being normal for a little while": plain turn around the shape's middle (it stays where it is on screen, no recentre); surface panning code kept
-const ORBIT_NORMAL=false; // v138 (Jordan: "I'm doing a lot of pinching and rotating and I wish I had our old rotate method"): the surface-panning orbit of v34/v50 is back; true = plain turn round the middle
+const ORBIT_NORMAL=true; // v141 (Jordan: "Convert orbit back to normal how it was"): the plain turn of v54-v137 is back; true = plain turn round the middle (with ORBIT_DRIFT, see below); false = surface pan that also turns (v140). v138 (Jordan: "I'm doing a lot of pinching and rotating and I wish I had our old rotate method"): the surface-panning orbit of v34/v50 is back; true = plain turn round the middle
 function shapeMid(){const lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9];for(const f of faces)for(const p of f.o)for(let k=0;k<3;k++){lo[k]=Math.min(lo[k],p[k]);hi[k]=Math.max(hi[k],p[k]);}return lo[0]>hi[0]?[0,0,0]:lerp(lo,hi,0.5);}
+// Not in use (needs ORBIT_NORMAL), Jordan took the idea the other way round, see EDGE_TURN: while the plain orbit turns, the circle drifts the other way from your finger, toward the side turning into view: this share of the finger's travel
+// (0 = stays put, negative = with the finger), easing out at DRIFT_MAX px from where it was. Turning back brings it back.
+const ORBIT_DRIFT=0,DRIFT_MAX=100;let drift=null;
+function driftStep(dx,dy){if(!ORBIT_DRIFT||back)return;if(!drift||Math.hypot(drift.at[0]-cur[0],drift.at[1]-cur[1])>1)drift={home:cur.slice(),r:[0,0],at:cur};
+  const r=[drift.r[0]-dx*ORBIT_DRIFT,drift.r[1]-dy*ORBIT_DRIFT],l=Math.hypot(r[0],r[1]),k=l>2*DRIFT_MAX?2*DRIFT_MAX/l:1;r[0]*=k;r[1]*=k;
+  const e=l<1e-6?1:DRIFT_MAX*Math.tanh(l*k/DRIFT_MAX)/(l*k),q=[Math.max(0,Math.min(innerWidth,drift.home[0]+r[0]*e)),Math.max(0,Math.min(innerHeight,drift.home[1]+r[1]*e))];
+  if(!hitModel(rayAt(q[0],q[1]))&&hitModel(rayAt(cur[0],cur[1])))return; // never drifts off the shape
+  cur=q;drift.r=r;drift.at=q;}
 function orbitStep(dx,dy){
   if(!back&&crawl){crawlMove(dx,dy);return;} // Jordan v39: back to the surface panning (v38's centred turn was liked less)
   else{const P=orbitPiv;camera();const s=P?len(sub(P,eye)):0; // holding something (or off the shape): turn around it
-    cam.yaw-=dx*0.009;cam.pitch=Math.max(-1.45,Math.min(1.45,cam.pitch+dy*0.009));if(P&&orbitPivS)keepAt(P,orbitPivS,s);else camera();}}
+    const p0=cam.pitch;cam.yaw-=dx*0.009;cam.pitch=Math.max(-1.45,Math.min(1.45,cam.pitch+dy*0.009));if(P&&orbitPivS)keepAt(P,orbitPivS,s);else camera();if(ORBIT_NORMAL)driftStep(dx,(cam.pitch-p0)/0.009);}}
 // Jordan v36: a quick swipe in Orbit carries on a little after you let go, then slows to a stop
 function glideTick(){const now=performance.now(),dt=Math.min(50,now-glideT);glideT=now;
   if(!glide)return;if(mode!=='orbit'||g){glide=null;return;}
@@ -1211,6 +1219,32 @@ function crawlTick(){ // safety only: if the surface under the circle tips too f
   let ax=cross(b,N);if(len(ax)<1e-6)ax=camBasis.u;ax=norm(ax);
   const s=len(sub(crawl.p,eye));setDir(rotV(b,ax,(ang-CRAWL_CONE)*(1-Math.exp(-dt/(ORBIT_V34?0.09:0.28)))));keepAt(crawl.p,cur,s);dirty=true;}
 
+// ---------- v141: the circle takes the view along ----------
+// Jordan: "The cursor mode as you get closer to the edge it begins to move and with the cursor you can drag the camera along as well. It might be less switching back and forth"
+// On the shape, the closer the circle gets to the outline it is heading for, the more of the thumb's travel turns the shape instead, so the next side comes round to the circle.
+// Zoomed in, the edge of the screen does the same by sliding the view. While a line is being drawn the circle stops on the outline first and only turns the shape once you push on past EDGE_PUSH px, so ending a line on an edge stays easy. false = the circle never moves the view
+const EDGE_TURN=true,EDGE_ZONE=52,EDGE_PUSH=40;
+function onShape(x,y){return !!hitModel(rayAt(x,y));}
+function outlineAhead(ux,uy,Z){ // px from the circle to the outline in this direction, Z if further; a gap with more shape behind it is no outline
+  let a=0,b=Z;for(let i=8;i>=1;i--)if(onShape(cur[0]+ux*Z*1.5*i/8,cur[1]+uy*Z*1.5*i/8)){if(Z*1.5*i/8>=Z)return Z;a=Z*1.5*i/8;b=a+Z*1.5/8;break;}else b=Math.min(b,Z*1.5*i/8);
+  for(let i=0;i<4;i++){const m=(a+b)/2;if(onShape(cur[0]+ux*m,cur[1]+uy*m))a=m;else b=m;}return Math.min(Z,a);}
+function edgeWalk(mx,my){const L=Math.hypot(mx,my),n=Math.max(1,Math.min(40,Math.ceil(L/8)));for(let i=0;i<n;i++)edgeStep(mx/n,my/n);}
+function edgeStep(mx,my){const l=Math.hypot(mx,my);if(l<1e-6)return;camera();
+  const put=(x,y)=>{cur=[Math.max(0,Math.min(innerWidth,x)),Math.max(0,Math.min(innerHeight,y))];},h=hitModel(rayAt(cur[0],cur[1]));if(!h){put(cur[0]+mx,cur[1]+my);return;}
+  const M=shapeMid(),ppu=innerHeight/(2*Math.tan(FOV/2)*Math.max(0.05,len(sub(M,eye)))),b=bounds(),R=len(sub(b.b,b.a))/2*ppu,Z=Math.max(16,Math.min(EDGE_ZONE,R*0.4));
+  const ease=t=>{t=Math.max(0,Math.min(1,t));return t*t*(3-2*t);},ah=outlineAhead(mx/l,my/l,Z);let w=ease((Z-ah)/(Z-5));
+  if(mode==='draw'&&g){w=0;if(ah<l+3){g.push=(g.push||0)+l-Math.max(0,ah-2);w=ease((g.push-EDGE_PUSH)/40);if(w&&g.via===undefined)g.via=target&&anchor&&facesAt(target.p).some(i=>facesAt(anchor.p).includes(i))?target.p.slice():null;if(!w){const t=Math.max(0,ah-2)/l;put(cur[0]+mx*t,cur[1]+my*t);return;}}}
+  let fx=mx*(1-w),fy=my*(1-w);
+  if(w>0){const mid=toScreen(M),s=len(sub(M,eye)),k=1.1/Math.max(90,Math.hypot(mid[0]-cur[0],mid[1]-cur[1])),p0=cam.pitch;
+    cam.yaw+=mx*w*k;cam.pitch=Math.max(-1.45,Math.min(1.45,cam.pitch-my*w*k));fy+=my*w-(p0-cam.pitch)/k; // straight above or below there is nothing more to turn: the circle just moves on
+    keepAt(M,mid,s);}
+  const side=(v,d,lo,hi)=>d<0?ease((lo-v)/(lo-18)):d>0?ease((v-hi.a)/hi.b):0,W0=innerWidth,H0=innerHeight, // zoomed in: near the edge of the screen the view slides along
+    sx=fx*side(cur[0],fx,64,{a:W0-64,b:46}),sy=fy*side(cur[1],fy,120,{a:H0-150,b:110});
+  if(sx||sy){const q=hitModel(rayAt(cur[0],cur[1])),k=(q?q.t*dot(rayAt(cur[0],cur[1]).d,camBasis.f):cam.dist)*Math.tan(FOV/2)*2/innerHeight;cam.target=add(cam.target,add(mul(camBasis.r,sx*k),mul(camBasis.u,-sy*k)));camera();fx-=sx;fy-=sy;}
+  put(cur[0]+fx,cur[1]+fy);
+  if(w>0&&!onShape(cur[0],cur[1])){const mid=toScreen(M);let a=0,b=1;const at=t=>[cur[0]+(mid[0]-cur[0])*t,cur[1]+(mid[1]-cur[1])*t]; // turning can make the shape narrower on screen: the circle stays on its rim
+    let ok=0;for(let i=1;i<=10;i++)if(onShape(...at(i/20))){ok=i/20;break;}if(ok&&Math.abs(cam.pitch)<1.449){a=ok-0.05;b=ok;for(let i=0;i<4;i++){const m=(a+b)/2;if(onShape(...at(m)))b=m;else a=m;}const q=at(b);put(q[0],q[1]);}}
+}
 // ---------- picking ----------
 function rayAt(x,y){ // css px -> world ray
   const nx=(x/innerWidth)*2-1, ny=1-(y/innerHeight)*2, t=Math.tan(FOV/2);
@@ -1428,7 +1462,10 @@ let cur=[innerWidth/2,innerHeight*0.45];
 const curEl=document.getElementById('cur'),litEl=document.getElementById('lit'),ancEl=document.getElementById('anc'),modeEl=document.getElementById('mode');
 const hint=document.getElementById('hint');
 let inkT=null; // Color mode: the line under the circle
-function refresh(){target=snap(cur[0],cur[1]);if(mode==='draw'&&anchor&&target)target=axisLock(anchor.p,target);live=(mode==='draw'&&anchor&&target)?connect(anchor.p,target.p):null;linesDirty=true;dirty=true;}
+// v141: a line pushed round the outline goes round the side you pushed over, not the back way when that happens to be about as short
+function lineVia(a,b){const A=connect(a,b),v=g&&g.via;if(!A||!v||same(a,v)||same(v,b))return A;const far=A.every(([p,q])=>{const d=sub(q,p),t=Math.max(0,Math.min(1,dot(sub(v,p),d)/Math.max(1e-12,dot(d,d))));return len(sub(lerp(p,q,t),v))>0.25;});if(!far)return A;
+  const B1=connect(a,v),B2=connect(v,b),L=S=>S.reduce((x,[p,q])=>x+len(sub(p,q)),0);return B1&&B2&&L(B1)+L(B2)<=L(A)*1.35?B1.concat(B2):A;}
+function refresh(){target=snap(cur[0],cur[1]);if(mode==='draw'&&anchor&&target)target=axisLock(anchor.p,target);live=(mode==='draw'&&anchor&&target)?lineVia(anchor.p,target.p):null;linesDirty=true;dirty=true;}
 // v90: how light is what the circle sits on (the side's colour with its halftone mixed in, as in the shader)?
 let curDk=false,curCc='';
 // the triangle's middle shows what holding here gives: dark, or light over a line that is dark already
@@ -1779,7 +1816,8 @@ cv.addEventListener('pointermove',e=>{
   } else {
     // trackpad: a bit faster than the thumb, faster thumb = further
     const sp=Math.hypot(dx,dy)/dt, gain=1.05+Math.min(1.35,sp*0.9);
-    cur=[Math.max(0,Math.min(innerWidth,cur[0]+dx*gain)),Math.max(0,Math.min(innerHeight,cur[1]+dy*gain))];
+    if(EDGE_TURN&&!g.brush&&(mode==='cursor'||mode==='draw'))edgeWalk(dx*gain,dy*gain);
+    else cur=[Math.max(0,Math.min(innerWidth,cur[0]+dx*gain)),Math.max(0,Math.min(innerHeight,cur[1]+dy*gain))];
   }
   if(g.brush){strokeMove([cur0[0],cur0[1]],cur);}
   hint.style.opacity=0;refresh();
