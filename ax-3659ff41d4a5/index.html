@@ -1298,7 +1298,7 @@ function settleTick(){if(!settle)return;if(mode!=='orbit'||g){settle=null;return
   camera();if(settle0P){const u=settle?Math.min(1,(performance.now()-settle.t0)/settle.T):1,e=u<0.5?4*u*u*u:1-Math.pow(-2*u+2,3)/2;keepAt(lerp(settle0P.p0,settle0P.p1,e),cur,settle0P.s);if(crawl&&settle0P.p1!==settle0P.p0&&u>=1){crawl.p=settle0P.p1.slice();}}refresh();if(!settle)settle0P=null;}
 let settle0P=null;
 function gridTick(){const now=performance.now(),dt=Math.min(50,now-gridT),w=INK_CLEAN&&cmode&&mode!=='orbit'?INK_GRID:0;gridT=now;if(gridA===w)return;gridA+=(w-gridA)*(1-Math.exp(-dt/90));if(Math.abs(gridA-w)<.004)gridA=w;dirty=true;} // in Ink the grid fades out for Orbit and back in
-function loop(){spinTick();zoomTick();camEaseTick();recentreTick();glideTick();settleTick();hybTick();ctrTick();crawlTick();gridTick();draw();overlay();requestAnimationFrame(loop);}
+function loop(){spinTick();lineSeeTick();zoomTick();camEaseTick();recentreTick();glideTick();settleTick();hybTick();ctrTick();crawlTick();gridTick();draw();overlay();requestAnimationFrame(loop);}
 // ---------- Jordan v34: Orbit crawls over the surface ----------
 // Orbit = the big moves, Cursor = the detail. In Orbit the circle stays where it is on screen and the shape rolls
 // under it: dragging walks the spot under the circle across the surface (over edges onto the next face), and the
@@ -1392,6 +1392,18 @@ const ORBIT_AIM=true,ORBIT_WALK=.6,orbitAim=()=>ORBIT_AIM&&mode==='orbit'&&!back
 const ORBIT_FOLLOW=150;
 function orbitFollow(L){if(!ORBIT_FOLLOW)return;camera();const h=hitModel(rayAt(cur[0],cur[1])),P=h?h.p:shapeMid(),s=h?cur:toScreen(P),f=1-Math.exp(-L/ORBIT_FOLLOW),x=(innerWidth/2-s[0])*f,y=(innerHeight/2-s[1])*f,k=dot(sub(P,eye),camBasis.f)*Math.tan(FOV/2)*2/innerHeight;
   cam.target=add(cam.target,add(mul(camBasis.r,-x*k),mul(camBasis.u,y*k)));camera();if(h)cur=[cur[0]+x,cur[1]+y];}
+// v177 (Jordan, drawing along the bottom of a sunken eye with its rim in the way: "how would we make it so that the camera actually sort of followed the line so it wasn't obscured by this thing?"): while a line is in hand
+// and something in front hides the side it is being drawn on, just ahead of the circle, the view turns to look onto that side until it is clear. The spot under the circle stays under it. Not for the brush. false = v176
+const LINE_SEE=true,SEE_AHEAD=[0,16,32,50,70],SEE_RATE=1.7;let seeV=0,seeT=0;
+function lineSeeTick(){const now=performance.now(),dt=Math.min(40,now-seeT)/1000;seeT=now;if(!LINE_SEE||!g||g.two||!g.moved||ink||mode!=='draw'||!anchor){seeV=0;return;}camera();
+  const d=g.sd&&Math.hypot(...g.sd)>.5?mul([g.sd[0],g.sd[1],0],1/Math.hypot(...g.sd)):null,h0=hitModel(rayAt(cur[0],cur[1])),I=new Set(facesAt(anchor.p));if(h0)I.add(h0.fi);let hit=null;
+  const under=(f,x,y)=>{const r=rayAt(x,y),k=dot(r.d,f.n);if(k>-1e-3)return null;const t=dot(sub(f.o[0],r.o),f.n)/k,p=add(r.o,mul(r.d,t));return t>0&&inFace(f,p,1e-4)>=0?{p,t,r}:null;};
+  for(const i of I){const f=faces[i];if(!f)continue;for(const a of SEE_AHEAD){for(const w of a?[0,-.5,.5]:[0]){if(a&&!d)continue;const x=cur[0]+(d?d[0]*a-d[1]*a*w:0),y=cur[1]+(d?d[1]*a+d[0]*a*w:0),u=under(f,x,y);if(!u)continue;const h=hitModel(u.r);if(h&&h.t<u.t-.008){hit={f,near:a};break;}}if(hit)break;}if(hit)break;}
+  const n=hit&&hit.f.n,flat=n&&Math.hypot(n[0],n[2])<.05,e=n&&norm(sub(eye,cam.target));let dy=0,dp=0;
+  if(n){if(!flat){const a=Math.atan2(n[0],n[2])-Math.atan2(e[0],e[2]);dy=Math.atan2(Math.sin(a),Math.cos(a));}dp=Math.asin(Math.max(-1,Math.min(1,n[1])))-Math.asin(Math.max(-1,Math.min(1,e[1])));}
+  const L=Math.hypot(dy,dp),want=L>.01?SEE_RATE*Math.min(1,L/.25)*(1-hit.near/110):0;seeV+=(want-seeV)*(1-Math.exp(-dt/.09));if(!L||L<.01||seeV<.02)return; // gently in, slower the further ahead it is hidden
+  const u=under(hit.f,cur[0],cur[1]),P=u?u.p:h0?h0.p:anchor.p,at=u||h0?cur.slice():toScreen(anchor.p).slice(0,2),s=len(sub(P,eye)),q=Math.min(1,seeV*dt/L);
+  cam.yaw+=dy*q;cam.pitch=Math.max(-1.45,Math.min(1.45,cam.pitch+dp*q));keepAt(P,at,s);refresh();}
 function edgeStep(mx,my){const l=Math.hypot(mx,my);if(l<1e-6)return;camera();
   const put=(x,y)=>{cur=[Math.max(0,Math.min(innerWidth,x)),Math.max(0,Math.min(innerHeight,y))];},h=hitModel(rayAt(cur[0],cur[1]));const aim=orbitAim()?ORBIT_WALK:mode==='cursor'||LINE_TURN&&mode==='draw'&&!ink?WALK_TURN:0;let cut=1;if(!h&&!aim){put(cur[0]+mx,cur[1]+my);return;}
   const M=shapeMid(),ppu=innerHeight/(2*Math.tan(FOV/2)*Math.max(0.05,len(sub(M,eye)))),b=bounds(),R=len(sub(b.b,b.a))/2*ppu,Z=Math.max(16,Math.min(EDGE_ZONE,R*0.4));
@@ -2333,7 +2345,7 @@ cv.addEventListener('pointermove',e=>{
   if(armed==='select'&&!g.sweep&&!g.armT&&mode!=='orbit'&&Math.hypot(e.clientX-g.s[0],e.clientY-g.s[1])>9){g.armT=true;lastTap={t:e.timeStamp,mode,back,c:cur.slice(),pending,target};if(sweepStart()){g.sweep=true;g.arm=true;if(g.hold)clearTimeout(g.hold);}lastTap=null;}
   if(!g.held&&!g.brush&&!g.sweep&&!zoomOn&&!g.pan&&circMove(e))return;
   const dx=e.clientX-g.l[0],dy=e.clientY-g.l[1],dt=Math.max(1,e.timeStamp-g.lt),cur0=cur;
-  g.l=[e.clientX,e.clientY];g.lt=e.timeStamp;
+  g.l=[e.clientX,e.clientY];g.lt=e.timeStamp;{const k=Math.exp(-Math.hypot(dx,dy)/14),q=g.sd||[0,0];g.sd=[q[0]*k+dx,q[1]*k+dy];}
   if(Math.hypot(e.clientX-g.s[0],e.clientY-g.s[1])>9)g.moved=true;
   if(g.sweep){if(g.moved)sweepMove(dx,dy,dt);return;}
   // a tap never moves anything: grabbed things only follow once the finger has really travelled
