@@ -485,7 +485,7 @@ function rideAlong(faces,list,hit,mv){const R=new Map();
 let LOCK=new Set();
 function fence(faces,pts,L,v){const segs=[];for(const g of L)for(const x of g)if(!isPaint(x))segs.push(x);LOCK=new Set();if(!segs.length)return faces;
   const done=new Set(),eq=(p,q)=>glen(gsub(p,q))<1e-6,hit=p=>pts.some(q=>eq(p,q));let out=faces;const fresh=[],ends=[];
-  for(const f of faces){if(done.has(f)||![f.o,...f.h].some(l=>l.some(hit)))continue;const inPl=Math.abs(gdot(v,f.n))<1e-9,G=faces.filter(g=>gdot(g.n,f.n)>1-1e-6&&g.o.every(p=>Math.abs(planeDist(f,p))<2e-5));G.forEach(g=>done.add(g));
+  for(const f of faces){if(done.has(f)||f.cg||![f.o,...f.h].some(l=>l.some(hit)))continue;const inPl=Math.abs(gdot(v,f.n))<1e-9,G=faces.filter(g=>gdot(g.n,f.n)>1-1e-6&&g.o.every(p=>Math.abs(planeDist(f,p))<2e-5));G.forEach(g=>done.add(g));
     const S=segs.filter(x=>Math.abs(planeDist(f,x[0]))<1e-4&&Math.abs(planeDist(f,x[1]))<1e-4);if(!S.length)continue;
     for(const U of G.length>1?mergeSame(G.map(g=>({o:g.o,h:g.h,n:g.n}))).faces:[f]){const patch=G.length>1?G.filter(g=>inFace(U,interiorOf(g),1e-6)>0):[f];if(![U.o,...U.h].some(l=>l.some(hit))||new Set(patch.map(g=>g.c||'')).size>1)continue;
       const onto=p=>{for(const a of [U.o,...U.h].flat())if(glen(gsub(a,p))<1.5e-3)return a;let b=gsub(p,gmul(f.n,planeDist(f,p))),bd=1.5e-3; // line ends a hair off the side's edge sit on it
@@ -505,8 +505,76 @@ function fence(faces,pts,L,v){const segs=[];for(const g of L)for(const x of g)if
   const N=pts.concat(ends,fresh.flatMap(g=>[g.o,...g.h].flat())); // the ends of the fence become points of the neighbouring sides too
   return out.map(g=>{const ins=l=>l.flatMap((a,i)=>{const b=l[(i+1)%l.length],ab=gsub(b,a),l2=gdot(ab,ab),T=[];if(l2<1e-12)return [a];for(const p of N){const t=gdot(gsub(p,a),ab)/l2;if(t>1e-4&&t<1-1e-4&&glen(gsub(gadd(a,gmul(ab,t)),p))<2e-4&&!T.some(x=>Math.abs(x.t-t)<1e-5))T.push({t,p});}
       return [a,...T.sort((x,y)=>x.t-y.t).map(x=>x.p.slice())];});return Object.assign({},g,{o:ins(g.o),h:g.h.map(ins)});});}
-function swing(faces,hit,mv){const RD=rideAlong(faces,faces,hit,mv),done=new Set();let out=faces;if(LOCK.size)for(const k of RD.keys())if(LOCK.has(k)){RD.clear();break;}
-  for(const f of faces){if(done.has(f)||f.lk||![f.o,...f.h].some(l=>l.some(hit)))continue;const G=faces.filter(g=>!g.lk&&gdot(g.n,f.n)>1-1e-6&&g.o.every(p=>Math.abs(planeDist(f,p))<2e-5));G.forEach(g=>done.add(g));
+// v169 (Jordan: "I want to move the edge and have the eye and nose stay attached to the plane", "sort of deform with the one plane as I'm moving it"): until now a side with more corners than
+// can stay in one plane was creased all round its eye and nose, a fan of folds to every point of them. Now the side is bent as if nothing stood on it: only its own corners and the lines that
+// fence off a part of it (v137) decide the few folds, and everything on it (eye, nose, line ends) is carried by the piece it lies on, stretching with it. A line that runs through the nose counts
+// as going straight on under it. Of all the ways to fold the side, the one with the fewest folds that keeps them off the eye and nose is taken. Gives {faces: cut along the folds, RD}, or null = as before
+const CAGE_ON=true;let CAGE=null;
+// once a side has been bent, the nose stands half on one piece and half on the next: a bite out of each piece's outline. Where the outline runs straight on past the bite, the bite counts as something standing on it
+function bites(U,hit){let o=U.o.slice();const h=[];for(let go=true;go;){go=false;const n=o.length;
+    for(let i=0;i<n&&!go;i++)for(let k=2;k<=Math.min(8,n-2)&&!go;k++){const at=j=>o[(j+2*n)%n],a=at(i),b=at(i+k),run=[];for(let j=1;j<k;j++)run.push(at(i+j));if(run.some(hit))continue;
+      const u=gsub(b,a),l=glen(u);if(l<1e-6)continue;const st=(x,y)=>{const w=gsub(y,x),m=glen(w);return m>1e-6&&gdot(w,u)/(m*l)>1-1e-7;};if(!st(at(i-1),a)&&!st(b,at(i+k+1)))continue;
+      const w=gcross(U.n,u);if(!run.every(p=>gdot(gsub(p,a),w)/l>1e-5))continue; // it must bite into the side
+      h.push([a,...run,b].reverse());o=o.filter(p=>!run.includes(p));go=true;}}
+  return {o,h};}
+function cage(F,pts,v,L){
+  const eq=(p,q)=>glen(gsub(p,q))<1e-6,hit=p=>pts.some(q=>eq(p,q));F=stitch(F);const RD=new Map(),segs=[],done=new Set();let out=F,any=false;
+  for(const g of L)for(const x of g)if(!isPaint(x))segs.push(x);
+  for(const f of F){if(done.has(f)||![f.o,...f.h].some(l=>l.some(hit)))continue;const G=F.filter(g=>gdot(g.n,f.n)>1-1e-6&&g.o.every(p=>Math.abs(planeDist(f,p))<2e-5));G.forEach(g=>done.add(g));
+    for(const U0 of G.length>1?mergeSame(G.map(g=>({o:g.o,h:g.h,n:g.n}))).faces:[f]){
+      if(!U0.o.some(hit))continue;const bt=bites(U0,hit);if(!U0.h.length&&!bt.h.length)continue;const U={o:bt.o,h:U0.h.concat(bt.h),n:U0.n},patch=G.length>1?G.filter(g=>inFace(U0,interiorOf(g),1e-6)>0):[f];if(new Set(patch.map(g=>g.c||'')).size>1)continue;
+      const T2=frame(f).to,same2=(a,b)=>Math.hypot(a[0]-b[0],a[1]-b[1])<1e-6,rim=new Set(U.o.map(ptKey)),rest=F.filter(g=>!patch.includes(g)),feat=[];let bad=false;
+      for(const l of U0.h){const got=new Map(l.map(p=>[ptKey(p),p])),used=new Set();let ok=true,more=true; // what stands on it, as in swing()
+        while(more&&ok){more=false;for(const g of rest){if(used.has(g))continue;const P=[g.o,...g.h].flat();if(!P.some(p=>got.has(ptKey(p)))&&![...got.values()].some(p=>inFace(g,p,1e-5)>=0))continue;
+          used.add(g);more=true;for(const p of P){const k=ptKey(p);if(rim.has(k)){ok=false;break;}got.set(k,p);}if(!ok)break;}}
+        if(!ok){bad=true;break;}if([...got.values()].some(p=>hit(p)&&Math.abs(planeDist(f,p))>1e-5)){bad=true;break;}feat.push(used);}
+      if(bad)continue;
+      const all=[...pts,...U.o,...U.h.flat(),...patch.flatMap(g=>[g.o,...g.h].flat())],on=(p,a,b)=>{const ab=gsub(b,a),t=gdot(gsub(p,a),ab)/Math.max(1e-14,gdot(ab,ab));return t>-1e-6&&t<1+1e-6&&glen(gsub(gadd(a,gmul(ab,t)),p))<1e-4;};
+      const onto=p=>{for(const a of all)if(glen(gsub(a,p))<1.5e-3)return a;let b=gsub(p,gmul(f.n,planeDist(f,p))),bd=1.5e-3;for(const [c,e] of faceEdges(U)){const ab=gsub(e,c),t=gdot(gsub(p,c),ab)/gdot(ab,ab);if(t<0||t>1)continue;const q=gadd(c,gmul(ab,t)),d=glen(gsub(q,p));if(d<bd){bd=d;b=q;}}return b;};
+      const S=segs.filter(x=>Math.abs(planeDist(f,x[0]))<1e-4&&Math.abs(planeDist(f,x[1]))<1e-4).map(x=>[onto(x[0]),onto(x[1])]).filter(x=>!eq(x[0],x[1])&&!faceEdges(U).some(([a,b])=>on(x[0],a,b)&&on(x[1],a,b))&&inFace(U,lerp(x[0],x[1],.5),1e-6)>0);
+      const br=[];for(const h of U0.h){const E=[];for(const x of S)for(const p of x)if(!E.some(q=>eq(p,q))&&h.some((a,i)=>on(p,a,h[(i+1)%h.length])))E.push(p);
+        if(E.length===2)br.push(E);else if(E.length>2){const m=gmul(E.reduce((a,b)=>gadd(a,b)),1/E.length);for(const p of E)br.push([p,m]);}}
+      const base={o:U.o,h:[],n:f.n},R=faceRegions(base,S.concat(br)),K=[...all,...S.flat(),...br.flat()];
+      for(const q of R)for(const l of [q.o,...q.h])l.forEach((p,i)=>{let b=null,bd=1e-3;for(const c of K){const d=glen(gsub(p,c));if(d<bd){bd=d;b=c;}}if(b)l[i]=b.slice();});
+      if(!pts.every(p=>Math.abs(planeDist(f,p))>1e-5||inFace(base,p,1e-5)<0||R.some(q=>q.o.some(x=>eq(x,p)))))continue; // held in the middle of nowhere
+      const E0=U.o.map((a,i)=>[a,U.o[(i+1)%U.o.length]]),held=R.map(q=>q.o.some(hit)),touch=R.map(q=>faceEdges(q).some(([a,b])=>E0.some(([c,d])=>on(lerp(a,b,.5),c,d))));
+      const corner=(l,i)=>{const a=T2(l[(i+l.length-1)%l.length]),b=T2(l[i]),c=T2(l[(i+1)%l.length]),x=[b[0]-a[0],b[1]-a[1]],y=[c[0]-b[0],c[1]-b[1]];return Math.abs(x[0]*y[1]-x[1]*y[0])>1e-5*Math.hypot(...x)*Math.hypot(...y);};
+      const must=new Set();R.forEach((q,i)=>{if(held[i]||touch[i])q.o.forEach((p,k)=>{if(corner(q.o,k)||hit(p))must.add(ptKey(p));});}); // a corner of any part is one for its neighbours too
+      const to=p=>hit(p)?gadd(p,v):p,parts=[],folds=[];
+      R.forEach((q,i)=>{if(bad||!held[i])return;const P=q.o.filter(p=>must.has(ptKey(p))),n=P.length;if(n<3||n>10){bad=true;return;}
+        const A=P.map(T2),N=P.map(to),B=N.map(T2),ar=(X,i,j,k)=>(X[j][0]-X[i][0])*(X[k][1]-X[i][1])-(X[j][1]-X[i][1])*(X[k][0]-X[i][0]),memo=new Map();
+        const tr=(i,j)=>{if(j-i<2)return [[]];const k=i*16+j;if(memo.has(k))return memo.get(k);const O=[];memo.set(k,O);for(let m=i+1;m<j;m++){if(ar(A,i,m,j)<1e-6||ar(B,i,m,j)<1e-6)continue;for(const x of tr(i,m))for(const y of tr(m,j)){O.push([[i,m,j],...x,...y]);if(O.length>1500)return O;}}return O;};
+        const nr=t=>gnorm(gcross(gsub(N[t[1]],N[t[0]]),gsub(N[t[2]],N[t[0]])));let best=null;const cr=new Map(),cross=(a,b)=>{const k=a*16+b;if(!cr.has(k)){let c=0;for(const h of U.h)if(h.some((p,i)=>segX2(A[a],A[b],T2(p),T2(h[(i+1)%h.length]))))c++;cr.set(k,c);}return cr.get(k);};
+        for(const T of tr(0,n-1)){const M=T.map(nr),E=new Map(),C=[];let w=0;T.forEach((t,x)=>{for(const [a,b] of [[t[0],t[1]],[t[1],t[2]],[t[0],t[2]]]){const k=a*16+b;if(E.has(k)){const d=gdot(M[x],M[E.get(k)]);if(d<1-1e-9){const an=Math.acos(Math.max(-1,Math.min(1,d)));C.push([a,b]);w+=.15+an*Math.hypot(A[a][0]-A[b][0],A[a][1]-A[b][1])+cross(a,b);}}else E.set(k,x);}});
+          if(!best||w<best.w-1e-9)best={w,T,C};}
+        if(!best){bad=true;return;}for(const [a,b] of best.C)folds.push([P[a],P[b]]);parts.push({T:best.T,A,N,ar});});
+      if(bad||!parts.length)continue;
+      const locked=R.filter((q,i)=>!held[i]&&touch[i]).map(q=>({o:q.o,h:[],n:f.n}));
+      const go=p=>{const h=planeDist(f,p),q=gsub(p,gmul(f.n,h)),z=T2(q);if(locked.some(l=>inFace(l,q,1e-6)>=0))return p;let b=null,bm=-1e9;
+        for(const {T,A,N} of parts)for(const [i,j,k] of T){const d=(A[j][0]-A[i][0])*(A[k][1]-A[i][1])-(A[j][1]-A[i][1])*(A[k][0]-A[i][0]),x=((z[0]-A[i][0])*(A[k][1]-A[i][1])-(z[1]-A[i][1])*(A[k][0]-A[i][0]))/d,y=((A[j][0]-A[i][0])*(z[1]-A[i][1])-(A[j][1]-A[i][1])*(z[0]-A[i][0]))/d,m=Math.min(x,y,1-x-y);
+          if(m>bm){bm=m;b=gadd(gadd(gmul(N[i],1-x-y),gmul(N[j],x)),gmul(N[k],y));}}
+        return gadd(b,gmul(f.n,h));};
+      // cut along the folds and the fence; the sides of the eye and nose get a point where a fold runs into them
+      const cut=folds.concat(S),nw=[],P2=[];for(const g of patch){const E=faceEdges(g),C=[];for(const [a,b] of cut){const A=T2(a),B=T2(b),t=[0,1],l=Math.hypot(B[0]-A[0],B[1]-A[1]);
+            for(const [c,d] of E){const c2=T2(c),d2=T2(d),ex=d2[0]-c2[0],ey=d2[1]-c2[1],den=(B[0]-A[0])*ey-(B[1]-A[1])*ex;for(const q of [c2,d2])if(onSeg2(q,A,B,1e-6))t.push(((q[0]-A[0])*(B[0]-A[0])+(q[1]-A[1])*(B[1]-A[1]))/(l*l));
+              if(Math.abs(den)>1e-12){const u=((c2[0]-A[0])*ey-(c2[1]-A[1])*ex)/den,w=((c2[0]-A[0])*(B[1]-A[1])-(c2[1]-A[1])*(B[0]-A[0]))/den;if(u>0&&u<1&&w>-1e-9&&w<1+1e-9)t.push(u);}}
+            t.sort((x,y)=>x-y);for(let i=1;i<t.length;i++)if((t[i]-t[i-1])*l>1e-5&&inFace(g,lerp(a,b,(t[i]+t[i-1])/2),1e-7)>0)C.push([lerp(a,b,t[i-1]),lerp(a,b,t[i])]);}
+        const Q=C.length?faceRegions(g,C):[g],id=g.g||newG(),KK=[...all,...cut.flat()];for(const q of Q){if(Q.length>1)for(const l of [q.o,...q.h])l.forEach((p,i)=>{let b=null,bd=2e-4;for(const c of KK){const d=glen(gsub(p,c));if(d<bd){bd=d;b=c;}}if(b)l[i]=b.slice();});
+          const x=Object.assign({},q,{c:g.c,cg:true});if(Q.length>1)x.g=id;P2.push(x);}}
+      out=stitch(out.filter(g=>!patch.includes(g)).concat(P2));any=true;
+      const pin=new Map();for(const g of out)if(g.cg&&Math.abs(planeDist(f,g.o[0]))<2e-5&&gdot(g.n,f.n)>1-1e-6)for(const p of [g.o,...g.h].flat())pin.set(ptKey(p),p);
+      for(const q of S.flat())pin.set(ptKey(q),q);
+      const seen=new Set();for(const u of feat)for(const g of u)seen.add([g.o,...g.h].flat().map(ptKey).sort().join());
+      const fk=new Set(feat.flatMap(u=>[...u].flatMap(g=>[g.o,...g.h].flat().map(ptKey))));for(const g of out){if(g.cg)continue;const P=[g.o,...g.h].flat();if(P.every(p=>fk.has(ptKey(p))||pin.has(ptKey(p)))&&P.some(p=>fk.has(ptKey(p))&&!rim.has(ptKey(p))))for(const p of P)pin.set(ptKey(p),p);}
+      for(const [k,p] of pin)if(!hit(p)){const q=go(p);if(glen(gsub(q,p))>1e-9){if(RD.has(k)&&glen(gsub(RD.get(k),q))>1e-6)return null;RD.set(k,q);}}
+    }}
+  return any?{faces:out,RD}:null;}
+// moves pts by v with every side that carries something bent as a cage; null = not possible or nothing to do
+function cageMove(F,pts,v,L){if(!CAGE_ON)return null;const C=cage(F,pts,v,L);if(!C)return null;const F0=fence(C.faces,pts,L,v);if([...C.RD.keys()].some(k=>LOCK.has(k))){LOCK=new Set();return null;}
+  CAGE=C.RD;let r;try{r=moveVerts(foldAtLines(F0,pts,v,L),pts,v,false,SOLID)||moveVerts(F0,pts,v,false,SOLID);}finally{CAGE=null;LOCK=new Set();}
+  if(!r||leaks(r.faces)&&!leaks(F)||selfCross(r.faces,1e-3)&&!selfCross(F,1e-3))return null;return {r,F0};}
+function swing(faces,hit,mv){const RD=rideAlong(faces,faces.filter(f=>!f.cg),hit,mv),done=new Set();if(CAGE)for(const [k,q] of CAGE)RD.set(k,q);let out=faces;if(LOCK.size)for(const k of RD.keys())if(LOCK.has(k)){RD.clear();break;}
+  for(const f of faces){if(done.has(f)||f.lk||f.cg||![f.o,...f.h].some(l=>l.some(hit)))continue;const G=faces.filter(g=>!g.lk&&!g.cg&&gdot(g.n,f.n)>1-1e-6&&g.o.every(p=>Math.abs(planeDist(f,p))<2e-5));G.forEach(g=>done.add(g));
     for(const U of G.length>1?mergeSame(G.map(g=>({o:g.o,h:g.h,n:g.n}))).faces:[f]){const patch=G.length>1?G.filter(g=>inFace(U,interiorOf(g),1e-6)>0):[f],V=new Map();
       for(const g of patch)for(const p of [g.o,...g.h].flat())V.set(ptKey(p),p);for(const p of [U.o,...U.h].flat())if(!V.has(ptKey(p)))V.set(ptKey(p),p);
       const M=[...V.values()].filter(hit);if(!M.length)continue;
@@ -1364,7 +1432,9 @@ const isDark=w=>!w||typeof w==='string'&&w.length>7;
 // v150 (Jordan: "on ink mode a double tap and hold should open the brush size and you can keep holding and draw your thumb up or down to make it bigger or smaller"): a stroke keeps the size it was drawn with:
 // two digits after its mark ('#rrggbbd23'), steps of 7.5 percent, 15 = the normal size and is left out
 const SZ0=15,SZ1=40,szOf=w=>typeof w==='string'&&w.length>8?(c=>c>=0?Math.pow(1.075,c-SZ0):1)(parseInt(w.slice(8,10),10)):1,szMark=c=>c===SZ0?'':String(c).padStart(2,'0');
-let inkSz=[SZ0,SZ0];try{const q=JSON.parse(localStorage.getItem('axis-ink'));if(Array.isArray(q)&&q.length===2&&q.every(c=>Number.isInteger(c)&&c>=0&&c<=SZ1))inkSz=q;}catch(e){} // [ink, eraser]
+// v169 (Jordan: "Let's take out the brush size option for line art for right now. Just make it an average size"): one size for ink and eraser, no Size in the menu, no double tap + hold. true = v150's sizes back
+const INK_SIZE=false;
+let inkSz=[SZ0,SZ0];if(INK_SIZE)try{const q=JSON.parse(localStorage.getItem('axis-ink'));if(Array.isArray(q)&&q.length===2&&q.every(c=>Number.isInteger(c)&&c>=0&&c<=SZ1))inkSz=q;}catch(e){} // [ink, eraser]
 const szNow=er=>Math.pow(1.075,inkSz[er?1:0]-SZ0),inkMark=()=>ARTC+'d'+szMark(inkSz[0])+(inkLine?'s':''); // s = drawn with the line tool: stays straight
 // v129 (Jordan: "If I draw a line in paint mode I don't want to see it in sculpt mode because it might look like an edge but it's not"): lines drawn in Color mode are paint. Sculpt neither
 // shows nor uses them (no snapping, grabbing, folding or cutting there); they only travel along with the side they lie on
@@ -1912,7 +1982,7 @@ const TOOLS=[['edit','Edit','M5 12.5v7h14v-7M12 14V4M8 7.5L12 3.5L16 7.5'],['sel
 // only the mode's own tools, without the one you are in and the one a hold gives anyway; in the eraser or the ink line the brush takes that tool's place
 // Jordan again: "I also want pan and zoom mode to not have the radial menu, let's keep theirs the tap and hold (and hold longer)": Orbit has no menu, so pan and zoom aren't on it either. WHEEL_VIEW=true = both back
 const WHEEL_VIEW=false;
-function wheelTools(){const ed=/^(face|lmove|pmove|mmove)$/.test(mode),L=cmode?[...(inkLine?['ink']:inkEr||!INK_THREE?['line']:[]),inkEr&&!inkLine?'ink':'eraser','size']:[ed?'line':'edit','select'];if(WHEEL_VIEW)L.push('pan','zoom');return L.map(t=>TOOLS.find(q=>q[0]===t));}
+function wheelTools(){const ed=/^(face|lmove|pmove|mmove)$/.test(mode),L=cmode&&!INK_SIZE?(inkLine||ruleOn()?['ink','eraser']:inkEr?['line','ink']:['line','eraser']):cmode?[...(inkLine?['ink']:inkEr||!INK_THREE?['line']:[]),inkEr&&!inkLine?'ink':'eraser','size']:[ed?'line':'edit','select'];if(WHEEL_VIEW)L.push('pan','zoom');return L.map(t=>TOOLS.find(q=>q[0]===t));}
 const wheelA0=n=>n===2?-90:0; // two tools sit left and right, more start at the top
 // ("have like the cursor somehow break up and become the menu with the orange dot cursor there to select the choice"): the cursor's outline breaks into one piece per tool, the pieces fly out, turn and thicken into the
 // menu's plates, and slide back into the cursor on lifting. One spring o drives it all (0 = cursor, 1 = menu). The orange dot follows the thumb
@@ -2154,7 +2224,7 @@ cv.addEventListener('pointerdown',e=>{if(!g&&hybHome){cur=hybHome.t.slice();hybH
       gg.swt=setTimeout(()=>{if(g!==gg||gg.moved||gg.two||ptrs.size!==1)return;if(gg.hold)clearTimeout(gg.hold);gg.brush=true;mode='cursor';back=null;lastTap=null;strokeStart();refresh();},240);
     if(!zoomOn&&!cmode&&lastTap&&e.timeStamp-lastTap.t<420&&Math.hypot(cur[0]-lastTap.c[0],cur[1]-lastTap.c[1])<8)
       gg.swt=setTimeout(()=>{if(g!==gg||gg.moved||gg.two||ptrs.size!==1)return;if(cornerHold()){gg.got=true;if(gg.hold)clearTimeout(gg.hold);return;}if(sweepStart()){gg.sweep=true;if(gg.hold)clearTimeout(gg.hold);}},300);
-    if(!zoomOn&&inkOn()&&lastTap&&e.timeStamp-lastTap.t<420&&Math.hypot(cur[0]-lastTap.c[0],cur[1]-lastTap.c[1])<8)gg.swt=setTimeout(()=>{if(g===gg&&!gg.moved&&!gg.two&&ptrs.size===1&&lastTap)sizeOpen(gg);},300);
+    if(INK_SIZE&&!zoomOn&&inkOn()&&lastTap&&e.timeStamp-lastTap.t<420&&Math.hypot(cur[0]-lastTap.c[0],cur[1]-lastTap.c[1])<8)gg.swt=setTimeout(()=>{if(g===gg&&!gg.moved&&!gg.two&&ptrs.size===1&&lastTap)sizeOpen(gg);},300);
     if(mode==='orbit'&&armed==='pan')gg.pan=true;
     else if(mode==='orbit'&&ZOOM_HOLD&&!zoomOn)gg.hold=setTimeout(()=>{if(g!==gg||gg.sweep||gg.brush||gg.moved||gg.two||ptrs.size!==1||mode!=='orbit')return;glide=null;lastTap=null;const zoom=()=>{gg.pan=false;zoomOn=true;zoomP=null;zoomV=0;gg.zh=true;refresh();};if(!PAN_HOLD){zoom();return;}
       gg.pan=true;zoomP=null;if(!PAN_ZOOM&&(!WHEEL||!WHEEL_VIEW))gg.hold2=setTimeout(()=>{if(g===gg&&gg.pan&&!gg.moved&&!gg.two&&ptrs.size===1&&mode==='orbit')zoom();},PAN_MORE);refresh();},ZOOM_HOLD_MS);
@@ -2311,8 +2381,8 @@ function mTry(v,exact){
   if(msel.loose&&d!==0&&Math.abs(dot(v,msel.loose.n))<1e-9){if(!slideLoose(v))return false;mdrag.d=d;mdrag.v=v;meshDirty=true;linesDirty=true;refresh();return true;}
   const B=JSON.parse(mdrag.base),L0=lines;
   let F=B.faces,L=B.lines;
-  if(d!==0){if(msel.kind!=='mface')F=fence(F,msel.pts,L,v);const F0=F;const r=NO_AUTO_FOLDS?moveVerts(splitByLines(F,msel.pts,L),msel.pts,v,true):(moveVerts(foldAtLines(F,msel.pts,v,L),msel.pts,v,false,SOLID)||moveVerts(F,msel.pts,v,false,SOLID));LOCK=new Set();if(!r)return false; // can't bend that way along your lines: stays put (the sides that need a line light up)
-    F=mergeCoplanar(r.faces,f=>r.added.includes(f)).faces;for(const f of F)delete f.lk;
+  if(d!==0){const cg=msel.kind!=='mface'&&!NO_AUTO_FOLDS?cageMove(F,msel.pts,v,L):null;if(cg)F=cg.F0;else if(msel.kind!=='mface')F=fence(F,msel.pts,L,v);const F0=F;const r=cg?cg.r:NO_AUTO_FOLDS?moveVerts(splitByLines(F,msel.pts,L),msel.pts,v,true):(moveVerts(foldAtLines(F,msel.pts,v,L),msel.pts,v,false,SOLID)||moveVerts(F,msel.pts,v,false,SOLID));LOCK=new Set();if(!r)return false; // can't bend that way along your lines: stays put (the sides that need a line light up)
+    F=mergeCoplanar(r.faces,f=>r.added.includes(f)).faces;for(const f of F){delete f.lk;delete f.cg;}
     const mv=p=>msel.pts.some(q=>same(p,q))?add(p,v):r.mv(p);L=carryLines(L,mv,r);lines=L;L=L.concat(keepFolds(F0,F,mv));}
   if(mdrag.wh===undefined)mdrag.wh=!leaks(B.faces);if(mdrag.wh&&leaks(F)){lines=L0;return false;}
   faces=F;lines=L;mdrag.d=d;mdrag.v=v;if(mdrag.gp)grp.pts=mdrag.gp.map(p=>add(p,v));if(d!==0)cleanLines();
@@ -2747,6 +2817,7 @@ function segIndex(a,b){for(let gi=0;gi<lines.length;gi++)for(let si=0;si<lines[g
 // v130: a line with points along it is several pieces; pulled out of the side it goes as one, from rim to rim: the far ends of the straight run through a-b
 // every point of the straight run through a-b, also past a nose standing on it
 function runThrough(a,b){const u=gnorm(sub(b,a)),P=[];for(const q of lines.flat())if(!isPaint(q)&&q.slice(0,2).every(x=>len(cross(sub(x,a),u))<1e-5))for(const x of q.slice(0,2))if(!P.some(y=>same(x,y)))P.push(x.slice());return P;}
+function cagePull(F,dn,L){const P=[ldrag.ra||ldrag.a,ldrag.rb||ldrag.b],keep=faces;faces=JSON.parse(JSON.stringify(F));try{for(const p of P)insertOnEdge(p);const c=cageMove(faces,P,dn,L);return c&&c.r;}finally{faces=keep;realCache=null;}}
 function pullRun(F,d){if(!ldrag.run||ldrag.run.length<3)return null;const keep=faces;faces=JSON.parse(JSON.stringify(F));try{for(const p of ldrag.run)insertOnEdge(p);return moveVerts(faces,ldrag.run,mul(ldrag.n,d),false,SOLID);}finally{faces=keep;}}
 function straightOn(a,b){const u=gnorm(sub(b,a)),S=lines.flat().filter(q=>!isPaint(q)),go=(p,d)=>{for(let k=0;k<50;k++){let n=null;for(const [x,y] of S)for(const [f,t] of [[x,y],[y,x]])if(same(f,p)&&len(sub(gnorm(sub(t,f)),d))<1e-5)n=t;if(!n)break;p=n;}return p.slice();};
   return [go(a,mul(u,-1)),go(b,u)];}
@@ -2788,8 +2859,8 @@ function pullMove(dx,dy){
   const d=Math.max(-3,Math.min(3,Math.round(ldrag.acc/V)*V));if(d===ldrag.d)return;
   const B=JSON.parse(ldrag.base),dn=mul(ldrag.n,d);
   let F=B.faces,L=B.lines;
-  if(d!==0){const r=pullLine(F,ldrag.fi,ldrag.ra||ldrag.a,ldrag.rb||ldrag.b,d)||pullRun(F,d);if(!r){if(Math.abs(d-ldrag.d)<V*1.5)return;const t=ldrag.d+(d-ldrag.d)/2;ldrag.acc=Math.trunc(t/V)*V;pullMove(0,0);return;}
-    F=mergeCoplanar(r.faces,f=>r.added.includes(f)).faces;
+  if(d!==0){const r=cagePull(F,dn,L)||pullLine(F,ldrag.fi,ldrag.ra||ldrag.a,ldrag.rb||ldrag.b,d)||pullRun(F,d);if(!r){if(Math.abs(d-ldrag.d)<V*1.5)return;const t=ldrag.d+(d-ldrag.d)/2;ldrag.acc=Math.trunc(t/V)*V;pullMove(0,0);return;}
+    F=mergeCoplanar(r.faces,f=>r.added.includes(f)).faces;for(const f of F){delete f.lk;delete f.cg;}
     const f0=faces;faces=F;L=carryLines(L,r.mv,r);faces=f0;} // v130: everything drawn on the side goes along
   faces=F;lines=L;ldrag.d=d;
   if(d!==0)cleanLines();
