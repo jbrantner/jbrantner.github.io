@@ -1079,7 +1079,7 @@ function draw(){
 }
 let glide=null,orbitPiv=null,orbitPivS=null,glideT=0;
 // Jordan v54: "try orbit being normal for a little while": plain turn around the shape's middle (it stays where it is on screen, no recentre); surface panning code kept
-const ORBIT_NORMAL=true;
+const ORBIT_NORMAL=false; // v138 (Jordan: "I'm doing a lot of pinching and rotating and I wish I had our old rotate method"): the surface-panning orbit of v34/v50 is back; true = plain turn round the middle
 function shapeMid(){const lo=[1e9,1e9,1e9],hi=[-1e9,-1e9,-1e9];for(const f of faces)for(const p of f.o)for(let k=0;k<3;k++){lo[k]=Math.min(lo[k],p[k]);hi[k]=Math.max(hi[k],p[k]);}return lo[0]>hi[0]?[0,0,0]:lerp(lo,hi,0.5);}
 function orbitStep(dx,dy){
   if(!back&&crawl){crawlMove(dx,dy);return;} // Jordan v39: back to the surface panning (v38's centred turn was liked less)
@@ -1765,8 +1765,29 @@ function nearPending(){camera();const r=pending.raw||pending.p;const ok=q=>{cons
 // Jordan v27: grab one of the model's own edges or corners and drag it; the faces around it reshape (whole voxels, along x, y or z: whichever the drag points along)
 let msel=null,mdrag=null;
 function mDragStart(){mdrag={gp:grp&&msel.kind==='mface'?grp.pts.map(p=>p.slice()):null,base:JSON.stringify({faces,lines,dots}),ax:null,tx:0,ty:0,acc:0,d:0,v:[0,0,0]};}
+// v138 (Jordan: "I'm still having a hard time dragging points into other points to merge them"): a drag runs along two of the three directions, so ending a finger right on another point
+// nearly always left the held one beside it. Now, once the finger is on another point of the same side, the held point goes exactly there and they merge. Same for the ends of edges.
+const MAGNET=20; // px
+function magnets(){const P=msel.pts.length>12?[]:msel.pts,held=q=>msel.pts.some(p=>same(p,q)),all=[];camera();
+  for(const q of solidCorners().concat(lines.flat().filter(x=>!isPaint(x)).flatMap(x=>[x[0],x[1]])))if(!held(q)&&!all.some(r=>same(r,q))&&visible(q))all.push(q);
+  const M=[];for(const p of P){const F=facesAt(p),s0=toScreen(p);for(const q of all){if(!F.some(i=>inFace(faces[i],q,1e-4)>=0))continue;const s=toScreen(q);M.push({v:sub(q,p),s0,s,r:Math.min(MAGNET,.45*Math.hypot(s[0]-s0[0],s[1]-s0[1]))});}}
+  // and anywhere along a line or an edge (Jordan's bevel: "lines not wanting to overlap and merge")
+  mdrag.ML=[];const segs=seenEdges().concat(lines.flat().filter(x=>!isPaint(x)).map(x=>[x[0],x[1]]));
+  for(const p of P){const F=facesAt(p),s0=toScreen(p);for(const [a,b] of segs){if(held(a)||held(b)||!F.some(i=>inFace(faces[i],a,1e-4)>=0&&inFace(faces[i],b,1e-4)>=0))continue;const ab=sub(b,a),t=dot(sub(p,a),ab)/dot(ab,ab);if(len(sub(lerp(a,b,t),p))<1e-4)continue;
+    const A=toScreen(a),B=toScreen(b),n=nearSeg(s0,A,B);if(!visible(lerp(a,b,Math.max(.02,Math.min(.98,n.t)))))continue;mdrag.ML.push({p,a,b,A,B,s0,r:Math.min(14,.45*n.d)});}}
+  return M;}
+function nearSeg(s,A,B){const x=B[0]-A[0],y=B[1]-A[1],l=x*x+y*y,t=l<1e-6?0:Math.max(0,Math.min(1,((s[0]-A[0])*x+(s[1]-A[1])*y)/l));return {t,d:Math.hypot(A[0]+x*t-s[0],A[1]+y*t-s[1])};}
+// a grid spot along a-b near the one seen at t on screen
+function spotOn(m,s){const n=nearSeg(s,m.A,m.B);if(n.d>=m.r)return null;const r=rayAt(s[0],s[1]),u=sub(m.b,m.a),w=sub(m.a,r.o),b=dot(u,r.d),a=dot(u,u),c=dot(r.d,r.d),k=a*c-b*b;let t=k>1e-12?(b*dot(r.d,w)-c*dot(u,w))/k:n.t;
+  let x=0;for(let i=1;i<3;i++)if(Math.abs(u[i])>Math.abs(u[x]))x=i;t=(onGrid(m.a[x]+u[x]*t)-m.a[x])/u[x];t=Math.max(0,Math.min(1,t));return {d:n.d,v:sub(lerp(m.a,m.b,t),m.p)};}
+function mMagnet(dx,dy){if(msel.kind==='mface')return false;if(!mdrag.M)mdrag.M=magnets();mdrag.fx=(mdrag.fx||0)+dx;mdrag.fy=(mdrag.fy||0)+dy;const C=[];
+  for(const m of mdrag.M){if(m.no)continue;const d=Math.hypot(m.s0[0]+mdrag.fx-m.s[0],m.s0[1]+mdrag.fy-m.s[1]);if(d<m.r)C.push([d,m]);}
+  C.sort((a,b)=>a[0]-b[0]);for(const [,m] of C.slice(0,3)){if(mTry(m.v,true)){mdrag.no=null;return true;}m.no=true;}
+  const D=[];for(const m of mdrag.ML){const h=spotOn(m,[m.s0[0]+mdrag.fx,m.s0[1]+mdrag.fy]);if(h&&!(m.no&&m.no.has(h.v.join())))D.push([h.d,h.v,m]);}
+  D.sort((a,b)=>a[0]-b[0]);for(const [,v,m] of D.slice(0,3)){if(mTry(v,true)){mdrag.no=null;return true;}(m.no||(m.no=new Set())).add(v.join());}return false;}
 function mDragMove(dx,dy){
   if(!mdrag)mDragStart();
+  const onPt=mMagnet(dx,dy);
   if(!mdrag.ax){mdrag.tx+=dx;mdrag.ty+=dy;const L=Math.hypot(mdrag.tx,mdrag.ty);if(L<6)return;
     const ed=msel.pts.length===2&&!msel.multi?gnorm(sub(msel.pts[1],msel.pts[0])):null;camera();let best=null,bs=-1;
     // Jordan v57: diagonals too (one voxel along both axes per step); straight axes win ties
@@ -1789,6 +1810,7 @@ function mDragMove(dx,dy){
         if(pp>bs&&pp/sl0>0.35){bs=pp;mdrag.bx={ax,sd:[sd[0]/sl0,sd[1]/sl0],sl:Math.max(sl0,120)};}}}
     if(mdrag.bx&&Math.abs(off)<8)mdrag.bx=null;
     if(mdrag.bx){const b=mdrag.bx,k=b.sd[0]*-A.sd[1]+b.sd[1]*A.sd[0],t=off/k;e=lim(t/b.sl);d=lim(((px-b.sd[0]*t)*A.sd[0]+(py-b.sd[1]*t)*A.sd[1])/A.sl);}}
+  if(onPt)return;
   // if a spot can't be reached, the nearest one along either axis is tried, so it slides instead of sticking
   const bx=mdrag.bx,go=(d,e)=>mTry(e?add(mul(A.ax,d),mul(bx.ax,e)):mul(A.ax,d));
   // v103: when the wanted spot is refused, go as far that way as fits (halves, quarters...) but never back from where it already is
@@ -1796,9 +1818,10 @@ function mDragMove(dx,dy){
   const key=d+','+e+','+(e?bx.ax:'');if(mdrag.no===key){flashBent();return;}mdrag.no=null;
   if(!go(d,e)){mdrag.no=key;if(e&&d){const n=moveVerts.bent;if(!go(d,0)&&!go(0,e)&&!part(d,e)){moveVerts.bent=n;flashBent();return;}}else if(!part(d,e)){flashBent();return;}}
 }
-function mTry(v){
-  v=v.map((x,i)=>x?onGrid(msel.pts[0][i]+x,ZOOM_GRID?FINE:V)-msel.pts[0][i]:0);const d=len(v); // onto the grid, also from a spot that wasn't
+function mTry(v,exact){
+  if(!exact)v=v.map((x,i)=>x?onGrid(msel.pts[0][i]+x,ZOOM_GRID?FINE:V)-msel.pts[0][i]:0);const d=len(v); // onto the grid, also from a spot that wasn't
   if(len(sub(v,mdrag.v))<1e-9)return true;
+  if(msel.loose&&d!==0&&Math.abs(dot(v,msel.loose.n))<1e-9){if(!slideLoose(v))return false;mdrag.d=d;mdrag.v=v;meshDirty=true;linesDirty=true;refresh();return true;}
   const B=JSON.parse(mdrag.base);
   let F=B.faces,L=B.lines;
   if(d!==0){if(msel.kind!=='mface')F=fence(F,msel.pts,L,v);const F0=F;const r=NO_AUTO_FOLDS?moveVerts(splitByLines(F,msel.pts,L),msel.pts,v,true):(moveVerts(foldAtLines(F,msel.pts,v,L),msel.pts,v,false,SOLID)||moveVerts(F,msel.pts,v,false,SOLID));LOCK=new Set();if(!r)return false; // can't bend that way along your lines: stays put (the sides that need a line light up)
@@ -1808,7 +1831,8 @@ function mTry(v){
   meshDirty=true;linesDirty=true;refresh();return true;
 }
 function mDragEnd(){
-  if(mdrag&&mdrag.d!==0){hist.push(mdrag.base);saveModel();lastPull=null;msel.pts=msel.pts.map(p=>add(p,mdrag.v));if(msel.segs)msel.segs=msel.segs.map(x=>x.map(p=>add(p,mdrag.v)));grabPt=add(grabPt,mdrag.v);}
+  if(mdrag&&mdrag.d!==0){hist.push(mdrag.base);saveModel();lastPull=null;msel.pts=msel.pts.map(p=>add(p,mdrag.v));if(msel.segs)msel.segs=msel.segs.map(x=>x.map(p=>add(p,mdrag.v)));grabPt=add(grabPt,mdrag.v);
+    if(msel.loose){const z=msel,g=grabPt,flat=Math.abs(dot(mdrag.v,z.loose.n))<1e-9;delete z.loose;if(flat&&!loosePoint(z.pts[0])){psel=z.pts[0].slice();msel=null;mode='pmove';}}}
   mdrag=null;refresh();
 }
 // Jordan v30: lines drawn over existing edges/lines don't add a line; they light up white dotted ("highlighted").
@@ -2216,8 +2240,10 @@ function isDrawnPt(p){return lines.some(g=>g.some(([a,b,w])=>!isPaint([a,b,w])&&
 function pointDragMove(dx,dy){
   if(!pdrag)pdrag={base:JSON.stringify({faces,lines,dots}),o:psel.slice(),cur:psel.slice()};
   cur=[Math.max(0,Math.min(innerWidth,cur[0]+dx*1.3)),Math.max(0,Math.min(innerHeight,cur[1]+dy*1.3))];
-  const h=hitModel(rayAt(cur[0],cur[1]));if(!h)return refresh();
-  const f=faces[h.fi],q=gridIn(f,h.p);
+  if(!pdrag.M){camera();pdrag.M=[];const s0=toScreen(pdrag.o);for(const q of solidCorners().concat(lines.flat().filter(x=>!isPaint(x)).flatMap(x=>[x[0],x[1]])))if(!same(q,pdrag.o)&&visible(q)&&!pdrag.M.some(m=>same(m.q,q))){const s=toScreen(q);pdrag.M.push({q,s,r:Math.min(MAGNET,.45*Math.hypot(s[0]-s0[0],s[1]-s0[1]))});}}
+  let mg=null,md=1;for(const m of pdrag.M){const d=Math.hypot(cur[0]-m.s[0],cur[1]-m.s[1])/m.r;if(d<md){md=d;mg=m.q;}} // v138: onto another point = they join
+  const h=mg?null:hitModel(rayAt(cur[0],cur[1]));if(!h&&!mg)return refresh();
+  const q=mg?mg.slice():gridIn(faces[h.fi],h.p);
   if(same(q,pdrag.cur))return refresh();
   const base=JSON.parse(pdrag.base).lines,mv=x=>same(x,pdrag.o)?q.slice():x;
   const lies=([a,b])=>[0.25,0.5,0.75].every(t=>onSurf(lerp(a,b,t))),L=[];
@@ -2310,6 +2336,38 @@ function recentreTick(){if(!recentre)return;if(mode!=='orbit'){recentre=null;ret
   const u=Math.min(1,(performance.now()-recentre.t0)/480),e=u<0.5?4*u*u*u:1-Math.pow(-2*u+2,3)/2,C=rcCentre();
   if(!back)cur=[recentre.from[0]+(C[0]-recentre.from[0])*e,recentre.from[1]+(C[1]-recentre.from[1])*e];
   cam.target=lerp(recentre.tf,recentre.tt,e);camera();if(u>=1)recentre=null;refresh();}
+// v138 (Jordan, a point whose lines don't close off a piece of the side: "This is still having trouble breaking away sometimes"): such a point could only slide. Now it is a corner too:
+// the side gets light folds from the point to the nearest points around it (your lines first), so only that patch follows when it is pulled out.
+// Dragged along the side it still slides like before, with no folds (msel.loose, see mTry)
+function starCuts(U,p){const FR=frame(U),to=FR.to,c=to(p),eq=(a,b)=>glen(gsub(a,b))<1e-6,E=faceEdges(U),S=lines.flat().filter(x=>!isPaint(x)&&Math.abs(planeDist(U,x[0]))<1e-4&&Math.abs(planeDist(U,x[1]))<1e-4&&inFace(U,lerp(x[0],x[1],.5),1e-6)>=0);
+  const solid=E.concat(S).map(([a,b])=>[to(a),to(b)]),cut=[],Q=[];
+  for(const q of [...U.o,...U.h.flat(),...S.flatMap(x=>[x[0],x[1]])])if(!eq(q,p)&&!Q.some(r=>eq(r.q,q))){const t=to(q);Q.push({q,t,d:Math.hypot(t[0]-c[0],t[1]-c[1]),a:Math.atan2(t[1]-c[1],t[0]-c[0])});}
+  const clear=(a,b)=>{const A=to(a),B=to(b),l=Math.hypot(B[0]-A[0],B[1]-A[1]);if(l<1e-6)return false;if(!solid.concat(cut).every(([x,y])=>!segX2(A,B,x,y)))return false;
+    for(const r of Q){if(eq(r.q,a)||eq(r.q,b))continue;const t=((r.t[0]-A[0])*(B[0]-A[0])+(r.t[1]-A[1])*(B[1]-A[1]))/(l*l);if(t>0&&t<1&&Math.hypot(A[0]+(B[0]-A[0])*t-r.t[0],A[1]+(B[1]-A[1])*t-r.t[1])<2e-3)return false;}
+    return [.1,.3,.5,.7,.9].every(t=>inFace(U,lerp(a,b,t),1e-6)>=0);};
+  const own=S.map(x=>eq(x[0],p)?x[1]:eq(x[1],p)?x[0]:null).filter(x=>x).map(x=>Q.find(r=>eq(r.q,x))).filter(x=>x);
+  const V=Q.filter(r=>own.includes(r)||clear(p,r.q)).sort((a,b)=>a.d-b.d),W=own.slice();if(V.length<3)return null;
+  const norm2=x=>{while(x<0)x+=2*Math.PI;while(x>=2*Math.PI)x-=2*Math.PI;return x;},gap=(a,b)=>norm2(b.a-a.a)||2*Math.PI;if(!W.length)W.push(V[0]);
+  const inside=(r,a,b)=>{const g=norm2(r.a-a.a);return g>1e-3&&g<gap(a,b)-1e-3;};
+  for(let n=0;n<40;n++){W.sort((a,b)=>a.a-b.a);let done=true;for(let i=0;i<W.length;i++){const a=W[i],b=W[(i+1)%W.length],g=W.length===1?2*Math.PI:gap(a,b);if(W.length>2&&g<Math.PI*.95&&joined(a.q,b.q))continue;
+      const m=.35,C=V.filter(r=>!W.includes(r)&&inside(r,a,b)),r=C.find(r=>{const x=norm2(r.a-a.a);return x>m&&g-x>m;})||C[0];if(!r){if(g>=Math.PI*.999||W.length<3)return null;continue;}W.push(r);done=false;break;}
+    if(done)break;}
+  function joined(a,b){return solid.some(([x,y])=>{const A=to(a),B=to(b);const h=(u,v)=>Math.hypot(u[0]-v[0],u[1]-v[1])<1e-6;return h(x,A)&&h(y,B)||h(x,B)&&h(y,A);})||clear(a,b);}
+  if(W.length<3)return null;const o=W.map(r=>[p,r.q]);for(let i=0;i<W.length;i++){const a=W[i],b=W[(i+1)%W.length];if(!joined(a.q,b.q))return null;if(clear(a.q,b.q)){o.push([a.q,b.q]);cut.push([to(a.q),to(b.q)]);}}
+  return {cuts:o,S};}
+function loosePoint(p){const I=facesAt(p);if(!I.length||I.some(i=>dot(faces[i].n,faces[I[0]].n)<1-1e-6))return false;const G=I.map(i=>faces[i]),before=JSON.stringify({faces,lines});
+  const U=G.length>1?mergeSame(G.map(g=>({o:g.o,h:g.h,n:g.n}))).faces.find(f=>inFace(f,p,1e-6)>0):G[0];if(!U||new Set(G.map(g=>g.c||'')).size>1)return false;
+  const d=planeDist(U,p),q=Math.abs(d)<1e-9?p.slice():sub(p,mul(U.n,d));if(!same(q,p))return false;const st=starCuts(U,q);if(!st)return false;
+  const K=[q,...U.o,...U.h.flat(),...st.S.flatMap(x=>[x[0],x[1]])],R=faceRegions(U,st.cuts.concat(st.S.map(x=>[x[0],x[1]])));
+  for(const r of R)for(const L of [r.o,...r.h])L.forEach((w,i)=>{let b=null,bd=1e-3;for(const c of K){const d=len(sub(w,c));if(d<bd){bd=d;b=c;}}if(b)L[i]=b.slice();});
+  if(R.filter(r=>r.o.some(w=>same(w,q))).length<3)return false;const id=G[0].g||newG();for(const r of R){r.g=id;if(G[0].c)r.c=G[0].c;}
+  faces=faces.filter(f=>!G.includes(f)).concat(R);for(const r of R)for(const w of [r.o,...r.h].flat())insertOnEdge(w);realCache=null;
+  msel={pts:[q.slice()],kind:'mvert',loose:{n:U.n.slice(),before}};grabPt=q.slice();mode='mmove';meshDirty=true;linesDirty=true;return true;}
+// a loose point dragged along its side: only the lines go with it, the side stays whole
+function slideLoose(v){const B=JSON.parse(msel.loose.before),p=msel.pts[0],q=add(p,v),mv=x=>same(x,p)?q.slice():x,F0=faces;faces=B.faces;realCache=null;
+  const ok=facesAt(q).length>0,L=[];if(ok)for(const g of B.lines){const o=[];for(const [a,b,w] of g){if(isPaint([a,b,w])){o.push(wt([a,b],w));continue;}const x=wt([mv(a),mv(b)],w);if(same(x[0],x[1]))continue;if(x[0]===a&&x[1]===b||[.25,.5,.75].every(t=>onSurf(lerp(x[0],x[1],t)))){o.push(x);continue;}
+      const P=connect(x[0],x[1]);if(!P||!P.length){faces=F0;realCache=null;return false;}o.push(...P.map(y=>wt(y,w)));}if(o.length)L.push(o);}
+  if(!ok){faces=F0;realCache=null;return false;}lines=L;return true;}
 function dtap(){
   if(cmode&&LINE_ART){letGo(true);return;}
   if(cmode){letGo(true);pickColour(cur[0],cur[1]);return;} // Color mode: take the colour
@@ -2351,6 +2409,7 @@ function dtap(){
         for(const r of R)for(const L of [r.o,...r.h])L.forEach((q,i)=>{let best=null,bd=1e-3;for(const c of K){const d=len(sub(q,c));if(d<bd){bd=d;best=c;}}if(best)L[i]=best.slice();});}
        if(R.length>1&&R.some(r=>[r.o,...r.h].some(L=>L.some(q=>same(q,k.p))))){remember();{const id=f0.g||newG();for(const r of R)r.g=id;}faces=faces.filter((_,i)=>i!==A[0]).concat(R);realCache=null;
          msel={pts:[k.p.slice()],kind:'mvert'};grabPt=k.p.slice();mode='mmove';meshDirty=true;linesDirty=true;return;}}}
+    if(loosePoint(k.p))return;
     psel=k.p.slice();mode='pmove';return;}
   if(k.kind==='mvert'||k.kind==='medge'){msel={pts:k.pts,kind:k.kind};grabPt=k.p.slice();mode='mmove';linesDirty=true;return;}
   if(k.kind==='line'){lsel=k.seg;grabPt=k.p.slice();mode='lmove';linesDirty=true;return;}
