@@ -2062,7 +2062,7 @@ function holdGrab(gg){const base=JSON.stringify({faces,lines,dots}),n=hist.lengt
     letGo();lastPull=keep.lastPull;trace=keep.trace;cur=keep.cur;gg.got=false;refresh();if(!target)return;inkLine={trail:[{p:target.p.slice(),n:hist.length}],gone:[]};lineGrab();say('Line');refresh();},INK_LINE_MS);
   refresh();}
 const lineEnd=()=>inkLine.trail[inkLine.trail.length-1].p;
-function lineGrab(){g.il=true;g.held=true;g.ink=false;mode='draw';back=null;anchor={p:lineEnd().slice(),kind:'line'};pinLine();}
+function lineGrab(){inkFit(lineEnd());g.il=true;g.held=true;g.ink=false;mode='draw';back=null;anchor={p:lineEnd().slice(),kind:'line'};pinLine();}
 function pinLine(){camera();const q=toScreen(lineEnd());if(isFinite(q[0])&&isFinite(q[1]))cur=[Math.max(0,Math.min(innerWidth,q[0])),Math.max(0,Math.min(innerHeight,q[1]))];}
 function lineSet(){const L=live,t=target;live=null;anchor=null;mode='cursor';
   if(L&&t&&!cmode){if(L.some(([a,b])=>!same(a,b))){if(placeLine(L)==='face'){inkLine=null;linesDirty=true;return;} // an outline round a plain piece of a side picks it to push, as before: then the line tool is done
@@ -2080,15 +2080,54 @@ function inkAt(x,y,far){camera();const h=hitModel(rayAt(x,y));let best=null,bd=f
   return best||(h?{p:gridIn(faces[h.fi],h.p),kind:'face',fi:h.fi}:null);}
 const deep=(a,b,u)=>{const za=dot(sub(a,eye),camBasis.f),zb=dot(sub(b,eye),camBasis.f),k=u*za+(1-u)*zb;return Math.abs(k)<1e-9?u:u*za/k;}; // share of the way on screen -> share of the way in space
 function onDots(a,b,t){const d=sub(b,a);let m=0;for(let k=1;k<3;k++)if(Math.abs(d[k])>Math.abs(d[m]))m=k;const g=a[m]+d[m]*t,c=Math.round(g/V)*V;return Math.max(0,Math.min(1,(c-a[m])/d[m]));}
-function inkStart(){ink={er:inkEr,dark:inkEr?artDark().map(q=>q.slice(0,2)):[],folds:[],light:RUB_EDGES&&inkEr?lines.flat().filter(q=>q[2]===1).map(q=>q.slice(0,2)):[],base:JSON.stringify({faces,lines,dots}),pts:[],from:cur.slice(),hit:false,moved:false};if(!ink.er){const t=inkAt(cur[0],cur[1]);if(t)ink.pts.push({p:t.p,fix:true});}}
+// v173 (Jordan, zoomed in on a heavy stroke above the thin nose lines: "The ink is too thick then, could we make the top ink more like the bottom lines?"): ink stays put on the shape as before, but closer up the brush
+// itself gets finer, so a new stroke is about INK_PX px wide on each side of its middle on the screen, however close you are. Set when a stroke or line begins. 0 = v172 (always the same thickness on the shape)
+const INK_PX=5;
+function inkFit(p){if(!INK_PX||INK_SIZE||!inkOn())return;if(!p){camera();const h=hitModel(rayAt(cur[0],cur[1]));p=h?h.p:cam.target;}const k=Math.min(1,INK_PX/inkPx(p));inkSz=[Math.max(0,Math.min(SZ0,Math.round(SZ0+Math.log(k)/Math.log(1.075)))),inkSz[1]];}
+function inkStart(){if(!inkEr)inkFit();ink={er:inkEr,dark:inkEr?artDark().map(q=>q.slice(0,2)):[],folds:[],light:RUB_EDGES&&inkEr?lines.flat().filter(q=>q[2]===1).map(q=>q.slice(0,2)):[],base:JSON.stringify({faces,lines,dots}),pts:[],raw:[],from:cur.slice(),hit:false,moved:false};if(!ink.er){if(INK_TRUE){camera();inkRaw(cur[0],cur[1],0);}const t=inkAt(cur[0],cur[1]);if(t)ink.pts.push({p:t.p,fix:true});}}
 function inkMove(a,b){if(!ink)return;const d=Math.hypot(b[0]-a[0],b[1]-a[1]),n=Math.max(1,Math.ceil(d/4));if(ink.er){if(!ink.moved){ink.moved=true;rub(ink.from,ink.from);}rub(a,b);return;}
-  ink.moved=true;for(let i=1;i<=n;i++)inkTo(a[0]+(b[0]-a[0])*i/n,a[1]+(b[1]-a[1])*i/n);}
+  ink.moved=true;if(INK_TRUE){camera();const l=ink.raw[ink.raw.length-1];if(l&&ink.ok)a=toScreen(l.p);for(let i=1;i<=n;i++)ink.ok=inkRaw(a[0]+(b[0]-a[0])*i/n,a[1]+(b[1]-a[1])*i/n,d);const t=inkAt(b[0],b[1]);if(t)ink.end=t.p;if(!ink.pts.length&&t)ink.pts.push({p:t.p,fix:true});return;}
+  for(let i=1;i<=n;i++)inkTo(a[0]+(b[0]-a[0])*i/n,a[1]+(b[1]-a[1])*i/n);}
 function inkTo(x,y){const t=inkAt(x,y),P=ink.pts,l=P[P.length-1];ink.tip=null;if(!t)return;if(!l){P.push({p:t.p,fix:true});return;}if(same(l.p,t.p))return;
   const s=toScreen(l.p);if(Math.hypot(s[0]-x,s[1]-y)<INK_STEP){ink.tip=t.p;return;}inkAdd(P,t.p);}
 function inkAdd(P,p){const l=P[P.length-1],C=connect(l.p,p);if(!C||pathLen(C)>2.5*len(sub(p,l.p))+4*V){P.push({p,fix:true,gap:true});return;} // jumped to a part further back: a new stroke starts there
   for(let i=0;i<C.length;i++){const q=C[i][1];if(i===C.length-1){P.push({p,fix:false});break;}const g=q.map(v=>onGrid(v)),same2=facesAt(q);P.push({p:len(sub(g,q))<V&&same2.length>1&&same2.every(i=>inFace(faces[i],g,1e-6)>=0)?g:q.slice(),fix:true});}} // over an edge: the crossing sits on a dot too where the edge has one
 // the stroke as pieces: dots that only wobble (under a square off the straight way) are left out, so it reads as a drawn line and not as stairs
-function inkSegs(){const P=ink.pts.slice();if(ink.tip&&P.length)inkAdd(P,ink.tip);const o=[];if(P.length>8){const a=toScreen(P[0].p),b=toScreen(P[P.length-1].p);if(Math.hypot(a[0]-b[0],a[1]-b[1])<9&&!same(P[0].p,P[P.length-1].p))inkAdd(P,P[0].p.slice());}
+// v173 (Jordan, with a cheek line full of bumps: "I'm trying to make this a curve but it keeps making it squiggle"): the brush hopped from dot to dot and stuck to every fold it came within 6 px of, then let go again.
+// INK_TRUE: a stroke follows the way the thumb really went (ink.raw: spots on the shape, no dots), without its trembling. Real corners stay corners, nearly straight stays straight, both ends sit on a dot or fold,
+// and it lies on a fold only where the thumb really traces it (most of the stroke is along folds, or INK_TRACE px and most of the fold). false = v172
+const INK_TRUE=true,INK_TRACE=40,INK_CALM=4.5;
+function inkRaw(x,y,e){const h=hitModel(rayAt(x,y));if(!h)return false;const R=ink.raw,l=R[R.length-1];if(l&&len(sub(l.p,h.p))<1e-6)return true;let on=null,bd=INK_EDGE; // the closest fold, for tracing
+  for(const [a,b] of inkEdges()){const A=toScreen(a),B=toScreen(b),dx=B[0]-A[0],dy=B[1]-A[1],l2=dx*dx+dy*dy;if(l2<4)continue;const u=Math.max(0,Math.min(1,((x-A[0])*dx+(y-A[1])*dy)/l2)),d=Math.hypot(A[0]+dx*u-x,A[1]+dy*u-y);if(d>=bd)continue;const p=lerp(a,b,deep(a,b,u));if(visible(p)){bd=d;on={p,d:norm(sub(b,a)),a,b};}}
+  const px=2*len(sub(h.p,eye))*Math.tan(FOV/2)/innerHeight;R.push({p:h.p.slice(),f:h.fi,n:faces[h.fi].n,px,e,on,od:bd,gap:!!l&&len(sub(l.p,h.p))>40*px});return true;}
+function inkTrue(){const all=ink.raw,o=[];let S=[];const flush=()=>{if(S.length)inkRun(S,o);S=[];};for(const q of all){if(q.gap)flush();S.push(q);}flush();return o;}
+function inkRun(R,o){const n=R.length,u=R[0].px,s=[0];for(let i=1;i<n;i++)s[i]=s[i-1]+len(sub(R[i].p,R[i-1].p))/u;const T=s[n-1];if(n<2||T<2)return;
+  const at=x=>{x=Math.max(0,Math.min(T,x));let i=1;while(i<n-1&&s[i]<x)i++;const k=s[i]-s[i-1];return lerp(R[i-1].p,R[i].p,k?(x-s[i-1])/k:0);},turn=x=>{const m=at(x),a=sub(m,at(x-6)),b=sub(at(x+6),m),la=len(a),lb=len(b);return la<u*2||lb<u*2?1:dot(a,b)/(la*lb);};
+  const N=Math.max(2,Math.ceil(T/3)),st=T/N,Q=[];let j=1;for(let i=0;i<=N;i++){const x=st*i;while(j<n-1&&s[j]<x)j++;const c=x-s[j-1]<s[j]-x?R[j-1]:R[j];Q.push({x,p:at(x),p0:at(x),r:c,k:i===0||i===N,w:0});}
+  // corners: where the way turns by more than 60 degrees within a few pixels
+  const tu=Q.map(q=>turn(q.x));for(let i=2;i<N-1;i++)if(tu[i]<.5&&tu[i]<=Math.min(...tu.slice(Math.max(0,i-3),i+4))&&!Q.slice(Math.max(1,i-3),i).some(q=>q.k))Q[i].k=true;
+  // tracing: near a fold and going its way, for long enough
+  const near=Q.map((q,i)=>{const a=Q[Math.max(0,i-3)].p,b=Q[Math.min(N,i+3)].p,d=sub(b,a);return q.r.on&&Math.abs(dot(norm(d),q.r.on.d))>.88;}),runs=[];
+  for(let i=0;i<=N;i++){if(!near[i])continue;let e=i,m=i;while(e<N&&e-m<4){e++;if(near[e])m=e;}runs.push([i,m]);i=m;}
+  const off=([a,b])=>{let t=0;for(let i=a;i<=b;i++)t+=Q[i].r.on?Q[i].r.od:INK_EDGE;return t/(b-a+1);},good=runs.filter(r=>off(r)<3.4),sum=good.reduce((t,[a,b])=>t+(b-a)*st,0);for(let [a,b] of good){const l=(b-a)*st,F=new Map();for(let i=a;i<=b;i++){const c=Q[i].r.on;if(c)F.set(c.a.join()+c.b.join(),len(sub(c.a,c.b))/u);}if(sum<.75*T&&(l<INK_TRACE||l<.75*[...F.values()].reduce((x,y)=>x+y,0)))continue;if(a<3)a=0;else while(a<b&&(!near[a]||Q[a].r.od>3))a++;if(b>N-3)b=N;else while(b>a&&(!near[b]||Q[b].r.od>3))b--;if((b-a)*st<12)continue;
+    for(let i=a;i<=b;i++)Q[i].w=1;for(let d=1;d<6;d++){if(a-d>0)Q[a-d].w=Math.max(Q[a-d].w,1-d/6);if(b+d<N)Q[b+d].w=Math.max(Q[b+d].w,1-d/6);}}
+  // both ends on the dot (or the end of a fold) they were near, without a hook: the last bit of the way leans over
+  const E=[ink.pts[0]&&len(sub(ink.pts[0].p,Q[0].p))<9*u?ink.pts[0].p:null,ink.end&&len(sub(ink.end,Q[N].p))<9*u?ink.end:null];const L=Math.min(28,T*.45);[[E[0],0],[E[1],N]].forEach(([e,c])=>{if(!e)return;const d=sub(e,Q[c].p);for(let i=0;i<=N;i++){const x=Math.abs(i-c)*st;if(x<L){const k=1-x/L;Q[i].p=add(Q[i].p,mul(d,k*k*(3-2*k)));}}});
+  const K=[];Q.forEach((q,i)=>{if(q.k)K.push(i);});const P=Q.map(q=>q.p),sp=R.map(q=>q.e).sort((x,y)=>x-y)[R.length>>1],sg=Math.max(INK_CALM,Math.min(9,sp*.4))/st,M=Math.ceil(sg*2.5);
+  for(let k=0;k+1<K.length;k++){const a=K[k],b=K[k+1],m=b-a;if(m<2)continue;const A=Q[a].p,B=Q[b].p;let dev=0;const A0=Q[a].p0,d0=sub(Q[b].p0,A0),m2=dot(d0,d0)||1e-9;for(let i=a;i<=b;i++){const c=Q[i].p0;dev=Math.max(dev,len(sub(c,add(A0,mul(d0,Math.max(0,Math.min(1,dot(sub(c,A0),d0)/m2)))))));}
+    if(dev<2.2*u){for(let i=a+1;i<b;i++)P[i]=lerp(A,B,(i-a)/m);continue;}
+    const g=Math.min(sg,m/5),get=i=>i<a?sub(mul(A,2),Q[Math.min(b,2*a-i)].p):i>b?sub(mul(B,2),Q[Math.max(a,2*b-i)].p):Q[i].p;for(let i=a+1;i<b;i++){let v=[0,0,0],w=0;for(let t=-M;t<=M;t++){const h=Math.exp(-t*t/(2*g*g));v=add(v,mul(get(i+t),h));w+=h;}P[i]=mul(v,1/w);}}
+  if(T>50&&len(sub(P[0],P[N]))<9*u)P[N]=P[0].slice(); // a ring closes
+  const put=[];for(let i=0;i<=N;i++){const q=Q[i];let p=P[i],f=q.r.f;const c=q.r.on;
+    if(q.w&&c){const d=sub(c.b,c.a),t=Math.max(0,Math.min(1,dot(sub(p,c.a),d)/dot(d,d)));p=lerp(p,lerp(c.a,c.b,t),q.w);}
+    if(!(i===0&&E[0]||i===N&&E[1])&&q.w<1){p=sub(p,mul(q.r.n,dot(sub(p,faces[f].o[0].length===3?faces[f].o[0]:q.r.p),q.r.n)));if(inFace(faces[f],p,1e-4)<0){if(!q.k)continue;p=q.r.p.slice();}}
+    put.push({p,k:q.k||i===N});}
+  // into pieces: over a fold by way of the fold, along one side as few as still show the curve
+  const W=[{p:put[0].p,k:true}];for(let i=1;i<put.length;i++){const l=W[W.length-1],p=put[i].p;if(same(l.p,p)){l.k=l.k||put[i].k;continue;}const C=connect(l.p,p);if(!C||pathLen(C)>2.5*len(sub(p,l.p))+4*V){W.push({p,k:true,gap:true});continue;}for(let c=0;c<C.length;c++)W.push({p:C[c][1].slice(),k:c<C.length-1||put[i].k});}
+  const cut=(i,j)=>{const a=W[i].p,b=W[j].p,d=sub(b,a),l2=dot(d,d);let w=-1,wd=.35*u;for(let k=i+1;k<j;k++){const t=l2<1e-12?0:Math.max(0,Math.min(1,dot(sub(W[k].p,a),d)/l2)),e=len(sub(lerp(a,b,t),W[k].p));if(e>wd){wd=e;w=k;}}if(w<0&&j-i>1){const A=facesAt(lerp(a,b,.5));if(!A.some(f=>onFace(faces[f],a,b)))w=(i+j)>>1;}
+    if(w<0){if(!W[j].gap&&!same(a,b))o.push([a.slice(),b.slice()]);}else{cut(i,w);cut(w,j);}};
+  for(let i=0;i<W.length-1;){let j=i+1;while(j<W.length-1&&!W[j].k)j++;cut(i,j);i=j;}}
+function inkSegs(){if(INK_TRUE)return inkTrue();const P=ink.pts.slice();if(ink.tip&&P.length)inkAdd(P,ink.tip);const o=[];if(P.length>8){const a=toScreen(P[0].p),b=toScreen(P[P.length-1].p);if(Math.hypot(a[0]-b[0],a[1]-b[1])<9&&!same(P[0].p,P[P.length-1].p))inkAdd(P,P[0].p.slice());}
   const straight=(i,j)=>{const a=P[i].p,b=P[j].p,d=sub(b,a),l2=dot(d,d);let w=-1,wd=V*.75;if(l2<1e-12)return Math.floor((i+j)/2);for(let k=i+1;k<j;k++){const t=Math.max(0,Math.min(1,dot(sub(P[k].p,a),d)/l2)),e=len(sub(lerp(a,b,t),P[k].p));if(e>wd){wd=e;w=k;}}
     if(w>=0)return w;const A=facesAt(lerp(a,b,.5));return A.some(f=>onFace(faces[f],a,b)&&inFace(faces[f],a,1e-4)>=0&&inFace(faces[f],b,1e-4)>=0)?0:Math.floor((i+j)/2);};
   const go=(i,j)=>{if(j-i<2){if(!P[j].gap&&!same(P[i].p,P[j].p))o.push([P[i].p.slice(),P[j].p.slice()]);return;}const k=straight(i,j);if(k){go(i,k);go(k,j);}else o.push([P[i].p.slice(),P[j].p.slice()]);};
