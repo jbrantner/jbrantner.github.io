@@ -523,7 +523,33 @@ function swing(faces,hit,mv){const RD=rideAlong(faces,faces,hit,mv),done=new Set
         if(ok)for(const [k,p] of got)if(!hit(p)&&!V.has(k))RD.set(k,to(p));}
       if(cut&&cut.length)out=out.flatMap(g=>{if(!patch.includes(g))return [g];const R=faceRegions(g,cut);if(R.length<2)return [g];const id=g.g||newG();return R.map(q=>Object.assign(q,{c:g.c,g:id}));});}}
   return {RD,faces:out};}
-function moveVerts(faces,pts,v,strict,solid){solid=solid||strict; // Jordan v53: strict = never add fold lines; a face that would bend makes the move fail (null)
+// v139: a corner sitting in the middle of a straight run of a side (another side's corner, a line's end) got no triangle, since that one is flat to nothing until something moves.
+// Then the side tore open there: the most common way a piece of the shape went missing. These slivers are added back.
+function trisFull(f){const T=trisExact(f),k=(a,b)=>ptKey(a)+'>'+ptKey(b),E=new Map(),add=(a,b)=>{const r=k(b,a);if(E.has(r)){const e=E.get(r);if(--e.n===0)E.delete(r);}else{const q=k(a,b),e=E.get(q);if(e)e.n++;else E.set(q,{a,b,n:1});}};
+  for(const t of T)for(let i=0;i<3;i++)add(t[i],t[(i+1)%3]);
+  for(const L of [f.o,...f.h])for(let i=0;i<L.length;i++)add(L[(i+1)%L.length],L[i]); // what is left over: the triangles' own edges, and the loop's backwards
+  if(!E.size)return T;let left=[...E.values()].flatMap(e=>Array(e.n).fill([e.a,e.b])),g=0;
+  while(left.length&&g++<200){const L=[left.shift()];while(true){const e=L[L.length-1][1];if(ptKey(e)===ptKey(L[0][0]))break;const i=left.findIndex(x=>ptKey(x[0])===ptKey(e));if(i<0)break;L.push(left.splice(i,1)[0]);}
+    if(L.length<3||ptKey(L[L.length-1][1])!==ptKey(L[0][0]))continue;const P=L.map(x=>x[0]).reverse(); // a closed sliver: fan it from the end that keeps every piece on the straight run
+    let far=0,bd=-1;for(let i=0;i<P.length;i++){const d=glen(gsub(P[i],P[(i+1)%P.length]));if(d>bd){bd=d;far=i;}}const R=P.slice(far+1).concat(P.slice(0,far+1));
+    for(let i=1;i+1<R.length;i++)T.push([R[0].slice(),R[i].slice(),R[i+1].slice()]);}
+  return T;}
+// v139: a long edge can run past corners of the sides beside it without having a point there. Moving one end of it left those corners behind: a gap with a missing piece.
+// Every corner lying on an edge becomes a point of that edge first
+const STITCHED=new WeakSet();
+function stitch(faces){if(STITCHED.has(faces))return faces;const C=[...new Map(faces.flatMap(f=>[f.o,...f.h].flat()).map(q=>[ptKey(q),q])).values()];
+  const out=faces.map(f=>{let hit=false;const ins=l=>l.flatMap((a,i)=>{const b=l[(i+1)%l.length],x=b[0]-a[0],y=b[1]-a[1],z=b[2]-a[2],l2=x*x+y*y+z*z;if(l2<1e-12)return [a];const T=[];
+      for(const p of C){const px=p[0]-a[0],py=p[1]-a[1],pz=p[2]-a[2],t=(px*x+py*y+pz*z)/l2;if(t<=1e-5||t>=1-1e-5)continue;const dx=px-x*t,dy=py-y*t,dz=pz-z*t;if(dx*dx+dy*dy+dz*dz<1e-9&&t*t*l2>4e-10&&(1-t)*(1-t)*l2>4e-10)T.push([t,p]);}
+      if(!T.length)return [a];hit=true;return [a,...T.sort((x,y)=>x[0]-y[0]).map(x=>x[1].slice())];});const o=ins(f.o),h=f.h.map(ins);return hit?Object.assign({},f,{o,h}):f;});STITCHED.add(out);return out;}
+// v139: the last safety net. Is every edge met by a side on its other side? A step that would tear the shape open is not taken (the drag stays at the last good spot)
+const LEAK=new WeakMap();
+function leaks(faces){if(LEAK.has(faces))return LEAK.get(faces);const V=[],G=new Map(),h=2e-3,id=p=>{const c=p.map(x=>Math.round(x/h));for(let i=-1;i<2;i++)for(let j=-1;j<2;j++)for(let k=-1;k<2;k++){const b=G.get((c[0]+i)+','+(c[1]+j)+','+(c[2]+k));if(b)for(const n of b)if(glen(gsub(V[n],p))<1.5e-3)return n;}
+    V.push(p);const k=c.join();if(!G.has(k))G.set(k,[]);G.get(k).push(V.length-1);return V.length-1;};
+  const E=new Map();for(const f of stitch(faces))for(const L of [f.o,...f.h]){const I=L.map(id);for(let i=0;i<I.length;i++){const a=I[i],b=I[(i+1)%I.length];if(a===b)continue;const s=a<b?1:-1,k=Math.min(a,b)+'_'+Math.max(a,b);E.set(k,(E.get(k)||0)+s);}}
+  let n=0;for(const x of E.values())if(x)n++;LEAK.set(faces,n);return n;}
+function volOf(F){let v=0;for(const f of F)for(const t of triangulate(f))v+=gdot(t[0],gcross(t[1],t[2]))/6;return v;}
+function tight(step){const F0=faces,L0=lines,ok=!leaks(F0);step();if(faces!==F0&&(ok&&leaks(faces)||volOf(faces)<1e-4||selfCross(faces,1e-3)&&!selfCross(F0,1e-3))){faces=F0;lines=L0;realCache=null;meshDirty=true;linesDirty=true;refresh();}}
+function moveVerts(faces,pts,v,strict,solid){faces=stitch(faces);solid=solid||strict; // Jordan v53: strict = never add fold lines; a face that would bend makes the move fail (null)
   const hit0=p=>pts.some(q=>glen(gsub(p,q))<1e-6),mv0=p=>hit0(p)?(typeof v==='function'?v(p):gadd(p,v)):p;
   const SW=swing(faces,hit0,mv0),RD=SW.RD,hit=p=>hit0(p)||RD.size>0&&RD.has(ptKey(p)),mv=p=>hit0(p)?mv0(p):RD.size&&RD.get(ptKey(p))||p;faces=SW.faces;
   const out=[],added=[];if(strict)moveVerts.bent=[];
@@ -540,7 +566,7 @@ function moveVerts(faces,pts,v,strict,solid){solid=solid||strict; // Jordan v53:
         const g={o:L[0],h:L.slice(1),n,c:f.c,g:f.g};out.push(g);added.push(g);continue;}}
     if(strict){moveVerts.bent.push(f);continue;} // Jordan v61: remember which sides would bend, so they can light up
     const gid=f.g||newG(); // the folds between these pieces are automatic
-    for(const t of trisExact(f)){const q=t.map(mv),tn=newell(q);if(glen(tn)<1e-9)continue;const g={o:q,h:[],n:gnorm(tn),c:f.c,g:gid};out.push(g);added.push(g);}
+    for(const t of trisFull(f)){const q=t.map(mv),tn=newell(q);if(glen(tn)<1e-9)continue;const g={o:q,h:[],n:gnorm(tn),c:f.c,g:gid};out.push(g);added.push(g);}
   }
   if(strict&&moveVerts.bent.length)return null;
   if(solid){ // and the shape must stay a real solid: positive volume, no side passing through another
@@ -552,7 +578,7 @@ function moveVerts(faces,pts,v,strict,solid){solid=solid||strict; // Jordan v53:
 // v99 (Jordan: "I drew this line and expected it to stay but it disappeared when I moved the point"): a line that ends in the middle of a side wasn't a real fold,
 // so when a corner on it moved, the side bent somewhere else and the line was left hanging in the air. Now such a side bends along the line itself:
 // the line's inner end becomes a point of the shape and the moved corner lifts off between it and the corner's two neighbours.
-function foldAtLines(F,pts,v,L){const segs=[];for(const g of L)for(const sg of g)if(!isPaint(sg))segs.push(sg);if(!segs.length)return F;
+function foldAtLines(F,pts,v,L){F=stitch(F);const segs=[];for(const g of L)for(const sg of g)if(!isPaint(sg))segs.push(sg);if(!segs.length)return F;
   const eq=(p,q)=>glen(gsub(p,q))<1e-6,hit=p=>pts.some(q=>eq(p,q)),out=[],mv0=p=>hit(p)?typeof v==='function'?v(p):gadd(p,v):p,SW=swing(F,hit,mv0),RD=SW.RD;F=SW.faces;
   for(const f of F){const all=[f.o,...f.h];if(!all.some(l=>l.some(hit))){out.push(f);continue;}
     const mvd=all.map(l=>l.map(p=>hit(p)?mv0(p):RD.size&&RD.get(ptKey(p))||p)),nn=newell(mvd[0]);
@@ -716,6 +742,7 @@ void main(){ gl_Position=vec4(P[gl_VertexID],0,1); }`;
 // v137 (Jordan: "take out the procedural line art for now. Just have it where I put the line art... The top one is me but the bottom is procedural"): no dark ink by itself any more: not where a part stands
 // in front of another, and the outline is a light line like the other edges. PROC_INK=true brings both back
 const PROC_INK=false;
+const DOT_GRID=true; // v139: Sculpt shows the grid as dots on the sides; Line art keeps the halftone. false = halftone in both
 const FS_EDGE=`#version 300 es
 precision highp float;
 uniform sampler2D uN; uniform highp sampler2D uD; uniform vec2 uNF;
@@ -746,7 +773,7 @@ for(int i=0;i<4;i+=2){ float lo=min(zz[i],zz[i+1]),hi=max(zz[i],zz[i+1]);
 // in steps, heavy plum outline that leans to the bottom-right, cream sticker border.
 const FS_FINAL=`#version 300 es
 precision highp float;
-uniform sampler2D uN; uniform sampler2D uS; uniform sampler2D uE;
+uniform sampler2D uN; uniform sampler2D uS; uniform sampler2D uE; uniform highp sampler2D uDp; uniform mat4 uVP;
 uniform vec3 uTop,uDot,uEdge,uOut,uCream,uBg,uGrid,uPick; uniform float uPickHT,uCov0,uPickAmt,uInner;
 uniform vec3 uDK[24],uDV[24]; uniform vec4 uDF[24]; uniform int uDN;   // v107: side colours with dots of Jordan's own, and those dots
 uniform vec3 uPal[64];   // colours in use; a line carries the number of its colour
@@ -760,6 +787,20 @@ out vec4 o;
 float hsh(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
 float vn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f);
   return mix(mix(hsh(i),hsh(i+vec2(1,0)),f.x),mix(hsh(i+vec2(0,1)),hsh(i+vec2(1,1)),f.x),f.y); }
+// v139 (Jordan: "What if the grid was dots like this half tone?... We'd get rid of the gradient half tone for sculpted mode but replace it with the dots like a technical sketch book"):
+// a dot on every spot of the snapping grid, lying on the sides themselves. Round on screen, a bit bigger every 8th. Zoomed out only every 2nd, 4th... shows, zooming in brings the finer ones up between them
+float gridDots(vec2 fc,vec3 n){
+  ivec2 ip=ivec2(fc); vec4 w=uIVP*vec4(fc/uRes*2.0-1.0,texelFetch(uDp,ip,0).r*2.0-1.0,1.0); vec3 P=w.xyz/w.w;
+  vec3 a=abs(n); int k=a.x>a.y&&a.x>a.z?0:a.y>a.z?1:2, i=k==0?1:0, j=k==2?1:2; bool flatS=a[k]>0.994;
+  float m=0.0, px=uRes.y*1.6*max(a[k],0.6)/length(P-uEye);   // roughly how many pixels one unit takes up here: sizes too fine to show are skipped
+  for(int l=0;l<6;l++){ float s=uVox*float(1<<l); if(s*px<5.5) continue; if(l>3&&s*px>60.0) break; vec3 q=P; q[i]=floor(P[i]/s+0.5)*s; q[j]=floor(P[j]/s+0.5)*s; if(!flatS) q[k]=P[k]-((q[i]-P[i])*n[i]+(q[j]-P[j])*n[j])/n[k];
+    vec4 c=uVP*vec4(q,1.0); vec2 S=(c.xy/c.w*0.5+0.5)*uRes; float d=length(S-fc); if(d>5.0) continue;
+    vec3 e=vec3(0.0),f=vec3(0.0); e[i]=s; f[j]=s; if(!flatS){ e[k]=-s*n[i]/n[k]; f[k]=-s*n[j]/n[k]; }
+    vec4 c1=uVP*vec4(q+e,1.0),c2=uVP*vec4(q+f,1.0); vec2 A=(c1.xy/c1.w*0.5+0.5)*uRes-S,B=(c2.xy/c2.w*0.5+0.5)*uRes-S;
+    float sp=min(min(length(A),length(B)),abs(A.x*B.y-A.y*B.x)/max(max(length(A),length(B)),1e-3)); // the tightest gap between neighbours
+    float r=smoothstep(5.5,11.0,sp)*(l>=3?2.6:l==2?1.9:1.5)*mix(0.95,1.7,smoothstep(8.0,40.0,sp/float(1<<l)));
+    if(d<r) m=1.0; }
+  return m; }
 float htN(float k){
   { // v106: 45 degree dots, hard pixel edges, nothing at the very top, touching near the bottom
     vec2 q=floor(gl_FragCoord.xy)+0.5; q=vec2(q.x+q.y,q.x-q.y)*0.7071; vec2 d=(floor(q/uCell)+0.5)*uCell-q;
@@ -878,7 +919,8 @@ void main(){
   float t=1.0-yN;                                   // 0 top .. 1 bottom
   float cov=clamp((t-0.06)/0.94,0.0,1.0)*0.5;
   vec3 cT=sf.rgb, cD=dotsFor(cT);
-  vec3 col=mix(mix(cT,cTop,uMono),mix(cD,cDot,uMono),htN(cov));
+  float gd=${DOT_GRID}&&uArt<0.999? gridDots(fc,normalize(c.xyz*2.0-1.0)) : 0.0;
+  vec3 col=mix(mix(cT,cTop,uMono),mix(cD,${DOT_GRID}? mix(vec3(0.545,0.535,0.565),cDot,uArt) : cDot,uMono),${DOT_GRID}? mix(gd,htN(cov),uArt) : htN(cov));
   if(uShade>0.5){ // lit: the clean colour; halfway: its halftone; shadow: a deep blue-violet shade of it. sf.a = light here
     vec3 m=lum(cT)<0.17? cT*0.6+vec3(0.0,0.0,0.03) : cD, sh=mix(m*0.72,vec3(0.20,0.14,0.52),lum(cT)<0.17?0.12:0.36);
     col= t<0.5? mix(cT,m,htN(smoothstep(0.08,0.5,t)*0.95)) : mix(m,sh,htN(smoothstep(0.5,0.92,t)*0.95));
@@ -1067,6 +1109,7 @@ function draw(){
   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,gN);gl.uniform1i(P_F.u.uN,0);
   gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,gS);gl.uniform1i(P_F.u.uS,1);
   gl.activeTexture(gl.TEXTURE2);gl.bindTexture(gl.TEXTURE_2D,gE);gl.uniform1i(P_F.u.uE,2);
+  gl.activeTexture(gl.TEXTURE3);gl.bindTexture(gl.TEXTURE_2D,gD);gl.uniform1i(P_F.u.uDp,3);gl.uniformMatrix4fv(P_F.u.uVP,false,VP);
   gl.uniform3fv(P_F.u.uTop,PAL.top);gl.uniform3fv(P_F.u.uDot,PAL.dot);gl.uniform3fv(P_F.u.uEdge,PAL.edge);
   gl.uniform3fv(P_F.u.uSel,[0.45,0.92,0.98]);gl.uniformMatrix4fv(P_F.u.uIVP,false,inv4(VP));gl.uniform3fv(P_F.u.uEye,eye);
   gl.uniform1f(P_F.u.uFloor,bounds().a[1]);gl.uniform1f(P_F.u.uVox,V);gl.uniform2f(P_F.u.uRes,W,H);
@@ -1822,11 +1865,12 @@ function mTry(v,exact){
   if(!exact)v=v.map((x,i)=>x?onGrid(msel.pts[0][i]+x,ZOOM_GRID?FINE:V)-msel.pts[0][i]:0);const d=len(v); // onto the grid, also from a spot that wasn't
   if(len(sub(v,mdrag.v))<1e-9)return true;
   if(msel.loose&&d!==0&&Math.abs(dot(v,msel.loose.n))<1e-9){if(!slideLoose(v))return false;mdrag.d=d;mdrag.v=v;meshDirty=true;linesDirty=true;refresh();return true;}
-  const B=JSON.parse(mdrag.base);
+  const B=JSON.parse(mdrag.base),L0=lines;
   let F=B.faces,L=B.lines;
   if(d!==0){if(msel.kind!=='mface')F=fence(F,msel.pts,L,v);const F0=F;const r=NO_AUTO_FOLDS?moveVerts(splitByLines(F,msel.pts,L),msel.pts,v,true):(moveVerts(foldAtLines(F,msel.pts,v,L),msel.pts,v,false,SOLID)||moveVerts(F,msel.pts,v,false,SOLID));LOCK=new Set();if(!r)return false; // can't bend that way along your lines: stays put (the sides that need a line light up)
     F=mergeCoplanar(r.faces,f=>r.added.includes(f)).faces;for(const f of F)delete f.lk;
     const mv=p=>msel.pts.some(q=>same(p,q))?add(p,v):r.mv(p);L=carryLines(L,mv,r);lines=L;L=L.concat(keepFolds(F0,F,mv));}
+  if(mdrag.wh===undefined)mdrag.wh=!leaks(B.faces);if(mdrag.wh&&leaks(F)){lines=L0;return false;}
   faces=F;lines=L;mdrag.d=d;mdrag.v=v;if(mdrag.gp)grp.pts=mdrag.gp.map(p=>add(p,v));if(d!==0)cleanLines();
   meshDirty=true;linesDirty=true;refresh();return true;
 }
@@ -2274,7 +2318,8 @@ function lineDragStart(){
   const S=sdir(m,dir),P=sdir(m,n);
   ldrag={start,kind:null,base:JSON.stringify({faces,lines,dots}),dir,fi,n:n.slice(),a:a.slice(),b:b.slice(),ra:ex[0],rb:ex[1],run:runThrough(a,b),sd:S.sd,sl:S.sl,psd:P.sd,psl:P.sl,acc:0,d:0,tx:0,ty:0};
 }
-function lineDragMove(dx,dy){
+function lineDragMove(dx,dy){tight(()=>lineDragStep(dx,dy));}
+function lineDragStep(dx,dy){
   if(!ldrag)return;
   if(!ldrag.kind){ldrag.tx+=dx;ldrag.ty+=dy;if(Math.hypot(ldrag.tx,ldrag.ty)<6)return;
     // Jordan v23: drag across the face = slide the line; drag straight out of the face = lift it into a point
@@ -2610,7 +2655,8 @@ function faceDragStart(){
     fdrag={base:JSON.stringify({faces,lines,dots}),sel,grp:JSON.parse(JSON.stringify(grp)),sd:sl>25?[sd[0]/sl,sd[1]/sl]:[0,-1],sl:sl>25?sl:120,acc:0,d:0,kind:null,tx:0,ty:0,c0:c};return;}
   fdrag={base:JSON.stringify({faces,lines,dots}),sel,sd:sl>25?[sd[0]/sl,sd[1]/sl]:[0,-1],sl:sl>25?sl:120,acc:0,d:0,kind:null,tx:0,ty:0,c0:c,n0:f.n.slice()};
 }
-function faceDragMove(dx,dy){
+function faceDragMove(dx,dy){tight(()=>faceDragStep(dx,dy));}
+function faceDragStep(dx,dy){
   if(!fdrag.gs){camera();fdrag.gs=stepAt(fdrag.c0);}
   // Jordan v44: the first drag direction decides: straight out/in along the face = push or pull; across = slide the face over on whole voxels
   if(!fdrag.kind){fdrag.tx+=dx;fdrag.ty+=dy;const L=Math.hypot(fdrag.tx,fdrag.ty);if(L<(fdrag.grp?10:6))return;
