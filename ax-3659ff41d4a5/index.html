@@ -988,9 +988,26 @@ layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2)
 void main(){ vW=aW; vK=dot(aM,uEye-aP)>0.0?aK.y:aK.x; vF=dot(aN,aN)>0.0?dot(aN,uEye-aP):1.0; gl_Position=uVP*vec4(aP,1.0); gl_Position.z-=0.0016/max(gl_Position.w,0.1); }`;
 const FS_LINE=`#version 300 es
 precision highp float; in float vF; in float vW; flat in float vK; uniform float uK; out vec4 o; void main(){ if(vF<0.0)discard; if(vK>63.5) o=vec4(0.0,1.0,uK>0.5?0.3+0.7*vW:0.0,(uK>0.5?vK+64.0:vK)/255.0); else o=vec4(uK,1.0,vK/255.0,uK>0.7?floor(1.5+vW*59.0)/255.0:0.0); }`;
-let P_SH,P_G,P_E,P_F,P_L;
+// v147 (Jordan: "Zoomed out the ink looks good but can we improve it when I zoom in so it doesn't look so MS paint and unfilled"): dark ink lies on the shape itself, so it keeps its thickness there
+// and grows as you zoom in, and it is laid over the chunky picture at the phone's full sharpness with smooth edges. Each piece is a flat capsule in its side's plane. INK_HD=false = v146's pixel pen
+const INK_HD=true,INK_W=0.0155; // half the full width, on the first cube's scale (the grid is 1/64)
+const VS_INK=`#version 300 es
+layout(location=0) in vec3 aA; layout(location=1) in vec3 aN; layout(location=2) in vec2 aK; layout(location=3) in float wA; layout(location=4) in vec3 aB; layout(location=5) in float wB;
+uniform mat4 uVP; uniform vec3 uEye; uniform float uPx,uArt,uW; out vec2 vq; flat out vec3 vR; out float vF;
+void main(){
+  vec3 d=aB-aA; float L=length(d); vec3 t=L>1e-7? d/L : vec3(1,0,0), n=dot(aN,aN)>0.0? aN : normalize(uEye-aA); vec3 s=cross(n,t);
+  float px=length(uEye-(aA+aB)*0.5)*uPx, k=aK.x>63.5? uArt : 1.0, W=max(uW,min(3.6*px,uW*1.9))*k;   // far away it never gets thinner than a pen line
+  float ra=max(wA*W,0.35*px*k), rb=max(wB*W,0.35*px*k), m=max(ra,rb)+2.0*px;
+  vec2 c=vec2(gl_VertexID==1||gl_VertexID==2||gl_VertexID==4? L+m : -m, gl_VertexID==2||gl_VertexID==4||gl_VertexID==5? m : -m);
+  vq=c; vR=vec3(L,ra,rb); vF=k>0.0? dot(n,uEye-aA) : -1.0; vec3 P=aA+t*c.x+s*c.y; gl_Position=uVP*vec4(P,1.0); gl_Position.z-=0.0016/max(gl_Position.w,0.1); }`;
+const FS_INK=`#version 300 es
+precision highp float; in vec2 vq; flat in vec3 vR; in float vF; uniform float uS; uniform vec3 uC; out vec4 o;
+float hsh(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
+void main(){ if(vF<0.0) discard; float h=vR.x>1e-7? clamp(vq.x/vR.x,0.0,1.0) : 0.0, d=length(vq-vec2(h*vR.x,0.0))-mix(vR.y,vR.z,h), a=clamp(0.5-d/max(fwidth(d),1e-6),0.0,1.0);
+  if(a<=0.0) discard; o=vec4(uC+(hsh(floor(gl_FragCoord.xy/uS)+0.5)-0.5)*14.0/255.0,a); }`;
+let P_SH,P_G,P_E,P_F,P_L,P_I,gO,oFB,RS=1;
 try{
-  P_SH=prog(VS_MESH,FS_SHADOW); P_G=prog(VS_MESH,FS_G); P_E=prog(VS_Q,FS_EDGE); P_F=prog(VS_Q,FS_FINAL); P_L=prog(VS_LINE,FS_LINE);
+  P_SH=prog(VS_MESH,FS_SHADOW); P_G=prog(VS_MESH,FS_G); P_E=prog(VS_Q,FS_EDGE); P_F=prog(VS_Q,FS_FINAL); P_L=prog(VS_LINE,FS_LINE); if(INK_HD)P_I=prog(VS_INK,FS_INK);
 }catch(err){document.getElementById('hint').textContent='Shader error: '+err.message;throw err;}
 
 const vao=gl.createVertexArray(), vbo=gl.createBuffer();
@@ -1026,8 +1043,9 @@ let W=0,H=0,gN,gS,gD,gE,gFB,eFB,lFB;
 function resize(){
   // about one render pixel per CSS pixel: chunky like the Skin app's 440 px view
   const w=Math.max(1,Math.round(innerWidth)),h=Math.max(1,Math.round(innerHeight));
-  if(w===W&&h===H)return; W=w;H=h; cv.width=W;cv.height=H;
-  for(const t of [gN,gS,gD,gE])if(t)gl.deleteTexture(t);
+  const rs=INK_HD?Math.max(1,Math.min(3,window.devicePixelRatio||1)):1;
+  if(w===W&&h===H&&rs===RS)return; W=w;H=h;RS=rs; cv.width=Math.round(W*RS);cv.height=Math.round(H*RS);
+  for(const t of [gN,gS,gD,gE,gO])if(t)gl.deleteTexture(t);
   gN=tex(W,H,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE);gS=tex(W,H,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE);
   gD=tex(W,H,gl.DEPTH_COMPONENT24,gl.DEPTH_COMPONENT,gl.UNSIGNED_INT);gE=tex(W,H,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE);
   gFB=gFB||gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,gFB);
@@ -1038,6 +1056,7 @@ function resize(){
   lFB=lFB||gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,lFB);
   gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,gE,0);
   gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.TEXTURE_2D,gD,0);
+  if(INK_HD){gO=tex(W,H,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE);oFB=oFB||gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,oFB);gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,gO,0);}
   eFB=eFB||gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,eFB);
   gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,gE,0);
   dirty=true;
@@ -1106,12 +1125,12 @@ function draw(){
     if(wcount){gl.uniform1f(P_L.u.uK,0.2);gl.bindVertexArray(fvao);gl.drawArrays(gl.LINES,fcount+acount,wcount);}
     if(llcount){gl.uniform1f(P_L.u.uK,0.3);gl.bindVertexArray(lvao);gl.drawArrays(gl.LINES,lcount,llcount);}
     if(tpcount){gl.uniform1f(P_L.u.uK,TWO_LOOKS?0.2:0.8);gl.bindVertexArray(lvao);gl.drawArrays(gl.LINES,lcount+llcount,tpcount);}
-    if(lcount){gl.uniform1f(P_L.u.uK,0.8);gl.bindVertexArray(lvao);gl.drawArrays(gl.LINES,0,lcount);}
+    if(lcount&&!INK_HD){gl.uniform1f(P_L.u.uK,0.8);gl.bindVertexArray(lvao);gl.drawArrays(gl.LINES,0,lcount);}
     gl.blendEquation(gl.FUNC_ADD);gl.disable(gl.BLEND);
     gl.depthMask(true);gl.depthFunc(gl.LESS);gl.disable(gl.DEPTH_TEST);gl.bindVertexArray(qvao);
   }
   // final
-  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,INK_HD?oFB:null);gl.viewport(0,0,W,H);
   gl.useProgram(P_F.p);
   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,gN);gl.uniform1i(P_F.u.uN,0);
   gl.activeTexture(gl.TEXTURE1);gl.bindTexture(gl.TEXTURE_2D,gS);gl.uniform1i(P_F.u.uS,1);
@@ -1126,7 +1145,15 @@ function draw(){
   gl.uniform1f(P_F.u.uMono,LINE_ART?1:TWO_LOOKS?1-Math.max(0,Math.min(1,morph.k)):0);gl.uniform1f(P_F.u.uArt,Math.max(0,Math.min(1,morph.k)));gl.uniform1f(P_F.u.uShade,SHADE?1:0);gl.uniform1f(P_F.u.uSky,LOOKS[LOOK].sky?1:0);gl.uniform3fv(P_F.u.uHor,PAL.hor);gl.uniform3fv(P_F.u.uSun,PAL.sun);gl.uniform3fv(P_F.u.uSunD,norm([-0.7,0.12,-0.7]));
   gl.uniform1f(P_F.u.uCell,Math.max(5,Math.min(8,Math.min(W,H)/58)));gl.uniform1f(P_F.u.uLw,3.2);gl.uniform1f(P_F.u.uPen,Math.max(3,Math.min(5.2,3.9*Math.sqrt(5.5/cam.dist))));
   gl.drawArrays(gl.TRIANGLES,0,3);
+  if(INK_HD)inkLayer();
 }
+function inkLayer(){const X=cv.width,Y=cv.height;gl.bindFramebuffer(gl.READ_FRAMEBUFFER,oFB);gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,null);gl.blitFramebuffer(0,0,W,H,0,0,X,Y,gl.COLOR_BUFFER_BIT,gl.NEAREST);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);if(!lcount)return;gl.viewport(0,0,X,Y);gl.enable(gl.DEPTH_TEST);gl.depthFunc(gl.LEQUAL);gl.clear(gl.DEPTH_BUFFER_BIT);
+  gl.colorMask(false,false,false,false);gl.enable(gl.CULL_FACE);gl.useProgram(P_SH.p);gl.uniformMatrix4fv(P_SH.u.uVP,false,VP);gl.bindVertexArray(vao);gl.drawArrays(gl.TRIANGLES,0,vcount);gl.disable(gl.CULL_FACE);gl.colorMask(true,true,true,true); // the shape's depth at full sharpness, so ink behind something stays hidden
+  gl.depthMask(false);gl.enable(gl.BLEND);gl.blendFuncSeparate(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA,gl.ONE,gl.ONE_MINUS_SRC_ALPHA);gl.useProgram(P_I.p);gl.uniformMatrix4fv(P_I.u.uVP,false,VP);gl.uniform3fv(P_I.u.uEye,eye);
+  gl.uniform1f(P_I.u.uPx,2*Math.tan(FOV/2)/H);gl.uniform1f(P_I.u.uArt,Math.max(0,Math.min(1,morph.k)));gl.uniform1f(P_I.u.uW,INK_W);gl.uniform1f(P_I.u.uS,RS);gl.uniform3f(P_I.u.uC,0.13,0.12,0.165);
+  gl.bindVertexArray(ivao);gl.drawArraysInstanced(gl.TRIANGLES,0,6,lcount/2);
+  gl.depthMask(true);gl.depthFunc(gl.LESS);gl.disable(gl.BLEND);gl.disable(gl.DEPTH_TEST);gl.bindVertexArray(null);}
 let glide=null,orbitPiv=null,orbitPivS=null,glideT=0;
 // Jordan v54: "try orbit being normal for a little while": plain turn around the shape's middle (it stays where it is on screen, no recentre); surface panning code kept
 const ORBIT_NORMAL=true; // v141 (Jordan: "Convert orbit back to normal how it was"): the plain turn of v54-v137 is back; true = plain turn round the middle (with ORBIT_DRIFT, see below); false = surface pan that also turns (v140). v138 (Jordan: "I'm doing a lot of pinching and rotating and I wish I had our old rotate method"): the surface-panning orbit of v34/v50 is back; true = plain turn round the middle
@@ -1316,12 +1343,14 @@ function strokes(L){if(!L.length)return L;const V=[],cell=new Map(),cs=HAIR*2,id
   at.forEach((A,v)=>{const d=p=>norm(sub(V[p.a===v?p.b:p.a],V[v])),C=[];for(let i=0;i<A.length;i++)for(let j=0;j<i;j++)C.push([dot(d(A[i]),d(A[j])),A[i],A[j]]); // the straightest two go on into each other
     C.sort((x,y)=>x[0]-y[0]);for(const [c,p,q] of C)if(c<(A.length===2?0.2:-0.5)&&!p.n[v]&&!q.n[v]){p.n[v]=q;q.n[v]=p;}});
   // v142: freehand ink bends softly through its dots; it still passes through every one of them, and stays straight where it turns sharply or goes over an edge
-  const inky=p=>p.X[0][3]>=64,dirAt=(p,v,w)=>{const d=norm(sub(V[w],V[v]));return d;},bend=(p,u,w)=>{const A=V[u],B=V[w],d=dirAt(p,u,w);if(!INK_BRUSH||!inky(p))return t=>lerp(A,B,t);
+  const inky=p=>p.X[0][3]>=64;let Z=V; // v147: freehand steps from dot to dot are eased out in the picture only (less than half a grid step); long straight lines, corners of the line tool and ends stay put
+  if(INK_HD)for(let k=0;k<2;k++)Z=Z.map((q,v)=>{const A=at[v];if(A.length!==2||A[0].n[v]!==A[1]||A.some(p=>!inky(p)||p.l>.037)||dot(A[0].X[0][2],A[1].X[0][2])<1-1e-6)return q;const [a,b]=A.map(p=>Z[p.a===v?p.b:p.a]);return add(mul(q,.5),mul(add(a,b),.25));});
+  const dirAt=(p,v,w)=>norm(sub(Z[w],Z[v])),bend=(p,u,w)=>{const A=Z[u],B=Z[w],d=dirAt(p,u,w);if(!INK_BRUSH||!inky(p))return t=>lerp(A,B,t);
     const tan=(v,out)=>{const q=p.n[v];if(!q||!inky(q)||dot(q.X[0][2],p.X[0][2])<1-1e-6)return d;const o=q.a===v?q.b:q.a,e=out?dirAt(q,v,o):dirAt(q,o,v);if(dot(d,e)<0.2)return d;const m=add(mul(d,q.l),mul(e,p.l));return norm(m);},Ta=tan(u,false),Tb=tan(w,true);
     if(Ta===d&&Tb===d)return t=>lerp(A,B,t);const l=p.l;return t=>{const t2=t*t,t3=t2*t;return add(add(mul(A,2*t3-3*t2+1),mul(Ta,l*(t3-2*t2+t))),add(mul(B,3*t2-2*t3),mul(Tb,l*(t3-t2))));};};
   const O=[],seen=new Set();for(const p0 of P){if(seen.has(p0))continue;let p=p0,v=p0.a,ring=false;for(;;){const q=p.n[v];if(!q)break;if(q===p0){ring=true;p=p0;v=p0.a;break;}p=q;v=q.a===v?q.b:q.a;} // back to where the stroke starts
     const run=[];for(let q=p,u=v;q&&!seen.has(q);){seen.add(q);const w=q.a===u?q.b:q.a;run.push([q,u,w]);q=q.n[w];u=w;}
-    const T=run.reduce((t,[q])=>t+q.l,0),ph=(V[v][0]*3+V[v][1]*5+V[v][2]*7)*4,W=s=>{const t=Math.max(0,Math.min(1,s/T)),e=ring?1:Math.pow(Math.sin(Math.PI*Math.min(1,Math.max(0,t))),0.7);
+    const T=run.reduce((t,[q])=>t+q.l,0),ph=(V[v][0]*3+V[v][1]*5+V[v][2]*7)*4,sv=run[0][1],ev=run[run.length-1][2],lam=Math.min(.18,T*.45),tp=x=>Math.pow(Math.sin(Math.PI/2*Math.min(1,Math.max(0,x)/lam)),.7),W=s=>{const t=Math.max(0,Math.min(1,s/T)),e=ring?1:INK_HD?Math.min(at[sv].length>1?1:tp(s),at[ev].length>1?1:tp(T-s)):Math.pow(Math.sin(Math.PI*Math.min(1,Math.max(0,t))),0.7);
       const k=ring?Math.max(1,Math.round(T/0.5))*2*Math.PI/T:9;return Math.max(0.02,Math.min(1,e*(0.84+0.16*Math.sin(s*k+ph))));};
     let s=0;for(const [q,u,w] of run){const n=Math.max(2,Math.min(24,Math.ceil(q.l/0.04))),at2=bend(q,u,w);for(let i=0;i<n;i++){const t0=i/n,t1=(i+1)/n,a=at2(t0),b=at2(t1);for(const x of q.X)O.push([a,b,x[2],x[3],x[4],x[5],W(s+q.l*t0),W(s+q.l*t1)]);}s+=q.l;}}
   return O;}
@@ -1333,6 +1362,7 @@ function tapers(D,T){if(!TAPER)return [];const O=[],on=(q,a,b)=>{const e=sub(b,a
   return O;}
 // Jordan v72: "this line disappeared when I was at a certain angle... have the line art edges be more permanent":
 // every fold of the shape is inked as a real line, however shallow and from any angle (before: only where the picture showed a big enough step)
+const ivao=gl.createVertexArray();gl.bindVertexArray(ivao);gl.bindBuffer(gl.ARRAY_BUFFER,lvbo);[[0,3,0],[1,3,12],[2,2,36],[3,1,44],[4,3,48],[5,1,92]].forEach(([l,n,o])=>{gl.enableVertexAttribArray(l);gl.vertexAttribPointer(l,n,gl.FLOAT,false,96,o);gl.vertexAttribDivisor(l,1);});gl.bindVertexArray(null); // one ink piece = both its ends
 let fcount=0;const fvao=gl.createVertexArray(),fvbo=gl.createBuffer();
 gl.bindVertexArray(fvao);gl.bindBuffer(gl.ARRAY_BUFFER,fvbo);
 lineAttr();
@@ -1877,6 +1907,9 @@ let tt=null; // Jordan v77: a quick two-finger tap = undo (like Procreate); the 
 cv.addEventListener('pointerdown',e=>{glide=null;settle=null;if(camEase){cam.yaw=camEase.y1;cam.pitch=camEase.p1;camEase=null;camera();}const shut=palOpen;palOpen=false;
   cv.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,[e.clientX,e.clientY]);
   if(ptrs.size===1){g={t0:e.timeStamp,s:[e.clientX,e.clientY],l:[e.clientX,e.clientY],lt:e.timeStamp,moved:false,two:false,shut,path:[[e.clientX,e.clientY,e.timeStamp]],cur:cur.slice(),cam:JSON.stringify(cam),turn:0,m0:mode};spin=null;
+    // v147 (Jordan: "Don't let orbit select anything. I tried to zoom and it thought it was a double tap to select"): a touch soon after a tap made in Orbit is still Orbit, never the second half of a double tap;
+    // and once Orbit has been on for DT_GAP a new touch belongs to it too
+    if(lastTap&&!ZOOM_MODE){const T=lastTap;if(e.timeStamp-T.t>DT_GAP)lastTap=null;else if(T.mode==='orbit'){lastTap=null;mode='orbit';back=T.back;pending=T.pending;target=T.target;cur=T.c.slice();g.cur=cur.slice();g.m0='orbit';refresh();}}
     // Jordan v29: press and hold (still) = start a line from the circle; drag stretches it, lift puts it down
     const gg=g;
     // Jordan v73: double tap and hold (still, 0.2 s), then drag = pick several of the same kind (tap + quick drag still just orbits)
@@ -2380,7 +2413,7 @@ function closeTrace0(noUndo){const traced=trace.some(x=>!x[2]),lp=traceLoop()||b
   if(mergeLoop(lp,noUndo)||combineLoop(lp,noUndo))return;
   if(OUTLINE_PICKS&&groupPick(lp))return 'face';
 }
-let lastTap=null,lsel=null,ldrag=null,psel=null,pdrag=null,grabPt=null;
+const DT_GAP=260;let lastTap=null,lsel=null,ldrag=null,psel=null,pdrag=null,grabPt=null;
 // Jordan v22: the circle stays on the grabbed face, line or point (also while orbiting)
 function pinCursor(){const q=grabSpot();if(!q)return;camera();const s=toScreen(q);if(isFinite(s[0])&&isFinite(s[1]))cur=[s[0],s[1]];}
 function grabSpot(){
@@ -3161,7 +3194,7 @@ const galId=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
 function galKey(id){try{id?localStorage.setItem(PKEY,id):localStorage.removeItem(PKEY);}catch(e){}}
 function galThumb(){const k={...cam,target:cam.target.slice()},B=bounds(),R=Math.hypot(...sub(B.b,B.a))/2,s=Math.min(W,H),c=document.createElement('canvas');c.width=c.height=360;
   Object.assign(cam,{yaw:0.65,pitch:0.42,target:mul(add(B.a,B.b),0.5),dist:Math.max(1.5,R/Math.sin(Math.atan(Math.tan(FOV/2)*s/H))*1.1)});
-  dirty=true;draw();const x=c.getContext('2d');x.imageSmoothingEnabled=false;x.drawImage(cv,(W-s)/2,(H-s)/2,s,s,0,0,360,360);Object.assign(cam,k);dirty=true;draw();return c.toDataURL('image/jpeg',0.86);}
+  dirty=true;draw();const x=c.getContext('2d');x.imageSmoothingEnabled=INK_HD;x.drawImage(cv,(W-s)/2*RS,(H-s)/2*RS,s*RS,s*RS,0,0,360,360);Object.assign(cam,k);dirty=true;draw();return c.toDataURL('image/jpeg',0.86);}
 // copy the sculpt on screen into its record; pic = also take its picture. An untouched cube isn't kept
 function galKeep(pic){clearTimeout(galT);galT=0;if(!galOK)return null;if(!galRec&&isPlain())return null;const m=JSON.stringify({faces,lines,dots,v:4});let ch=false;
   if(!galRec){galRec={id:galId(),name:'',made:Date.now(),at:Date.now(),m:'',pic:''};galKey(galRec.id);}
