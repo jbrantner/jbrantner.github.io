@@ -786,6 +786,7 @@ for(int i=0;i<4;i+=2){ float lo=min(zz[i],zz[i+1]),hi=max(zz[i],zz[i+1]);
 // pass B: unshaded look from Box Carver / Low Poly: flat orange at the top of each box,
 // halftone dots running down to purple at the bottom, crimson edges whose thickness changes
 // in steps, heavy plum outline that leans to the bottom-right, cream sticker border.
+const EDGE_PEN=true;
 const FS_FINAL=`#version 300 es
 precision highp float;
 uniform sampler2D uN; uniform sampler2D uS; uniform sampler2D uE; uniform highp sampler2D uDp; uniform mat4 uVP;
@@ -796,8 +797,8 @@ uniform float uShade; uniform float uSky; uniform vec3 uHor,uSun,uSunD;
 // v128 (Jordan: "in sculpt mode it doesn't have color and it shows you all the lines. In painting mode it doesn't have grid lines just procedural line art and then I'll draw line art"):
 // uMono 1 = Sculpt (plain clay, every line, floor grid), 0 = Color (the paint, no working lines, no floor grid); it follows the cursor's change of shape
 uniform float uMono,uArt; // uArt: how much the lines drawn in line art / Color show
- const vec3 cTop=vec3(0.855,0.840,0.815),cDot=vec3(0.640,0.630,0.640),cLt=vec3(0.415,0.405,0.440),cInk=vec3(0.130,0.120,0.165),cRim=vec3(0.965,0.950,0.915);
-uniform float uCell,uLw,uPen; uniform vec3 uSel; uniform mat4 uIVP; uniform vec3 uEye; uniform float uFloor,uVox; uniform vec2 uRes;
+ const vec3 cTop=vec3(0.855,0.840,0.815),cDot=vec3(0.640,0.630,0.640),cLt=vec3(0.415,0.405,0.440),cInk=vec3(0.130,0.120,0.165),cEd=vec3(0.305,0.280,0.340),cRim=vec3(0.965,0.950,0.915);
+uniform float uCell,uLw,uPen,uPk; uniform vec3 uSel; uniform mat4 uIVP; uniform vec3 uEye; uniform float uFloor,uVox; uniform vec2 uRes;
 out vec4 o;
 float hsh(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
 float vn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f);
@@ -952,6 +953,7 @@ void main(){
     if(e.g>0.5&&e.a>0.0){ float w=penW(e); if(w>0.0){ float l=length(v)-w; if(l<dK){ dK=l; kq=p+ivec2(x,y); } if(e.r>0.75) continue; } }
     if(e.g>0.5&&e.a>0.24){ int k=int(e.a*255.0+0.5); float l=length(v); if(k>127){ if(l<dP){ dP=l; lp=k&63; } } else if(l<dQ){ dQ=l; la=k&63; } }   // lines drawn in Color mode
     if(e.g<0.5){ dB=min(dB,length(v-OFS)); float l=length(v); if(l<dN){ dN=l; nv=v; } }
+    else if(${EDGE_PEN}&&e.r>0.1&&e.r<0.4){ float l=length(v)-e.a*4.25*uLw*uPk*1.25; if(e.r<0.25) dW=min(dW,l); else dA=min(dA,l); }
     else if(e.r>0.1&&e.r<0.25) dW=min(dW,length(v));   // a working line: only in Sculpt
     else if(e.r>0.1&&e.r<0.4)dA=min(dA,length(v));
     else if(e.r>0.1){ float l=length(v); // v105: e.a = how wide the ink is here (a dark line running out into a light one narrows to a point, the light line shows beside it)
@@ -970,8 +972,8 @@ void main(){
   float wIn=uLw*(BRUSH? (eT>0.75? mix(0.42,1.12,br) : mix(0.3,0.95,br)) : (dV<=dE+1.0? mix(0.45,1.5,sw) : mix(0.2,1.4,sw)));   // traced edges run out as thin as the old box edges did
   float wOut=uLw*(BRUSH? mix(0.75,1.6,vn(fc/22.0+9.0)) : mix(0.85,1.6,stepW(fc,9.0)));
   float wLt=uLw*(BRUSH? mix(0.3,0.52,br) : mix(0.42,0.6,vn(fc/30.0+3.0))), rk=BRUSH?1.0:0.0;
-  if(dW<=wLt) col=mix(col,lightLine(cT),uMono);
-  if(dA<=wLt+rag*0.35*rk) col=lightLine(cT);
+  if(${EDGE_PEN}){ if(dW<=0.0) col=mix(col,lightLine(cT),uMono); if(dA<=0.0) col=mix(lightLine(cT),cEd,uMono); }
+  else { if(dW<=wLt) col=mix(col,lightLine(cT),uMono); if(dA<=wLt+rag*0.35*rk) col=lightLine(cT); }
   if(dE<=wIn+rag*0.6*rk) col=inkOf(darkSide(eq,dC<=dE+2.5? uPal[lc] : sf.rgb))*(uShade>0.5? mix(1.0,0.62,smoothstep(0.35,0.8,t)) : 1.0);
   // v126: a line drawn in Color mode has the shades of the fill colour it was drawn with; v129: gone in Sculpt
   if(dQ<=wLt) col=mix(col,lightLine(uPal[la]),uArt);
@@ -981,7 +983,7 @@ void main(){
   float away=smoothstep(0.1,0.5,dot(on,vec2(0.45,-0.89)));
   float wR=uLw*away*smoothstep(0.12,0.5,t)*mix(0.25,1.7,smoothstep(0.25,0.7,vn(fc/24.0+57.0)));
   if(wR>0.35&&dB<=wOut+wR+rag*0.7*smoothstep(0.35,1.8,wR)) col=mix(rimOf(sf.rgb),col,uMono);
-  if(${PROC_INK}){ if(dB<=wOut+(rag-0.3)*0.45*rk) col=inkNear(p); } else if(dN<=wLt) col=lightLine(cT);
+  if(${PROC_INK}){ if(dB<=wOut+(rag-0.3)*0.45*rk) col=inkNear(p); } else if(${EDGE_PEN}){ if(dB<=uLw*uPk*mix(0.5,1.35,stepW(fc,9.0))) col=mix(lightLine(cT),cEd,uMono); } else if(dN<=wLt) col=lightLine(cT);
   if(dK<=(vn(fc/5.0+7.0)-0.5)*0.5){ vec4 e=texelFetch(uE,kq,0); int k=int(e.a*255.0+0.5); col=k>127? inkOf(uPal[k&63]) : inkOf(darkSide(kq,e.b>0.002? uPal[int(e.b*255.0+0.5)&63] : texelFetch(uS,kq,0).rgb)); }
   col+=(hsh(fc)-0.5)*26.0/255.0;
   if(selRing) col=uSel;
@@ -995,7 +997,7 @@ layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2)
 // v87: aK.y = the stronger colour of the sides meeting here (side aM); it is used unless that side faces away, then this side's own (aK.x)
 void main(){ vW=aW; vK=dot(aM,uEye-aP)>0.0?aK.y:aK.x; vF=dot(aN,aN)>0.0?dot(aN,uEye-aP):1.0; gl_Position=uVP*vec4(aP,1.0); gl_Position.z-=0.0016/max(gl_Position.w,0.1); }`;
 const FS_LINE=`#version 300 es
-precision highp float; in float vF; in float vW; flat in float vK; uniform float uK; out vec4 o; void main(){ if(vF<0.0)discard; if(vK>63.5) o=vec4(0.0,1.0,uK>0.5?0.3+0.7*vW:0.0,(uK>0.5?vK+64.0:vK)/255.0); else o=vec4(uK,1.0,vK/255.0,uK>0.7?floor(1.5+vW*59.0)/255.0:0.0); }`;
+precision highp float; in float vF; in float vW; flat in float vK; uniform float uK; out vec4 o; void main(){ if(vF<0.0)discard; if(vK>63.5) o=vec4(0.0,1.0,uK>0.5?0.3+0.7*vW:0.0,(uK>0.5?vK+64.0:vK)/255.0); else o=vec4(uK,1.0,vK/255.0,uK>0.7||(${EDGE_PEN}&&uK<0.4)?floor(1.5+vW*59.0)/255.0:0.0); }`;
 // v147 (Jordan: "Zoomed out the ink looks good but can we improve it when I zoom in so it doesn't look so MS paint and unfilled"): dark ink lies on the shape itself, so it keeps its thickness there
 // and grows as you zoom in, and it is laid over the chunky picture at the phone's full sharpness with smooth edges. Each piece is a flat capsule in its side's plane. INK_HD=false = v146's pixel pen
 const INK_HD=true,INK_W=0.0155; // half the full width, on the first cube's scale (the grid is 1/64)
@@ -1164,7 +1166,7 @@ function draw(){
   {const ks=Object.keys(dots).filter(c=>faces.some(f=>(f.c||'')===c)).slice(0,24),K=new Float32Array(72),D=new Float32Array(72),F=new Float32Array(96);ks.forEach((c,i)=>{K.set(c?C(c):PAL.top,i*3);D.set(dotMix(c,dots[c]),i*3);const q=dots[c];F.set([...C(hsv2hex(q.slice(0,3))),q[3]],i*4);});
     gl.uniform1i(P_F.u.uDN,ks.length);gl.uniform3fv(P_F.u['uDK[0]'],K);gl.uniform3fv(P_F.u['uDV[0]'],D);gl.uniform4fv(P_F.u['uDF[0]'],F);}
   gl.uniform1f(P_F.u.uMono,LINE_ART?1:TWO_LOOKS?1-Math.max(0,Math.min(1,morph.k)):0);gl.uniform1f(P_F.u.uArt,Math.max(0,Math.min(1,morph.k)));gl.uniform1f(P_F.u.uShade,SHADE?1:0);gl.uniform1f(P_F.u.uSky,LOOKS[LOOK].sky?1:0);gl.uniform3fv(P_F.u.uHor,PAL.hor);gl.uniform3fv(P_F.u.uSun,PAL.sun);gl.uniform3fv(P_F.u.uSunD,norm([-0.7,0.12,-0.7]));
-  gl.uniform1f(P_F.u.uCell,Math.max(5,Math.min(8,Math.min(W,H)/58)));gl.uniform1f(P_F.u.uLw,3.2);gl.uniform1f(P_F.u.uPen,Math.max(3,Math.min(5.2,3.9*Math.sqrt(5.5/cam.dist))));
+  gl.uniform1f(P_F.u.uCell,Math.max(5,Math.min(8,Math.min(W,H)/58)));gl.uniform1f(P_F.u.uLw,3.2);gl.uniform1f(P_F.u.uPk,Math.max(.72,Math.min(1.12,Math.sqrt(4.4/cam.dist))));gl.uniform1f(P_F.u.uPen,Math.max(3,Math.min(5.2,3.9*Math.sqrt(5.5/cam.dist))));
   gl.drawArrays(gl.TRIANGLES,0,3);
   if(INK_HD)inkLayer();
 }
@@ -1378,7 +1380,7 @@ function strongest(at){let w=at[0];for(const i of at)if(inkRank(faces[i])>inkRan
 let inkC={k:null},faceMemo={k:null,m:new WeakMap()};
 function pieceFaces(sg,k){if(faceMemo.k!==k||faceMemo.f!==faces)faceMemo={k,f:faces,m:new WeakMap()};let a=faceMemo.m.get(sg);const h=sg[0][0]*7+sg[0][1]*31+sg[0][2]*101+sg[1][0]*211+sg[1][1]*401+sg[1][2]*809;if(!a||a.h!==h){a={h,at:facesAt(lerp(sg[0],sg[1],0.5))};faceMemo.m.set(sg,a);}return a.at;}
 function sortLines(P,lv,sk){const L0=[],T=[],W=[],liveDark=lv&&TRACE_DARKENS&&isTraceLine(live);for(const sg of P){const [a,b,w]=sg,tint=lv&&cmode?(liveOver(a,b)?LINE_ART?inkMark():brushHex()+'d':brushHex()):typeof w==='string'?w:null,own=tint&&tint.slice(0,7);const L=own?isDark(tint)?L0:T:w||NEW_LIGHT&&lv&&!liveDark?TWO_LOOKS?W:T:L0;const at=lv?facesAt(lerp(a,b,0.5)):pieceFaces(sg,sk);if(own&&at.length){const k=colNo(own)+64,z=L===L0?szOf(tint):undefined;for(const i of at)L.push(z===undefined?[a,b,faces[i].n,k,faces[i].n,k]:[a,b,faces[i].n,k,faces[i].n,k,z,tint.endsWith('s')]);continue;}if(!at.length)L.push([a,b,[0,0,0],0,[0,0,0],0]);else{const w=faces[strongest(at)];for(const i of at)L.push([a,b,faces[i].n,colNo(faces[i].c),w.n,colNo(w.c)]);}}
-  const L=strokes(L0);return {L,T,S:tapers(L,T).concat(W)};}
+  const L=strokes(L0);return {L,T,S:tapers(L,T).concat(EDGE_PEN?W.reduce((o,x)=>{penCut(x,true,o);return o;},[]):W)};}
 function buildLines(){if(rubKey()!==foldRub)buildFolds();const lv=live||[],P=allSegs(true).filter(q=>!lv.includes(q)),sk=shapeKey();let h=P.length;for(const [a,b,w] of P){for(const q of [a,b])h=(h*31+q[0]*7919+q[1]*104729+q[2]*1299709)%1e9;h=(h*31+(typeof w==='string'?parseInt(w.slice(1),16)*(w.length>7?1:3)+7:w===2?3:w?1:0))%1e9;}
   const k=[sk,h,cmode,faces.map(f=>f.c||'').join()].join('|');if(inkC.k!==k||inkC.f!==faces)inkC={k,f:faces,...sortLines(P,false,sk)};const X=live?sortLines(lv,true):{L:[],T:[],S:[]},L=inkC.L.concat(X.L),T=inkC.T.concat(X.T),S=inkC.S.concat(X.S);
   lcount=L.length*2;llcount=T.length*2;tpcount=S.length*2;lineBuf(L.concat(T,S),lvbo);}
@@ -1448,8 +1450,17 @@ const artLine=q=>!TWO_LOOKS||q[2]!==1; // a drawn line that shows in Color mode
 const RUB_FOLDS=true,RUBC='#dad6d1',rubSegs=()=>RUB_FOLDS?lines.flat().filter(q=>q[2]===2||q[2]===RUBC):[];
 const rubKey=()=>{if(!cmode||!RUB_FOLDS)return '';let h=0,n=0;for(const q of rubSegs()){n++;for(const p of [q[0],q[1]])h=(h*31+p[0]*7919+p[1]*104729+p[2]*1299709)%1e9;}return n?n+':'+h:'';};let foldRub='';
 function rubLeft(a,b,S){if(!S.length)return [[a,b]];const l=len(sub(b,a)),o=[];let at=0;const q=(x,y)=>{if((y-x)*l>2e-3)o.push([x<1e-9?a:lerp(a,b,x),y>1-1e-9?b:lerp(a,b,y)]);};for(const [x,y] of along(a,b,S)){q(at,x);at=Math.max(at,y);}q(at,1);return o;}
+// v165 (Jordan, with two pictures of the old look: "Let's give the edges more personality line wise like they used to"): the shape's edges are drawn with the stepped pen again, heavy here and hair-thin there,
+// in a darker tone than drawn lines (but not as dark as ink), and so is the outline. New: how thick is worked out from the spot on the shape, so the line holds still when you turn it. false = v164's even lines
+const penN=(x,y,z)=>{const h=(i,j,k)=>{const v=Math.sin(i*127.1+j*311.7+k*74.7)*43758.5453;return v-Math.floor(v);},f=v=>{const t=v-Math.floor(v);return t*t*(3-2*t);},i=Math.floor(x),j=Math.floor(y),k=Math.floor(z),u=f(x),v=f(y),w=f(z),m=(a,b,t)=>a+(b-a)*t;
+  return m(m(m(h(i,j,k),h(i+1,j,k),u),m(h(i,j+1,k),h(i+1,j+1,k),u),v),m(m(h(i,j,k+1),h(i+1,j,k+1),u),m(h(i,j+1,k+1),h(i+1,j+1,k+1),u),v),w);};
+let penMemo=new Map();function penCut(x,soft,O){if(!EDGE_PEN){O.push(x);return;}const [a,b]=x,k=a.join()+(soft?'s':'d')+b.join();let R=penMemo.get(k);
+  if(!R){const l=len(sub(b,a)),n=Math.max(2,Math.min(40,Math.ceil(l/.04)));R=[];if(penMemo.size>4000)penMemo=new Map(); // the same edge isn't worked out twice
+    for(let i=0;i<=n;i++){const t=i/n,q=i?i===n?b:lerp(a,b,t):a,v=Math.max(0,Math.min(.999,(penN(q[0]*4.9+9.37,q[1]*4.9+4.71,q[2]*4.9+2.23)-.5)*1.7+.62))*4,s=Math.floor(v),f=Math.min(1,(v-s)*1.6),st=Math.max(0,(s-1+f))/3, // four weights, stepping quickly from one to the next
+      end=Math.min(1,Math.min(t,1-t)*l/.1);R.push([q,soft?.2+.24*st:(.2+.75*st)*(.55+.45*end)]);}penMemo.set(k,R);}
+  for(let i=1;i<R.length;i++)O.push([R[i-1][0],R[i][0],x[2],x[3],x[4],x[5],R[i-1][1],R[i][1]]);}
 function buildFolds(){const L=[],A=[],W=[],RS=cmode?rubSegs():[];foldRub=rubKey();for(const f of faces)for(const [a,b] of faceEdges(f)){
-    const at=facesAt(lerp(a,b,0.5));if(at.length>=2&&at.every(i=>dot(faces[i].n,f.n)>0.9999))continue;const au=f.g&&autoFold(at);if(au&&(!AUTO_LIGHT||smoothFold(at)))continue;const w=at.length?faces[strongest(at)]:f;for(const [c,d] of rubLeft(a,b,RS))(TWO_LOOKS&&!sharpAt(at)?W:au||ALL_LIGHT?A:L).push([c,d,f.n,colNo(f.c),w.n,colNo(w.c)]);}
+    const at=facesAt(lerp(a,b,0.5));if(at.length>=2&&at.every(i=>dot(faces[i].n,f.n)>0.9999))continue;const au=f.g&&autoFold(at);if(au&&(!AUTO_LIGHT||smoothFold(at)))continue;const w=at.length?faces[strongest(at)]:f;for(const [c,d] of rubLeft(a,b,RS)){const soft=TWO_LOOKS&&!sharpAt(at);penCut([c,d,f.n,colNo(f.c),w.n,colNo(w.c)],soft,soft?W:au||ALL_LIGHT?A:L);}}
   foldD=L;foldA=A;linesDirty=true;acount=A.length*2;wcount=W.length*2;fcount=lineBuf(L.concat(A,W),fvbo)-acount-wcount;}
 
 const EPS=1e-4;
