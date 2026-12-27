@@ -999,19 +999,32 @@ precision highp float; in float vF; in float vW; flat in float vK; uniform float
 // v147 (Jordan: "Zoomed out the ink looks good but can we improve it when I zoom in so it doesn't look so MS paint and unfilled"): dark ink lies on the shape itself, so it keeps its thickness there
 // and grows as you zoom in, and it is laid over the chunky picture at the phone's full sharpness with smooth edges. Each piece is a flat capsule in its side's plane. INK_HD=false = v146's pixel pen
 const INK_HD=true,INK_W=0.0155; // half the full width, on the first cube's scale (the grid is 1/64)
+// v160 (Jordan: "Let's make it grungier maybe like grungy ink brush"): ragged edges, dry bristle streaks along the stroke and a few specks beside it. All of it is fixed to the shape, so it holds still when the view turns
+// and grows with the ink when you zoom in; only the picture, the pieces are untouched. INK_GRUNGE=0 = clean ink, 1 = as made for Jordan, between = less
+const INK_GRUNGE=1;
 const VS_INK=`#version 300 es
 layout(location=0) in vec3 aA; layout(location=1) in vec3 aN; layout(location=2) in vec2 aK; layout(location=3) in float wA; layout(location=4) in vec3 aB; layout(location=5) in float wB;
-uniform mat4 uVP; uniform vec3 uEye; uniform float uPx,uArt,uW; out vec2 vq; flat out vec3 vR; out float vF;
+uniform mat4 uVP; uniform vec3 uEye; uniform float uPx,uArt,uW; out vec2 vq; out vec3 vP; flat out vec3 vR; out float vF;
 void main(){
   vec3 d=aB-aA; float L=length(d); vec3 t=L>1e-7? d/L : vec3(1,0,0), n=dot(aN,aN)>0.0? aN : normalize(uEye-aA); vec3 s=cross(n,t);
   float px=length(uEye-(aA+aB)*0.5)*uPx, k=aK.x>63.5? uArt : 1.0, W=max(uW,min(3.6*px,uW*1.9))*k;   // far away it never gets thinner than a pen line
-  float ra=max(wA*W,0.35*px*k), rb=max(wB*W,0.35*px*k), m=max(ra,rb)+2.0*px;
+  float ra=max(wA*W,0.35*px*k), rb=max(wB*W,0.35*px*k), m=max(ra,rb)*${(1+.35*INK_GRUNGE).toFixed(3)}+uW*${(.9*INK_GRUNGE).toFixed(3)}+2.0*px;
   vec2 c=vec2(gl_VertexID==1||gl_VertexID==2||gl_VertexID==4? L+m : -m, gl_VertexID==2||gl_VertexID==4||gl_VertexID==5? m : -m);
-  vq=c; vR=vec3(L,ra,rb); vF=k>0.0? dot(n,uEye-aA) : -1.0; vec3 P=aA+t*c.x+s*c.y; gl_Position=uVP*vec4(P,1.0); gl_Position.z-=0.0016/max(gl_Position.w,0.1); }`;
+  vq=c; vR=vec3(L,ra,rb); vF=k>0.0? dot(n,uEye-aA) : -1.0; vec3 P=aA+t*c.x+s*c.y; vP=P; gl_Position=uVP*vec4(P,1.0); gl_Position.z-=0.0016/max(gl_Position.w,0.1); }`;
 const FS_INK=`#version 300 es
-precision highp float; in vec2 vq; flat in vec3 vR; in float vF; uniform float uS; uniform vec3 uC; out vec4 o;
+precision highp float; in vec2 vq; in vec3 vP; flat in vec3 vR; in float vF; uniform float uS,uW; uniform vec3 uC; out vec4 o;
+const float G=${INK_GRUNGE.toFixed(3)};
 float hsh(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
-void main(){ if(vF<0.0) discard; float h=vR.x>1e-7? clamp(vq.x/vR.x,0.0,1.0) : 0.0, d=length(vq-vec2(h*vR.x,0.0))-mix(vR.y,vR.z,h), a=clamp(0.5-d/max(fwidth(d),1e-6),0.0,1.0);
+float h3(vec3 p){ p=fract(p*vec3(.1031,.1030,.0973)); p+=dot(p,p.yxz+33.33); return fract((p.x+p.y)*p.z); }
+float n3(vec3 p){ p+=200.0; vec3 i=floor(p),f=p-i; f=f*f*(3.0-2.0*f); vec2 e=vec2(0,1);
+  return mix(mix(mix(h3(i),h3(i+e.yxx),f.x),mix(h3(i+e.xyx),h3(i+e.yyx),f.x),f.y),mix(mix(h3(i+e.xxy),h3(i+e.yxy),f.x),mix(h3(i+e.xyy),h3(i+e.yyy),f.x),f.y),f.z); }
+void main(){ if(vF<0.0) discard; float h=vR.x>1e-7? clamp(vq.x/vR.x,0.0,1.0) : 0.0, r=mix(vR.y,vR.z,h), d=length(vq-vec2(h*vR.x,0.0))-r, px=max(fwidth(d),1e-6), a;
+  if(G>0.0){ vec3 q=vP/uW; float fine=1.0-smoothstep(0.12,0.4,px/uW), k=min(r,uW*1.5)*G;   // q: in half pen widths; fine: detail smaller than a pixel fades out
+    float e=(n3(q*0.9)-0.5)*0.6+(n3(q*2.5+7.0)-0.5)*0.62+(n3(q*6.5+3.0)-0.5)*0.24*fine; a=clamp(0.5-(d+e*k)/px,0.0,1.0);
+    float dry=smoothstep(0.42,0.72,n3(q*0.33+11.0)), st=n3(vec3(vq.y/uW*5.5+40.0,dot(q,vec3(0.21,0.17,0.24)),3.0)), pit=n3(q*5.0+23.0);
+    float hole=smoothstep(0.0,0.1,st*0.75+pit*0.25-mix(1.0,0.57,dry*G)); a*=1.0-hole*mix(0.6,1.0,fine);
+    vec3 c=q*1.7, ci=floor(c); float on=step(0.93,h3(ci+61.0)), sz=mix(0.18,0.42,h3(ci+5.0)); if(d>0.0) a=max(a,on*clamp(0.5+(sz-length(c-ci-0.5))*uW/1.7/px,0.0,1.0)*step(d,uW*0.8*G)*fine); }
+  else a=clamp(0.5-d/px,0.0,1.0);
   if(a<=0.0) discard; o=vec4(uC+(hsh(floor(gl_FragCoord.xy/uS)+0.5)-0.5)*14.0/255.0,a); }`;
 let P_SH,P_G,P_E,P_F,P_L,P_I,gO,oFB,RS=1;
 try{
@@ -1578,8 +1591,8 @@ function toolInfo(){const many=(n,a)=>n===1?a:a+'s',home=cmode?LINE_ART?'Ink':'C
   if(mode==='orbit')return ['Orbit','drag: turn · hold: pan · longer: zoom · tap: '+held(back)];
   if(mode==='sweep'&&sweep){const n=sweepN();return ['Select',n+' '+many(n,{face:'face',edge:'edge',vert:'corner'}[sweep.kind])+' · drag over more'];}
   if(armed==='select')return ['Select','drag over more · double tap: done'];
-  const n=held(mode);if(inkLine)return [n,'drag, lift, drag on · double tap: '+home];
-  if(n==='Ink')return [n,'hold: draw · longer: tools · double tap: eraser'];if(n==='Eraser')return [n,'hold: erase · longer: tools · double tap: Ink'];if(n==='Color')return [n,'hold: draw · double tap: pick a color'];
+  const n=held(mode);if(inkLine&&LINE_ONE&&!cmode)return [n,'drag, lift to put it down'];if(inkLine)return [n,'drag, lift, drag on · double tap: '+home];
+  if(n==='Ink')return [n,INK_THREE?'hold: draw · longer: line · longest: tools':'hold: draw · longer: tools · double tap: eraser'];if(n==='Eraser')return [n,'hold: erase · longer: tools · double tap: Ink'];if(n==='Color')return [n,'hold: draw · double tap: pick a color'];
   if(n==='Sculpt')return mode==='draw'?['Line','drag, lift to put it down']:[n,HOLD_LINE?'hold: line · longer: tools · scribble: ink':'hold: edit · longer: line · scribble: ink'];
   return [n,(mode==='face'?'drag: push, pull, slide · pinch: resize':'drag to move')+' · double tap: done'];}
 function overlay(){if(art&&art.hit&&live&&live.length){artBack();art={hit:false};} // it became a drag: the line it started on goes back
@@ -1848,7 +1861,7 @@ const TOOLS=[['edit','Edit','M5 12.5v7h14v-7M12 14V4M8 7.5L12 3.5L16 7.5'],['sel
 // only the mode's own tools, without the one you are in and the one a hold gives anyway; in the eraser or the ink line the brush takes that tool's place
 // Jordan again: "I also want pan and zoom mode to not have the radial menu, let's keep theirs the tap and hold (and hold longer)": Orbit has no menu, so pan and zoom aren't on it either. WHEEL_VIEW=true = both back
 const WHEEL_VIEW=false;
-function wheelTools(){const ed=/^(face|lmove|pmove|mmove)$/.test(mode),L=cmode?[inkLine?'ink':'line',inkEr&&!inkLine?'ink':'eraser','size']:[ed?'line':'edit','select'];if(WHEEL_VIEW)L.push('pan','zoom');return L.map(t=>TOOLS.find(q=>q[0]===t));}
+function wheelTools(){const ed=/^(face|lmove|pmove|mmove)$/.test(mode),L=cmode?[...(inkLine?['ink']:inkEr||!INK_THREE?['line']:[]),inkEr&&!inkLine?'ink':'eraser','size']:[ed?'line':'edit','select'];if(WHEEL_VIEW)L.push('pan','zoom');return L.map(t=>TOOLS.find(q=>q[0]===t));}
 const wheelA0=n=>n===2?-90:0; // two tools sit left and right, more start at the top
 // ("have like the cursor somehow break up and become the menu with the orange dot cursor there to select the choice"): the cursor's outline breaks into one piece per tool, the pieces fly out, turn and thicken into the
 // menu's plates, and slide back into the cursor on lifting. One spring o drives it all (0 = cursor, 1 = menu). The orange dot follows the thumb
@@ -1866,9 +1879,12 @@ function wheelDraw(){const M=plates,now=performance.now(),dt=Math.min(34,now-M.a
     const P=G.children[0];P.setAttribute('d','M'+A.concat(B).join('L')+'Z');P.style.fill=mixC(mix3([23,21,31],[28,20,51],q),[246,227,166],h);P.style.stroke=mixC(mix3([246,242,234],[70,52,118],q),[241,158,82],h);P.style.strokeWidth=(1.2+1.3*q+h).toFixed(2);
     const I=G.children[1],m=(mid+spin)/57.29578,R=(90+7*h)*Math.max(.3,o);I.style.opacity=soft(.55,.95,o).toFixed(3);I.style.color=h>.5?'#3a0c2c':'#f6e3a6';I.setAttribute('transform',`translate(${(Math.cos(m)*R).toFixed(2)} ${(Math.sin(m)*R).toFixed(2)}) scale(${(.6+.4*o+.1*h).toFixed(3)})`);});
   const D=wheelEl.lastChild;D.setAttribute('cx',M.d[0].toFixed(2));D.setAttribute('cy',M.d[1].toFixed(2));D.setAttribute('r',(4+3.5*q).toFixed(2));}
-function wheelTimer(gg){if(mode==='orbit'&&!WHEEL_VIEW)return;const wait=armed||zoomOn||inkLine&&mode!=='orbit'?WHEEL_ALONE:mode==='orbit'?ZOOM_HOLD_MS+WHEEL_MORE:mode!=='cursor'?WHEEL_ALONE:(inkOn()?INK_HOLD:EDIT_HOLD)+WHEEL_MORE;gg.il0=!!inkLine;
+// v159 (Jordan: "On ink I find myself wanting to hold down longer for the line ink tool so maybe we keep that and a third even longer hold is how you get the menu"): Ink has three steps: brush, line tool, menu.
+// The menu then lets go of the line tool this hold turned on, so lifting in the middle = the brush. INK_THREE=false = v158 (menu on the second step)
+const INK_THREE=true,INK_MENU_MORE=1000;
+function wheelTimer(gg){if(mode==='orbit'&&!WHEEL_VIEW)return;const wait=armed||zoomOn||inkLine&&mode!=='orbit'?WHEEL_ALONE:mode==='orbit'?ZOOM_HOLD_MS+WHEEL_MORE:mode!=='cursor'?WHEEL_ALONE:inkOn()&&INK_THREE&&!inkEr?INK_HOLD+INK_LINE_MS+INK_MENU_MORE:(inkOn()?INK_HOLD:EDIT_HOLD)+WHEEL_MORE;gg.il0=!!inkLine;
   gg.wh=setTimeout(()=>{if(g===gg&&!gg.moved&&!gg.two&&!gg.sweep&&!gg.got&&!gg.bs&&!gg.brush&&!gg.circ&&ptrs.size===1&&!(ink&&ink.moved))wheelOpen(gg);},wait);}
-function wheelOpen(gg){if(gg.hold)clearTimeout(gg.hold);if(gg.swt)clearTimeout(gg.swt);glide=null;lastTap=null;if(ink)inkCancel();if(gg.il){lineDrop();pinLine();}gg.il=gg.ink=gg.held=gg.pan=false;gg.wheel=true;
+function wheelOpen(gg){if(gg.hold)clearTimeout(gg.hold);if(gg.swt)clearTimeout(gg.swt);glide=null;lastTap=null;if(ink)inkCancel();if(gg.il){lineDrop();pinLine();if((cmode||LINE_ONE)&&!gg.il0)inkLine=null;}if(gg.hold2)clearTimeout(gg.hold2);gg.il=gg.ink=gg.held=gg.pan=false;gg.wheel=true;
   const [tx,ty]=gg.l,m=WHEEL_R+36,top=170+m-60;let x=Math.max(m,Math.min(innerWidth-m,cur[0])),y=Math.min(innerHeight-m,cur[1]);if(Math.abs(tx-x)<m+20&&ty>y-40)y=Math.min(y,ty-m-34);y=Math.max(top,y); // clear of the thumb and of the name at the top
   const M=plates,L=wheelTools();wheel={s:[tx,ty],d:[0,0],pick:-1,L};M.L=L;M.h=L.map(()=>0);M.o=M.v=0;M.d=[0,0];M.f=cur.slice();M.c=[x,y];M.tri=morph.k>.5&&mode!=='orbit';M.R=mode==='orbit'?41:opening.o>.5?22:14;M.at=performance.now();
   wheelEl.innerHTML=L.map(([,n,d])=>`<g><path stroke-linejoin="round"/><g><path transform="translate(-12 -20)" d="${d}" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><text y="16.5" text-anchor="middle" fill="currentColor">${n}</text></g></g>`).join('')+'<circle fill="#f19e52" stroke="#3a0c2c" stroke-width="3"/>';
@@ -1883,6 +1899,8 @@ function toolPick(id,was){if(!id){if(inkLine&&mode==='cursor')pinLine();return;}
   if(id==='edit'||id==='select'){const has=!cmode&&(mode==='orbit'?back:mode);if(!(id==='select'&&has&&/^(face|lmove|mmove)$/.test(has))){toolBase(false);refresh();dtap();}else if(mode==='orbit'){mode=back;back=null;}
     if(id==='select')armed='select';if(mode==='cursor')say(id==='edit'?'Nothing under the circle':'Put the circle on something, then drag');meshDirty=true;linesDirty=true;return;}
   const er=inkEr&&cmode;toolBase(true);inkEr=id==='eraser'||id==='size'&&er;curCc=null;if(id==='size')armed='size';linesDirty=true;}
+// v160 (Jordan: "I also sort of miss needing to tap and hold each edge line so maybe we bring that back"): in Sculpt one hold = one line, lifting it is Sculpt again. The ink line tool still draws on. LINE_ONE=false = v149-v159
+const LINE_ONE=true,lineOnce=()=>{if(LINE_ONE&&!cmode)inkLine=null;};
 function holdLine(gg){refresh();if(!target)return;const at=cur.slice(),keep={lastPull,trace};lastTap=null;inkLine={trail:[{p:target.p.slice(),n:hist.length}],gone:[]};lineGrab();
   if(!WHEEL)gg.hold2=setTimeout(()=>{if(g!==gg||gg.moved||gg.two||ptrs.size!==1||!inkLine)return;letGo();lastPull=keep.lastPull;trace=keep.trace;cur=at;gg.il=false;gg.held=false;refresh();dtap();if(mode!=='cursor'){gg.got=true;meshDirty=true;linesDirty=true;}refresh();},INK_LINE_MS);
   refresh();}
@@ -2072,11 +2090,11 @@ cv.addEventListener('pointerdown',e=>{glide=null;settle=null;if(camEase){cam.yaw
       inkLine=null;if(!cmode){letGo();gg.out=true;say('Sculpt');refresh();return;}gg.held=true;gg.ink=true;lastTap=null;anchor=null;live=null;mode='draw';inkStart();say('Ink brush');refresh();},INK_LINE_MS);
     else if(HOLD_EDIT&&!cmode&&mode==='cursor'&&!back)gg.hold=setTimeout(()=>{if(g===gg&&!gg.sweep&&!gg.moved&&!gg.two&&ptrs.size===1&&mode==='cursor')(HOLD_LINE?holdLine:holdGrab)(gg);},EDIT_HOLD);
     else if((mode==='cursor'||mode==='orbit')&&!back&&!zoomOn&&!inkLine)gg.hold=setTimeout(()=>{if(g!==gg||gg.sweep||gg.brush||gg.moved||gg.two||ptrs.size!==1)return;
-      if(inkOn()){gg.held=true;gg.ink=true;lastTap=null;pending=null;back=null;anchor=null;mode='draw';inkStart();if(!inkEr&&!WHEEL)gg.hold2=setTimeout(()=>{if(g===gg&&ink&&!ink.moved&&!gg.two&&ptrs.size===1&&lineOn()){say('Line');refresh();}},INK_LINE_MS);refresh();return;}
+      if(inkOn()){gg.held=true;gg.ink=true;lastTap=null;pending=null;back=null;anchor=null;mode='draw';inkStart();if(!inkEr&&(!WHEEL||INK_THREE))gg.hold2=setTimeout(()=>{if(g===gg&&ink&&!ink.moved&&!gg.two&&ptrs.size===1&&lineOn()){say('Line');refresh();}},INK_LINE_MS);refresh();return;}
       refresh();if(!target)return;
       gg.held=true;mode='draw';back=null;lastTap=null;pending=null;anchor={p:target.p.slice(),kind:target.kind};if(cmode&&LINE_ART)artHold(...ptrs.values().next().value);refresh();},inkOn()&&mode==='cursor'?INK_HOLD:420);}
   else if(ptrs.size>2){twistEnd();if(psize)sizeEnd();pinch=null;if(tt&&ptrs.size===3){tt.n=3;tt.p.set(e.pointerId,[e.clientX,e.clientY]);}else tt=null;}
-  else if(ptrs.size===2){if(g){if(g.wheel){wheelShut();g.wheel=false;}g.pan=false;if(g.bs){armed=null;sizeDone();g.bs=null;}}if(g&&g.zh){zoomOn=false;g.zh=false;}artBack();if(g&&g.il){lineDrop();g.il=false;g.held=false;}if(ink){inkCancel();if(g){g.held=false;g.ink=false;}}dialEl.classList.remove('on');morph.want=0;tt=g&&!g.two&&!g.moved&&!g.held&&!g.sweep&&!g.grab?{t0:g.t0,p:new Map([...ptrs].map(([k,v])=>[k,v.slice()]))}:null;if(g)g.two=true;const [a,b]=[...ptrs.values()];pinch={d:Math.hypot(a[0]-b[0],a[1]-b[1]),m:[(a[0]+b[0])/2,(a[1]+b[1])/2],held:!!heldFace()};if(g&&g.brush){strokeEnd();g.brush=false;}twistStart();}
+  else if(ptrs.size===2){if(g){if(g.wheel){wheelShut();g.wheel=false;}g.pan=false;if(g.bs){armed=null;sizeDone();g.bs=null;}}if(g&&g.zh){zoomOn=false;g.zh=false;}artBack();if(g&&g.il){lineDrop();lineOnce();g.il=false;g.held=false;}if(ink){inkCancel();if(g){g.held=false;g.ink=false;}}dialEl.classList.remove('on');morph.want=0;tt=g&&!g.two&&!g.moved&&!g.held&&!g.sweep&&!g.grab?{t0:g.t0,p:new Map([...ptrs].map(([k,v])=>[k,v.slice()]))}:null;if(g)g.two=true;const [a,b]=[...ptrs.values()];pinch={d:Math.hypot(a[0]-b[0],a[1]-b[1]),m:[(a[0]+b[0])/2,(a[1]+b[1])/2],held:!!heldFace()};if(g&&g.brush){strokeEnd();g.brush=false;}twistStart();}
 });
 cv.addEventListener('pointermove',e=>{
   if(!ptrs.has(e.pointerId))return;ptrs.set(e.pointerId,[e.clientX,e.clientY]);
@@ -3212,7 +3230,7 @@ function up(e){
   if(was.sweep){if(was.arm&&sweep&&sweep.held&&sweepN()===sweep.n0){mode=sweep.mode0;back=sweep.back0;sweep=null;meshDirty=true;linesDirty=true;refresh();return;}armed=null;sweepEnd();return;}
   if(was.hold2)clearTimeout(was.hold2);
   if(was.got&&!was.two&&!was.moved){refresh();return;} // held still: the corner simply stays grabbed
-  if(was.il){if(e.type==='pointerup'&&e.timeStamp-was.t0<450&&Math.hypot(e.clientX-was.s[0],e.clientY-was.s[1])<16)lineDrop();else{if(e.type==='pointerup'&&was.moved)lineSet();else lineDrop();lastTap=null;pinLine();refresh();return;}}
+  if(was.il){if(e.type==='pointerup'&&e.timeStamp-was.t0<450&&Math.hypot(e.clientX-was.s[0],e.clientY-was.s[1])<16){lineDrop();lineOnce();}else{if(e.type==='pointerup'&&was.moved)lineSet();else lineDrop();lastTap=null;if(inkLine)pinLine();lineOnce();refresh();return;}}
   else if(was.ink){const slow=ink&&!ink.moved&&e.type==='pointerup'&&e.timeStamp-was.t0<450;if(!slow){inkEnd();refresh();return;}inkCancel();mode=was.m0;} // a tap that took a little long is still a tap
   else if(was.held){let pk=false;if(art&&!live)artDone();else artBack();if(mode==='draw'&&live&&target){if(cmode&&LINE_ART)artPlace(live);else if(cmode)placeColour(live);else pk=placeLine(live)==='face';}if(!pk)mode='cursor';anchor=null;live=null;refresh();return;}
   if(was.two){if(fdrag)faceDragEnd();const tap=tt&&e.type==='pointerup'&&e.timeStamp-tt.t0<(tt.n===3?500:400),three=tt&&tt.n===3;tt=null;lastTap=null;if(tap){if(three)redo();else undo();}return;}
