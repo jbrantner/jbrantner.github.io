@@ -1219,7 +1219,7 @@ function settleTick(){if(!settle)return;if(mode!=='orbit'||g){settle=null;return
   cam.yaw=settle.y0+settle.dy*e;cam.pitch=settle.p0+settle.dp*e;if(u>=1)settle=null;
   camera();if(settle0P){const u=settle?Math.min(1,(performance.now()-settle.t0)/settle.T):1,e=u<0.5?4*u*u*u:1-Math.pow(-2*u+2,3)/2;keepAt(lerp(settle0P.p0,settle0P.p1,e),cur,settle0P.s);if(crawl&&settle0P.p1!==settle0P.p0&&u>=1){crawl.p=settle0P.p1.slice();}}refresh();if(!settle)settle0P=null;}
 let settle0P=null;
-function loop(){spinTick();zoomTick();camEaseTick();recentreTick();glideTick();settleTick();crawlTick();draw();overlay();requestAnimationFrame(loop);}
+function loop(){spinTick();zoomTick();camEaseTick();recentreTick();glideTick();settleTick();hybTick();crawlTick();draw();overlay();requestAnimationFrame(loop);}
 // ---------- Jordan v34: Orbit crawls over the surface ----------
 // Orbit = the big moves, Cursor = the detail. In Orbit the circle stays where it is on screen and the shape rolls
 // under it: dragging walks the spot under the circle across the surface (over edges onto the next face), and the
@@ -1286,11 +1286,26 @@ function onShape(x,y){return !!hitModel(rayAt(x,y));}
 function outlineAhead(ux,uy,Z){ // px from the circle to the outline in this direction, Z if further; a gap with more shape behind it is no outline
   let a=0,b=Z;for(let i=8;i>=1;i--)if(onShape(cur[0]+ux*Z*1.5*i/8,cur[1]+uy*Z*1.5*i/8)){if(Z*1.5*i/8>=Z)return Z;a=Z*1.5*i/8;b=a+Z*1.5/8;break;}else b=Math.min(b,Z*1.5*i/8);
   for(let i=0;i<4;i++){const m=(a+b)/2;if(onShape(cur[0]+ux*m,cur[1]+uy*m))a=m;else b=m;}return Math.min(Z,a);}
+// v162, trial (Jordan: "wondering if I can actually get cursor to be an orbit hybrid and I can just get rid of orbit", "Let's try it"): on the shape you aim, off the shape you orbit.
+// A slow push over the outline still walks round the shape (v141). A quick flick (HYB_FLING, thumb px per ms) lets the circle fly off, and lifting it beside the shape is Orbit, with all its holds.
+// Any way out of Orbit brings a circle that is beside the shape back onto it. A tap anywhere still is Orbit too. false = v161
+const HYBRID=true,HYB_FLING=0.7,HYB_CLEAR=16;let hybHome=null,hybWas='';
+function hybClear(){for(let i=0;i<8;i++)if(onShape(cur[0]+Math.cos(i*Math.PI/4)*HYB_CLEAR,cur[1]+Math.sin(i*Math.PI/4)*HYB_CLEAR))return false;return !onShape(cur[0],cur[1]);}
+function hybFree(){return HYBRID&&mode==='cursor'&&!inkLine&&!armed;}
+function hybStart(park){mode='orbit';back=null;target=null;pending=null;hybHome=null;if(park)hybGoHome(true);}
+function hybGoHome(park){ // park = it only comes back to just beside the outline
+  camera();if(onShape(cur[0],cur[1]))return;const M=toScreen(shapeMid()),P=[M];for(let i=0;i<24;i++)for(const q of [40,90])P.push([M[0]+Math.cos(i*Math.PI/12)*q,M[1]+Math.sin(i*Math.PI/12)*q]);
+  const m=P.find(q=>onShape(q[0],q[1])&&q[0]>30&&q[0]<innerWidth-30&&q[1]>110&&q[1]<innerHeight-60);if(!m)return;const at=t=>[cur[0]+(m[0]-cur[0])*t,cur[1]+(m[1]-cur[1])*t];let a=0,b=1;
+  for(let i=1;i<=30;i++)if(onShape(...at(i/30))){b=i/30;a=(i-1)/30;break;}for(let i=0;i<5;i++){const t=(a+b)/2;if(onShape(...at(t)))b=t;else a=t;}
+  hybHome={f:cur.slice(),t:at(Math.max(0,Math.min(1,b+(park?-30:20)/Math.max(20,Math.hypot(m[0]-cur[0],m[1]-cur[1]))))),t0:performance.now(),mode};
+  if(park)hybHome.t=[Math.max(20,Math.min(innerWidth-20,hybHome.t[0])),Math.max(100,Math.min(innerHeight-40,hybHome.t[1]))];}
+function hybTick(){if(!HYBRID||g)return;if(hybWas==='orbit'&&hybFree())hybGoHome();hybWas=mode;if(!hybHome)return;if(mode!==hybHome.mode){hybHome=null;return;}
+  const u=Math.min(1,(performance.now()-hybHome.t0)/260),e=1-Math.pow(1-u,3);cur=[hybHome.f[0]+(hybHome.t[0]-hybHome.f[0])*e,hybHome.f[1]+(hybHome.t[1]-hybHome.f[1])*e];if(u>=1)hybHome=null;refresh();}
 function edgeWalk(mx,my){const L=Math.hypot(mx,my),n=Math.max(1,Math.min(40,Math.ceil(L/8)));for(let i=0;i<n;i++)edgeStep(mx/n,my/n);}
 function edgeStep(mx,my){const l=Math.hypot(mx,my);if(l<1e-6)return;camera();
   const put=(x,y)=>{cur=[Math.max(0,Math.min(innerWidth,x)),Math.max(0,Math.min(innerHeight,y))];},h=hitModel(rayAt(cur[0],cur[1]));const aim=mode==='cursor'?WALK_TURN:0;if(!h&&!aim){put(cur[0]+mx,cur[1]+my);return;}
   const M=shapeMid(),ppu=innerHeight/(2*Math.tan(FOV/2)*Math.max(0.05,len(sub(M,eye)))),b=bounds(),R=len(sub(b.b,b.a))/2*ppu,Z=Math.max(16,Math.min(EDGE_ZONE,R*0.4));
-  const ease=t=>{t=Math.max(0,Math.min(1,t));return t*t*(3-2*t);},Zw=aim?Math.max(Z,Math.min(WALK_ZONE,R*.8)):Z,ah=h?outlineAhead(mx/l,my/l,Zw):Zw;let w=h?ease((Z-ah)/(Z-5)):0;
+  const ease=t=>{t=Math.max(0,Math.min(1,t));return t*t*(3-2*t);},Zw=aim?Math.max(Z,Math.min(WALK_ZONE,R*.8)):Z,ah=h?outlineAhead(mx/l,my/l,Zw):Zw;let w=h?ease((Z-ah)/(Z-5)):0;const fly=HYBRID&&aim&&g&&(g.fly||g.v>HYB_FLING&&hybFree());if(fly){w=0;if(!h)g.fly=true;}
   if(mode==='draw'&&g){w=0;if(ah<l+3){g.push=(g.push||0)+l-Math.max(0,ah-2);w=ease((g.push-EDGE_PUSH)/40);if(w&&g.via===undefined)g.via=target&&anchor&&facesAt(target.p).some(i=>facesAt(anchor.p).includes(i))?target.p.slice():null;if(!w){const t=Math.max(0,ah-2)/l;put(cur[0]+mx*t,cur[1]+my*t);return;}}}
   let fx=mx*(1-w),fy=my*(1-w);
   if(aim){const mid=toScreen(M),s=len(sub(M,eye)),k=1.1/Math.max(110,Math.min(260,R)),t=Math.max(0,aim*(1+ease((Zw-ah)/Zw))-w);
@@ -1300,7 +1315,7 @@ function edgeStep(mx,my){const l=Math.hypot(mx,my);if(l<1e-6)return;camera();
     keepAt(M,mid,s);}
   const side=(v,d,lo,hi)=>d<0?ease((lo-v)/(lo-18)):d>0?ease((v-hi.a)/hi.b):0,W0=innerWidth,H0=innerHeight, // zoomed in: near the edge of the screen the view slides along
     sx=fx*side(cur[0],fx,64,{a:W0-64,b:46}),sy=fy*side(cur[1],fy,120,{a:H0-150,b:110});
-  if(sx||sy){const q=hitModel(rayAt(cur[0],cur[1])),k=(q?q.t*dot(rayAt(cur[0],cur[1]).d,camBasis.f):cam.dist)*Math.tan(FOV/2)*2/innerHeight;cam.target=add(cam.target,add(mul(camBasis.r,sx*k),mul(camBasis.u,-sy*k)));camera();fx-=sx;fy-=sy;}
+  if((sx||sy)&&!fly){const q=hitModel(rayAt(cur[0],cur[1])),k=(q?q.t*dot(rayAt(cur[0],cur[1]).d,camBasis.f):cam.dist)*Math.tan(FOV/2)*2/innerHeight;cam.target=add(cam.target,add(mul(camBasis.r,sx*k),mul(camBasis.u,-sy*k)));camera();fx-=sx;fy-=sy;}
   put(cur[0]+fx,cur[1]+fy);
   if(w>0&&!onShape(cur[0],cur[1])){const mid=toScreen(M);let a=0,b=1;const at=t=>[cur[0]+(mid[0]-cur[0])*t,cur[1]+(mid[1]-cur[1])*t]; // turning can make the shape narrower on screen: the circle stays on its rim
     let ok=0;for(let i=1;i<=10;i++)if(onShape(...at(i/20))){ok=i/20;break;}if(ok&&Math.abs(cam.pitch)<1.449){a=ok-0.05;b=ok;for(let i=0;i<4;i++){const m=(a+b)/2;if(onShape(...at(m)))b=m;else a=m;}const q=at(b);put(q[0],q[1]);}}
@@ -1588,6 +1603,7 @@ function toolInfo(){const many=(n,a)=>n===1?a:a+'s',home=cmode?LINE_ART?'Ink':'C
   if(wheel)return [wheel.pick<0?held(mode==='orbit'?null:mode)&&(mode==='orbit'?armed==='zoom'?'Zoom':armed==='pan'?'Pan':'Orbit':held(mode)):wheel.L[wheel.pick][1],wheel.pick<0?'slide to a tool · lift here to stay':'lift to pick'];
   if(armed==='size'&&mode==='cursor'||g&&g.bs&&!g.two)return [inkEr?'Eraser size':'Brush size','drag up: bigger · down: smaller'];
   if(panOn())return ['Pan','drag to move the view'+(armed?' · tap: '+held(back):'')];if(zoomOn)return ['Zoom','drag up: closer · down: further'+(armed?' · tap: '+held(back):'')];
+  if(g&&g.fly&&hybFree()&&hybClear())return ['Orbit','let go, then drag to turn'];
   if(mode==='orbit')return ['Orbit','drag: turn · hold: pan · longer: zoom · tap: '+held(back)];
   if(mode==='sweep'&&sweep){const n=sweepN();return ['Select',n+' '+many(n,{face:'face',edge:'edge',vert:'corner'}[sweep.kind])+' · drag over more'];}
   if(armed==='select')return ['Select','drag over more · double tap: done'];
@@ -2067,12 +2083,12 @@ zmEl.addEventListener('pointermove',e=>{if(e.pointerId!==zmId)return;cam.dist=Ma
 for(const t of ['pointerup','pointercancel'])zmEl.addEventListener(t,e=>{if(e.pointerId!==zmId)return;zmId=null;zmEl.classList.remove('on');zmDraw();});
 for(const t of ['selectstart','contextmenu','dblclick'])document.addEventListener(t,e=>{if(!(e.target.closest&&e.target.closest('textarea,input')))e.preventDefault();});
 let tt=null; // Jordan v77: a quick two-finger tap = undo (like Procreate); the view holds still until the fingers really travel
-cv.addEventListener('pointerdown',e=>{glide=null;settle=null;if(camEase){cam.yaw=camEase.y1;cam.pitch=camEase.p1;camEase=null;camera();}const shut=palOpen;palOpen=false;
+cv.addEventListener('pointerdown',e=>{if(!g&&hybHome){cur=hybHome.t.slice();hybHome=null;refresh();}glide=null;settle=null;if(camEase){cam.yaw=camEase.y1;cam.pitch=camEase.p1;camEase=null;camera();}const shut=palOpen;palOpen=false;
   cv.setPointerCapture(e.pointerId);ptrs.set(e.pointerId,[e.clientX,e.clientY]);
   if(ptrs.size===1){g={t0:e.timeStamp,s:[e.clientX,e.clientY],l:[e.clientX,e.clientY],lt:e.timeStamp,moved:false,two:false,shut,path:[[e.clientX,e.clientY,e.timeStamp]],cur:cur.slice(),cam:JSON.stringify(cam),turn:0,m0:mode};spin=null;
     // v147 (Jordan: "Don't let orbit select anything. I tried to zoom and it thought it was a double tap to select"): a touch soon after a tap made in Orbit is still Orbit, never the second half of a double tap;
     // and once Orbit has been on for DT_GAP a new touch belongs to it too
-    if(lastTap&&!ZOOM_MODE){const T=lastTap;if(e.timeStamp-T.t>DT_GAP)lastTap=null;else if(T.mode==='orbit'){lastTap=null;mode='orbit';back=T.back;pending=T.pending;target=T.target;cur=T.c.slice();g.cur=cur.slice();g.m0='orbit';g.dt=true;refresh();}}
+    if(lastTap&&!ZOOM_MODE){const T=lastTap;if(e.timeStamp-T.t>DT_GAP)lastTap=null;else if(T.mode==='orbit'){lastTap=null;mode='orbit';back=T.back;pending=T.pending;target=T.target;cur=T.c.slice();g.cur=cur.slice();g.m0='orbit';g.dt=true;hybWas='orbit';refresh();}}
     if(armed==='size'&&mode==='cursor'&&inkOn()){lastTap=null;g.bs={y:e.clientY,c:inkSz[inkEr?1:0]};refresh();return;}
     if(WHEEL)wheelTimer(g);
     // Jordan v29: press and hold (still) = start a line from the circle; drag stretches it, lift puts it down
@@ -2133,6 +2149,7 @@ cv.addEventListener('pointermove',e=>{
   if(mode==='pmove'){pointDragMove(dx,dy);return;}
   if(g.pan&&mode==='orbit'){if(!g.moved)return;glide=null;panStep(dx,dy);hint.style.opacity=0;refresh();return;}
   if(zoomOn&&mode==='orbit'){if(!g.zm){g.zm=true;glide=null;zoomV=0;zoomGrip();}zoomStep(dy);const a=Math.min(1,dt/40);g.zv=(g.zv||0)*(1-a)+dy/dt*a;hint.style.opacity=0;refresh();return;} // sideways does nothing here
+  if(!g.brush&&!g.held&&!g.off&&g.moved&&hybFree()){g.off=true;camera();if(hybClear())hybStart();} // the drag starts beside the shape
   if(mode==='orbit'){
     if(!g.cr){g.cr=true;glide=null;settle=null;if(ORBIT_NORMAL){camera();orbitPiv=shapeMid();orbitPivS=toScreen(orbitPiv);crawl=null;}else if(!back)crawlStart();else{camera();const q=grabSpot();const h=q?null:hitModel(rayAt(cur[0],cur[1]));orbitPiv=q||(h?h.p:null);orbitPivS=orbitPiv?toScreen(orbitPiv):null;crawl=null;}}
     orbitStep(dx,dy);
@@ -2140,6 +2157,7 @@ cv.addEventListener('pointermove',e=>{
   } else {
     // trackpad: a bit faster than the thumb, faster thumb = further
     const sp=Math.hypot(dx,dy)/dt, gain=ink?1.15:1.05+Math.min(1.35,sp*0.9); // ink: the same all the way, so a stroke has the shape your thumb drew
+    {const a=Math.min(1,dt/40);g.v=(g.v||0)*(1-a)+sp*a;}
     if(EDGE_TURN&&!g.brush&&(mode==='cursor'||mode==='draw'))edgeWalk(dx*gain,dy*gain);
     else cur=[Math.max(0,Math.min(innerWidth,cur[0]+dx*gain)),Math.max(0,Math.min(innerHeight,cur[1]+dy*gain))];
   }
@@ -3234,6 +3252,7 @@ function up(e){
   else if(was.ink){const slow=ink&&!ink.moved&&e.type==='pointerup'&&e.timeStamp-was.t0<450;if(!slow){inkEnd();refresh();return;}inkCancel();mode=was.m0;} // a tap that took a little long is still a tap
   else if(was.held){let pk=false;if(art&&!live)artDone();else artBack();if(mode==='draw'&&live&&target){if(cmode&&LINE_ART)artPlace(live);else if(cmode)placeColour(live);else pk=placeLine(live)==='face';}if(!pk)mode='cursor';anchor=null;live=null;refresh();return;}
   if(was.two){if(fdrag)faceDragEnd();const tap=tt&&e.type==='pointerup'&&e.timeStamp-tt.t0<(tt.n===3?500:400),three=tt&&tt.n===3;tt=null;lastTap=null;if(tap){if(three)redo();else undo();}return;}
+  if(was.moved&&hybFree()&&(camera(),!onShape(cur[0],cur[1]))){if(hybClear())hybStart(true);else hybGoHome();lastTap=null;refresh();return;}
   if(mode==='orbit'&&was.cr&&was.vel&&e.timeStamp-was.lt<90){const v=Math.hypot(was.vel[0],was.vel[1]);if(v>0.25){const m=Math.min(1,1.6/v);glide=[was.vel[0]*m,was.vel[1]*m];glideT=performance.now();}}
   if(was.zh||was.pan){zoomOn=false;zoomP=null;if(e.type!=='pointerup'||e.timeStamp-was.t0>=450||Math.hypot(e.clientX-was.s[0],e.clientY-was.s[1])>=16){lastTap=null;refresh();return;}} // a tap that took a little long is still a tap
   if(zoomOn&&was.zm){const far=Math.hypot(e.clientX-was.s[0],e.clientY-was.s[1])>=16||e.timeStamp-was.t0>=450;if(far){if(e.timeStamp-was.lt<90&&Math.abs(was.zv||0)>.2){zoomV=Math.max(-1.6,Math.min(1.6,was.zv));zoomT=performance.now();}lastTap=null;refresh();return;}}
