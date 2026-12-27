@@ -2410,13 +2410,18 @@ function nearSeg(s,A,B){const x=B[0]-A[0],y=B[1]-A[1],l=x*x+y*y,t=l<1e-6?0:Math.
 // a grid spot along a-b near the one seen at t on screen
 function spotOn(m,s){const n=nearSeg(s,m.A,m.B);if(n.d>=m.r)return null;const r=rayAt(s[0],s[1]),u=sub(m.b,m.a),w=sub(m.a,r.o),b=dot(u,r.d),a=dot(u,u),c=dot(r.d,r.d),k=a*c-b*b;let t=k>1e-12?(b*dot(r.d,w)-c*dot(u,w))/k:n.t;
   let x=0;for(let i=1;i<3;i++)if(Math.abs(u[i])>Math.abs(u[x]))x=i;t=(onGrid(m.a[x]+u[x]*t)-m.a[x])/u[x];t=Math.max(0,Math.min(1,t));return {d:n.d,v:sub(lerp(m.a,m.b,t),m.p)};}
-function mMagnet(dx,dy){if(msel.kind==='mface')return false;if(!mdrag.M)mdrag.M=magnets();mdrag.fx=(mdrag.fx||0)+dx;mdrag.fy=(mdrag.fy||0)+dy;const C=[];
+function mMagnet(dx,dy){if(msel.kind==='mface')return false;if(!mdrag.M){mdrag.M=magnets();const w=mdrag.way,ok=v=>!w||Math.abs(dot(norm(v),w))<.8;mdrag.M=mdrag.M.filter(m=>ok(m.v));if(w)mdrag.ML=[];}mdrag.fx=(mdrag.fx||0)+dx;mdrag.fy=(mdrag.fy||0)+dy;const C=[];
   for(const m of mdrag.M){if(m.no)continue;const d=Math.hypot(m.s0[0]+mdrag.fx-m.s[0],m.s0[1]+mdrag.fy-m.s[1]);if(d<m.r)C.push([d,m]);}
   C.sort((a,b)=>a[0]-b[0]);for(const [,m] of C.slice(0,3)){if(mTry(m.v,true)){mdrag.no=null;return true;}m.no=true;}
   const D=[];for(const m of mdrag.ML){const h=spotOn(m,[m.s0[0]+mdrag.fx,m.s0[1]+mdrag.fy]);if(h&&!(m.no&&m.no.has(h.v.join())))D.push([h.d,h.v,m]);}
   D.sort((a,b)=>a[0]-b[0]);for(const [,v,m] of D.slice(0,3)){if(mTry(v,true)){mdrag.no=null;return true;}(m.no||(m.no=new Set())).add(v.join());}return false;}
+// v176 (Jordan, pulling the whole middle line of a face seen from above: "I'm trying to pull this out and it's just slanting down"): from above, out and down are the same way on the screen, and down won. Edges picked together
+// that make up one line (PULL_OUT) now go across it unless the finger clearly means along it; a single edge never went along itself. false = v175
+const PULL_OUT=true;
+function lineWay(){if(!PULL_OUT||!msel||!msel.multi||msel.kind!=='medge'||msel.pts.length<3)return null;const P=msel.pts;let a=P[0],b=P[0],m=0;for(const p of P)for(const q of P){const l=len(sub(q,p));if(l>m){m=l;a=p;b=q;}}if(!m)return null;const u=mul(sub(b,a),1/m);
+  return P.every(p=>{const w=sub(p,a);return len(sub(w,mul(u,dot(w,u))))<.3*m;})?u:null;}
 function mDragMove(dx,dy){
-  if(!mdrag)mDragStart();
+  if(!mdrag){mDragStart();mdrag.way=lineWay();}const way=mdrag.way;
   const onPt=mMagnet(dx,dy);
   if(!mdrag.ax){mdrag.tx+=dx;mdrag.ty+=dy;const L=Math.hypot(mdrag.tx,mdrag.ty);if(L<6)return;
     const ed=msel.pts.length===2&&!msel.multi?gnorm(sub(msel.pts[1],msel.pts[0])):null;camera();let best=null,bs=-1;
@@ -2425,7 +2430,7 @@ function mDragMove(dx,dy){
       if(ed&&Math.abs(dot(an,ed))>0.9)continue;if(msel.excl&&Math.abs(dot(an,msel.excl))>0.9)continue;
       const s0=toScreen(grabPt),s1=toScreen(add(grabPt,an)),sd=[s1[0]-s0[0],s1[1]-s0[1]],sl0=Math.hypot(sd[0],sd[1]);if(sl0<15)continue;
       const sl=sl0*len(ax); // screen px per whole step of ax
-      const sc=Math.abs((mdrag.tx*sd[0]+mdrag.ty*sd[1])/(sl0*L))*(dg?0.97:1);if(sc>bs){bs=sc;best={ax,sd:[sd[0]/sl0,sd[1]/sl0],sl:Math.max(sl,120)};}}
+      const sc=Math.abs((mdrag.tx*sd[0]+mdrag.ty*sd[1])/(sl0*L))*(dg?0.97:1)*(way?Math.abs(dot(an,way))>.9?.75:dg&&Math.abs(dot(an,way))>.5?.7:1:1);if(sc>bs){bs=sc;best={ax,sd:[sd[0]/sl0,sd[1]/sl0],sl:Math.max(sl,120)};}}
     if(!best)return;mdrag.ax=best;dx=mdrag.tx;dy=mdrag.ty;}
   const A=mdrag.ax;mdrag.acc+=(dx*A.sd[0]+dy*A.sd[1])/A.sl;
   const gs=mdrag.gs||(mdrag.gs=(camera(),stepAt(grabPt))); // same step for the whole drag
@@ -2435,7 +2440,7 @@ function mDragMove(dx,dy){
   const px=mdrag.px=(mdrag.px||0)+dx,py=mdrag.py=(mdrag.py||0)+dy;
   if(msel.kind!=='mface'){const off=px*-A.sd[1]+py*A.sd[0]; // how far the finger is beside the line
     if(!mdrag.bx&&Math.abs(off)>Math.max(18,0.22*Math.abs(px*A.sd[0]+py*A.sd[1]))){const ed=msel.pts.length===2&&!msel.multi?gnorm(sub(msel.pts[1],msel.pts[0])):null;camera();let bs=15;
-      for(const ax of [[1,0,0],[0,1,0],[0,0,1]]){if(dot(ax,norm(A.ax))>0.9||(ed&&Math.abs(dot(ax,ed))>0.9)||(msel.excl&&Math.abs(dot(ax,msel.excl))>0.9))continue;
+      for(const ax of [[1,0,0],[0,1,0],[0,0,1]]){if(dot(ax,norm(A.ax))>0.9||(ed&&Math.abs(dot(ax,ed))>0.9)||(way&&Math.abs(dot(ax,way))>0.9)||(msel.excl&&Math.abs(dot(ax,msel.excl))>0.9))continue;
         const s0=toScreen(grabPt),s1=toScreen(add(grabPt,ax)),sd=[s1[0]-s0[0],s1[1]-s0[1]],sl0=Math.hypot(sd[0],sd[1]),pp=Math.abs(sd[0]*-A.sd[1]+sd[1]*A.sd[0]);
         if(pp>bs&&pp/sl0>0.35){bs=pp;mdrag.bx={ax,sd:[sd[0]/sl0,sd[1]/sl0],sl:Math.max(sl0,120)};}}}
     if(mdrag.bx&&Math.abs(off)<8)mdrag.bx=null;
