@@ -1308,7 +1308,12 @@ gl.bindVertexArray(null);
 // a line piece is [a,b] (dark) or [a,b,1] (light, not traced yet). wt() hands the mark on when a piece is moved or cut.
 // v106 (Jordan: "Every line should start out as light. I'll darken the ones I want to"): the shape's own edges are light too; tracing one lays a dark line on it
 const ALL_LIGHT=true,NEW_LIGHT=true,wt=(x,w)=>{if(w)x[2]=w===true?1:w;return x;}; // v126: or [a,b,'#rrggbb'] / [a,b,'#rrggbbd'], drawn in Color mode: the light / dark line shade that goes with that fill colour
-const isDark=w=>!w||typeof w==='string'&&w.length===8;
+const isDark=w=>!w||typeof w==='string'&&w.length>7;
+// v150 (Jordan: "on ink mode a double tap and hold should open the brush size and you can keep holding and draw your thumb up or down to make it bigger or smaller"): a stroke keeps the size it was drawn with:
+// two digits after its mark ('#rrggbbd23'), steps of 7.5 percent, 15 = the normal size and is left out
+const SZ0=15,SZ1=40,szOf=w=>typeof w==='string'&&w.length>8?Math.pow(1.075,+w.slice(8)-SZ0):1,szMark=c=>c===SZ0?'':String(c).padStart(2,'0');
+let inkSz=[SZ0,SZ0];try{const q=JSON.parse(localStorage.getItem('axis-ink'));if(Array.isArray(q)&&q.length===2&&q.every(c=>Number.isInteger(c)&&c>=0&&c<=SZ1))inkSz=q;}catch(e){} // [ink, eraser]
+const szNow=er=>Math.pow(1.075,inkSz[er?1:0]-SZ0),inkMark=()=>ARTC+'d'+szMark(inkSz[0]);
 // v129 (Jordan: "If I draw a line in paint mode I don't want to see it in sculpt mode because it might look like an edge but it's not"): lines drawn in Color mode are paint. Sculpt neither
 // shows nor uses them (no snapping, grabbing, folding or cutting there); they only travel along with the side they lie on
 const isPaint=q=>TWO_LOOKS&&typeof q[2]==='string';
@@ -1328,7 +1333,7 @@ function strongest(at){let w=at[0];for(const i of at)if(inkRank(faces[i])>inkRan
 // v142: freehand ink is many short pieces, so what is already on the shape is kept worked out (inkC) until the shape or the lines change; only the line in hand is done anew
 let inkC={k:null},faceMemo={k:null,m:new WeakMap()};
 function pieceFaces(sg,k){if(faceMemo.k!==k||faceMemo.f!==faces)faceMemo={k,f:faces,m:new WeakMap()};let a=faceMemo.m.get(sg);const h=sg[0][0]*7+sg[0][1]*31+sg[0][2]*101+sg[1][0]*211+sg[1][1]*401+sg[1][2]*809;if(!a||a.h!==h){a={h,at:facesAt(lerp(sg[0],sg[1],0.5))};faceMemo.m.set(sg,a);}return a.at;}
-function sortLines(P,lv,sk){const L0=[],T=[],W=[],liveDark=lv&&TRACE_DARKENS&&isTraceLine(live);for(const sg of P){const [a,b,w]=sg,tint=lv&&cmode?brushHex()+(liveOver(a,b)?'d':''):typeof w==='string'?w:null,own=tint&&tint.slice(0,7);const L=own?isDark(tint)?L0:T:w||NEW_LIGHT&&lv&&!liveDark?TWO_LOOKS?W:T:L0;const at=lv?facesAt(lerp(a,b,0.5)):pieceFaces(sg,sk);if(own&&at.length){const k=colNo(own)+64;for(const i of at)L.push([a,b,faces[i].n,k,faces[i].n,k]);continue;}if(!at.length)L.push([a,b,[0,0,0],0,[0,0,0],0]);else{const w=faces[strongest(at)];for(const i of at)L.push([a,b,faces[i].n,colNo(faces[i].c),w.n,colNo(w.c)]);}}
+function sortLines(P,lv,sk){const L0=[],T=[],W=[],liveDark=lv&&TRACE_DARKENS&&isTraceLine(live);for(const sg of P){const [a,b,w]=sg,tint=lv&&cmode?(liveOver(a,b)?LINE_ART?inkMark():brushHex()+'d':brushHex()):typeof w==='string'?w:null,own=tint&&tint.slice(0,7);const L=own?isDark(tint)?L0:T:w||NEW_LIGHT&&lv&&!liveDark?TWO_LOOKS?W:T:L0;const at=lv?facesAt(lerp(a,b,0.5)):pieceFaces(sg,sk);if(own&&at.length){const k=colNo(own)+64,z=L===L0?szOf(tint):undefined;for(const i of at)L.push(z===undefined?[a,b,faces[i].n,k,faces[i].n,k]:[a,b,faces[i].n,k,faces[i].n,k,z]);continue;}if(!at.length)L.push([a,b,[0,0,0],0,[0,0,0],0]);else{const w=faces[strongest(at)];for(const i of at)L.push([a,b,faces[i].n,colNo(faces[i].c),w.n,colNo(w.c)]);}}
   const L=strokes(L0);return {L,T,S:tapers(L,T).concat(W)};}
 function buildLines(){const lv=live||[],P=allSegs(true).filter(q=>!lv.includes(q)),sk=shapeKey();let h=P.length;for(const [a,b,w] of P){for(const q of [a,b])h=(h*31+q[0]*7919+q[1]*104729+q[2]*1299709)%1e9;h=(h*31+(typeof w==='string'?parseInt(w.slice(1),16)*(w.length>7?1:3)+7:w?1:0))%1e9;}
   const k=[sk,h,cmode,faces.map(f=>f.c||'').join()].join('|');if(inkC.k!==k||inkC.f!==faces)inkC={k,f:faces,...sortLines(P,false,sk)};const X=live?sortLines(lv,true):{L:[],T:[],S:[]},L=inkC.L.concat(X.L),T=inkC.T.concat(X.T),S=inkC.S.concat(X.S);
@@ -1350,9 +1355,9 @@ function strokes(L){if(!L.length)return L;const V=[],cell=new Map(),cs=HAIR*2,id
     if(Ta===d&&Tb===d)return t=>lerp(A,B,t);const l=p.l;return t=>{const t2=t*t,t3=t2*t;return add(add(mul(A,2*t3-3*t2+1),mul(Ta,l*(t3-2*t2+t))),add(mul(B,3*t2-2*t3),mul(Tb,l*(t3-t2))));};};
   const O=[],seen=new Set();for(const p0 of P){if(seen.has(p0))continue;let p=p0,v=p0.a,ring=false;for(;;){const q=p.n[v];if(!q)break;if(q===p0){ring=true;p=p0;v=p0.a;break;}p=q;v=q.a===v?q.b:q.a;} // back to where the stroke starts
     const run=[];for(let q=p,u=v;q&&!seen.has(q);){seen.add(q);const w=q.a===u?q.b:q.a;run.push([q,u,w]);q=q.n[w];u=w;}
-    const T=run.reduce((t,[q])=>t+q.l,0),ph=(V[v][0]*3+V[v][1]*5+V[v][2]*7)*4,sv=run[0][1],ev=run[run.length-1][2],lam=Math.min(.18,T*.45),tp=x=>Math.pow(Math.sin(Math.PI/2*Math.min(1,Math.max(0,x)/lam)),.7),W=s=>{const t=Math.max(0,Math.min(1,s/T)),e=ring?1:INK_HD?Math.min(at[sv].length>1?1:tp(s),at[ev].length>1?1:tp(T-s)):Math.pow(Math.sin(Math.PI*Math.min(1,Math.max(0,t))),0.7);
+    const T=run.reduce((t,[q])=>t+q.l,0),ph=(V[v][0]*3+V[v][1]*5+V[v][2]*7)*4,sv=run[0][1],ev=run[run.length-1][2],lam=Math.min(.18*Math.max(1,...run.map(([q])=>q.X[0][6]||1)),T*.45),tp=x=>Math.pow(Math.sin(Math.PI/2*Math.min(1,Math.max(0,x)/lam)),.7),W=s=>{const t=Math.max(0,Math.min(1,s/T)),e=ring?1:INK_HD?Math.min(at[sv].length>1?1:tp(s),at[ev].length>1?1:tp(T-s)):Math.pow(Math.sin(Math.PI*Math.min(1,Math.max(0,t))),0.7);
       const k=ring?Math.max(1,Math.round(T/0.5))*2*Math.PI/T:9;return Math.max(0.02,Math.min(1,e*(0.84+0.16*Math.sin(s*k+ph))));};
-    let s=0;for(const [q,u,w] of run){const n=Math.max(2,Math.min(24,Math.ceil(q.l/0.04))),at2=bend(q,u,w);for(let i=0;i<n;i++){const t0=i/n,t1=(i+1)/n,a=at2(t0),b=at2(t1);for(const x of q.X)O.push([a,b,x[2],x[3],x[4],x[5],W(s+q.l*t0),W(s+q.l*t1)]);}s+=q.l;}}
+    let s=0;for(const [q,u,w] of run){const n=Math.max(2,Math.min(24,Math.ceil(q.l/0.04))),at2=bend(q,u,w);for(let i=0;i<n;i++){const t0=i/n,t1=(i+1)/n,a=at2(t0),b=at2(t1);for(const x of q.X)O.push([a,b,x[2],x[3],x[4],x[5],W(s+q.l*t0)*(x[6]||1),W(s+q.l*t1)*(x[6]||1)]);}s+=q.l;}}
   return O;}
 function tapers(D,T){if(!TAPER)return [];const O=[],on=(q,a,b)=>{const e=sub(b,a),l2=dot(e,e);if(l2<1e-12)return false;const t=dot(sub(q,a),e)/l2;return t>-1e-3&&t<1+1e-3&&len(sub(lerp(a,b,t),q))<HAIR;};
   const memo=new Map(),dark=q=>{const k=q.map(v=>v.toFixed(4)).join(',');if(!memo.has(k))memo.set(k,D.some(x=>on(q,x[0],x[1]))?1:foldD.some(x=>on(q,x[0],x[1]))?0.75:0);return memo.get(k);};
@@ -1530,12 +1535,12 @@ function curTone(){camera();const h=hitModel(rayAt(cur[0],cur[1]));let l=0;
 function overlay(){if(art&&art.hit&&live&&live.length){artBack();art={hit:false};} // it became a drag: the line it started on goes back
   if(inkLine&&mode!=='draw')pinLine();
   pinCursor();curTone();if(typeof palEl!=='undefined')palSync();drawTrace();
-  curEl.style.left=cur[0]+'px';curEl.style.top=cur[1]+'px';curEl.className=(mode==='orbit'?'orbit':stroke?'brush':'')+'';if(mode!=='orbit')zoomOn=false;curEl.classList.toggle('zoom',zoomOn||panOn());morphDraw();openDraw();haloDraw();curEl.style.setProperty('--yaw',(cam.yaw*57.2958).toFixed(1)+'deg');curEl.style.setProperty('--pit',(-cam.pitch*57.2958).toFixed(1)+'deg');
+  curEl.style.left=cur[0]+'px';curEl.style.top=cur[1]+'px';curEl.className=(mode==='orbit'?'orbit':stroke?'brush':'')+'';if(mode!=='orbit')zoomOn=false;curEl.classList.toggle('zoom',zoomOn||panOn());curEl.style.visibility=g&&g.bs&&!g.two?'hidden':'';morphDraw();openDraw();haloDraw();sizeDraw();curEl.style.setProperty('--yaw',(cam.yaw*57.2958).toFixed(1)+'deg');curEl.style.setProperty('--pit',(-cam.pitch*57.2958).toFixed(1)+'deg');
   const show=(el,p)=>{if(!p){el.style.display='none';return;}const s=toScreen(p);el.style.display='block';el.style.left=s[0]+'px';el.style.top=s[1]+'px';};
-  show(litEl,!stroke&&mode!=='face'&&mode!=='orbit'&&target?target.p:null);
+  show(litEl,!(g&&g.bs)&&!stroke&&mode!=='face'&&mode!=='orbit'&&target?target.p:null);
   show(ancEl,inkLine?lineEnd():(mode==='draw'||back==='draw')&&anchor?anchor.p:(mode==='pmove'||back==='pmove')&&psel?psel:(pending?pending.p:null));
   if(typeof zmReady!=='undefined'){zmDraw();mvShow();}
-  modeEl.textContent=said?said.t:panOn()?'Pan: drag to move the view · lift when done':zoomOn?'Zoom: drag up to go in, down to go out'+(ZOOM_HOLD?' · lift when done':' · double tap for orbit'):cmode?(mode==='orbit'?'Orbit: drag to turn · tap to go back · hold: pan · longer: zoom':inkLine&&mode!=='orbit'?'Line: drag to draw, lift to set it, drag again to go on · hold still for the brush':ink?(ink.er?'Erasing: lift when done':'Inking: lift when done'):mode==='draw'?'Drawing: drag, lift to put the line down':stroke?'Filling: drag over more sides, lift when done':LINE_ART?INK_BRUSH?inkEr?'Eraser · hold and drag to erase · double tap for ink':'Ink · hold and drag to draw · double tap for the eraser':'Line art · hold and drag to draw · go over it again to erase':'Color · hold to draw · double tap to take a fill color · double tap and hold to fill'):mode==='sweep'&&sweep?sweepN()+' '+({face:['face','faces'],edge:['edge','edges'],vert:['corner','corners']})[sweep.kind][sweepN()===1?0:1]+' selected: drag over more, lift when done':inkLine&&mode!=='orbit'?'Line: drag to draw, lift to set it, drag again to go on · hold still to stop':mode==='cursor'?'Sculpt · '+(HOLD_EDIT?'hold to grab · hold longer for lines':'hold to draw a line · double tap to grab')+' · scribble for '+(LINE_ART?'line art':'Color'):mode==='draw'?'Drawing: drag, lift to put the line down':mode==='face'?(grp?(grp.done?'Faces: drag any way to move them · pinch to resize · double tap to let go':'Faces: drag in or out to push or pull, across to move · pinch to resize · double tap to let go'):'Face: drag out or in to push or pull, across to slide · pinch to resize · double tap to let go'):mode==='lmove'?'Line: drag across to slide, drag out to lift · double tap to let go':mode==='pmove'?'Corner: drag to move it · double tap to let go':mode==='mmove'?(msel&&msel.multi?msel.multi+(msel.kind==='mvert'?' corners':msel.kind==='mface'?' faces':' edges')+': drag to move them':(msel&&msel.kind==='mvert'?'Shape corner':'Shape edge')+': drag to move it')+' · double tap to let go':(back?'Orbit: drag to turn around it · tap to go back · hold: pan · longer: zoom':'Orbit: drag to turn · tap to go back · hold: pan · longer: zoom');
+  modeEl.textContent=said?said.t:g&&g.bs&&!g.two?(inkEr?'Eraser':'Brush')+' size: drag up for bigger, down for smaller · lift when done':panOn()?'Pan: drag to move the view · lift when done':zoomOn?'Zoom: drag up to go in, down to go out'+(ZOOM_HOLD?' · lift when done':' · double tap for orbit'):cmode?(mode==='orbit'?'Orbit: drag to turn · tap to go back · hold: pan · longer: zoom':inkLine&&mode!=='orbit'?'Line: drag to draw, lift to set it, drag again to go on · hold still for the brush':ink?(ink.er?'Erasing: lift when done':'Inking: lift when done'):mode==='draw'?'Drawing: drag, lift to put the line down':stroke?'Filling: drag over more sides, lift when done':LINE_ART?INK_BRUSH?inkEr?'Eraser · hold and drag to erase · double tap for ink':'Ink · hold and drag to draw · double tap for the eraser':'Line art · hold and drag to draw · go over it again to erase':'Color · hold to draw · double tap to take a fill color · double tap and hold to fill'):mode==='sweep'&&sweep?sweepN()+' '+({face:['face','faces'],edge:['edge','edges'],vert:['corner','corners']})[sweep.kind][sweepN()===1?0:1]+' selected: drag over more, lift when done':inkLine&&mode!=='orbit'?'Line: drag to draw, lift to set it, drag again to go on · hold still to stop':mode==='cursor'?'Sculpt · '+(HOLD_EDIT?'hold to grab · hold longer for lines':'hold to draw a line · double tap to grab')+' · scribble for '+(LINE_ART?'line art':'Color'):mode==='draw'?'Drawing: drag, lift to put the line down':mode==='face'?(grp?(grp.done?'Faces: drag any way to move them · pinch to resize · double tap to let go':'Faces: drag in or out to push or pull, across to move · pinch to resize · double tap to let go'):'Face: drag out or in to push or pull, across to slide · pinch to resize · double tap to let go'):mode==='lmove'?'Line: drag across to slide, drag out to lift · double tap to let go':mode==='pmove'?'Corner: drag to move it · double tap to let go':mode==='mmove'?(msel&&msel.multi?msel.multi+(msel.kind==='mvert'?' corners':msel.kind==='mface'?' faces':' edges')+': drag to move them':(msel&&msel.kind==='mvert'?'Shape corner':'Shape edge')+': drag to move it')+' · double tap to let go':(back?'Orbit: drag to turn around it · tap to go back · hold: pan · longer: zoom':'Orbit: drag to turn · tap to go back · hold: pan · longer: zoom');
 }
 
 // Jordan v78: "have pinching while selecting a face shrink or enlarge it": two fingers on a held face (or several) scale it about its middle.
@@ -1649,7 +1654,7 @@ function openDraw(){const M=opening,now=performance.now(),dt=Math.min(34,now-M.a
 // v145 (Jordan: "No not double tap for zooming. Tap and hold. And you drag and then release once you're zoomed in"): holding still in Orbit opens it, lifting ends it, right where you left it.
 // ZOOM_MODE=true brings back v144's double tap in and out; ZOOM_HOLD=false: holding in Orbit starts a line as before
 // v149 (Jordan: "For orbit mode tap and hold should actually make it a pan mode, holding longer will be zoom"): PAN_HOLD=false = v145-v148, the hold zooms straight away
-const PAN_HOLD=true,PAN_MORE=400,panOn=()=>!!(g&&g.pan&&!g.two&&mode==='orbit');
+const PAN_HOLD=true,PAN_MORE=750,panOn=()=>!!(g&&g.pan&&!g.two&&mode==='orbit');
 function panStep(dx,dy){camera();const k=cam.dist*Math.tan(FOV/2)*2/innerHeight;cam.target=add(cam.target,add(mul(camBasis.r,-dx*k),mul(camBasis.u,dy*k)));camera();}
 const ZOOM_HOLD=true,ZOOM_HOLD_MS=300,ZOOM_MODE=false,ZOOM_PX=0.0055;let zoomOn=false,zoomV=0,zoomT=0,zoomP=null;
 function zoomGrip(){camera();const h=hitModel(rayAt(cur[0],cur[1]));zoomP=(back&&grabSpot())||(h?h.p:null)||cam.target.slice();}
@@ -1662,7 +1667,7 @@ const haloEl=document.getElementById('halo'),halo={p:0,z:0,v:0,at:0,rot:0,key:''
 {const ln=(r0,r1,a)=>{const c=Math.cos(a/57.29578),q=Math.sin(a/57.29578);return `M${(r0*c).toFixed(2)} ${(r0*q).toFixed(2)}L${(r1*c).toFixed(2)} ${(r1*q).toFixed(2)}`;},arc=(R,a,b)=>{const c=t=>(R*Math.cos(t/57.29578)).toFixed(2)+' '+(R*Math.sin(t/57.29578)).toFixed(2);return `M${c(a)}A${R} ${R} 0 0 1 ${c(b)}`;};
   let fine='',big='',arcs='';for(let i=0;i<72;i++){const a=i*5-90;if(i%18===0)big+=ln(76,92,a);else if(i%6===0)big+=ln(80,90,a);else if(i%18<15&&i%18>3)fine+=ln(82,87,a);}for(let i=0;i<3;i++)arcs+=arc(99,i*120-62,i*120-2)+ln(96,99,i*120-62)+ln(96,99,i*120-2);
   const two=(d,w)=>`<path d="${d}" stroke-width="${w}"/>`;
-  haloEl.innerHTML=`<g class="h1">${two(fine,1.1)}${two(big,1.9)}</g><g class="h2">${two(arcs,1.3)}</g><g class="h3">${two('',2)}${two('',1.2)}</g><g class="h4">${[0,90,180,270].map(a=>`<path transform="rotate(${a})" d="M-7 -64L0 -71L7 -64" stroke-width="2"/>`).join('')}</g>`;}
+  haloEl.innerHTML=`<g class="h1">${two(fine,1.1)}${two(big,1.9)}</g><g class="h2">${two(arcs,1.3)}</g><g class="h3">${two('',2)}${two('',1.2)}</g><g class="h4">${[0,90,180,270].map(a=>`<path transform="rotate(${a})" d="M-7 -64L0 -71L7 -64" stroke-width="2"/>`).join('')}</g><g class="h5" style="opacity:0"><circle r="5" style="fill:#efe6d2;stroke:#efe6d2"/><path stroke-width="1.8"/><path stroke-width="2.4"/><path stroke-width="2"/></g>`;}
 function haloDraw(){const M=halo,now=performance.now(),dt=Math.min(34,now-M.at)/1000,pan=panOn(),want=zoomOn?1:pan?.45:0,w=want?17:15,z=want?.62:1;M.at=now;
   for(let h=0;h<4;h++){const d=dt/4;M.v+=(w*w*(want-M.z)-2*z*w*M.v)*d;M.z+=M.v*d;}if(Math.abs(want-M.z)<.003&&Math.abs(M.v)<.04){M.z=want;M.v=0;}
   M.p+=((pan?1:0)-M.p)*(1-Math.exp(-dt/.07));if(Math.abs((pan?1:0)-M.p)<.004)M.p=pan?1:0; // panning: half open, four arrowheads instead of the ring of lines
@@ -1741,8 +1746,10 @@ function scrTurns(e){const S=g.scr||(g.scr={a:g.path[0],far:g.path[0],side:0,n:0
 // makes the stretches in P (they already carry a line or a crease) dark or light. A crease or a Sculpt line stays what it is; a line drawn in line art stays paint
 function artMark(P,dark){const T=2e-3,E=seenEdges(),E0=artEdges();let hit=false;const cre=[],flat=[];
   for(const [a,b] of P){const l=len(sub(b,a)),D=along(a,b,E0);let at=0;const q=(x,y,o)=>{if((y-x)*l>T)o.push([x<1e-9?a.slice():lerp(a,b,x),y>1-1e-9?b.slice():lerp(a,b,y)]);};for(const [x,y] of D){q(at,x,flat);q(x,y,cre);at=y;}q(at,1,flat);}
-  if(darken(cre,()=>dark?0:1))hit=true;if(dark&&layDark(cre))hit=true;
-  if(darken(flat,q=>isPaint(q)?q[2].slice(0,7)+(dark?'d':''):dark?0:1))hit=true;
+  const thin=dark&&inkSz[0]<SZ0,ink=q=>q[2].slice(0,7)+(dark?'d'+szMark(inkSz[0]):''); // a thin line along an edge leaves the edge itself light
+  if(darken(cre,q=>isPaint(q)?ink(q):thin?q[2]||0:dark?0:1))hit=true;if(dark&&!thin&&layDark(cre))hit=true;
+  if(darken(flat,q=>isPaint(q)?ink(q):thin?q[2]||0:dark?0:1))hit=true;
+  if(dark&&inkSz[0]!==SZ0){const B=lines.flat().filter(q=>isPaint(q)&&isDark(q[2])),o=[];for(const [a,b] of cre.concat(flat)){const l=len(sub(b,a));let at=0;const q=(x,y)=>{if((y-x)*l>T)o.push([x<1e-9?a.slice():lerp(a,b,x),y>1-1e-9?b.slice():lerp(a,b,y),inkMark()]);};for(const [x,y] of along(a,b,B)){q(at,x);at=Math.max(at,y);}q(at,1);}if(o.length){lines.push(o);hit=true;}} // edges have no size of their own: a stroke of that size lies on top
   if(!dark&&INK_ONLY)lines=lines.map(g=>g.filter(q=>!noInk(q)||!P.some(x=>segOn(lerp(q[0],q[1],.5),x)))).filter(g=>g.length);linesDirty=true;return hit;}
 function artEdges(){return seenEdges().filter(([a,b])=>{const at=facesAt(lerp(a,b,.5));return !at.every((i,_,A)=>dot(faces[i].n,faces[A[0]].n)>.9999);});}
 const artDark=()=>lines.flat().filter(q=>isDark(q[2]));
@@ -1811,20 +1818,34 @@ function inkSegs(){const P=ink.pts.slice();if(ink.tip&&P.length)inkAdd(P,ink.tip
   const go=(i,j)=>{if(j-i<2){if(!P[j].gap&&!same(P[i].p,P[j].p))o.push([P[i].p.slice(),P[j].p.slice()]);return;}const k=straight(i,j);if(k){go(i,k);go(k,j);}else o.push([P[i].p.slice(),P[j].p.slice()]);};
   for(let i=0;i<P.length-1;){let j=i+1;while(j<P.length-1&&!P[j].fix)j++;if(P[j].gap&&j>i+1){go(i,j-1);}else go(i,j);i=j;}return o;}
 // eraser: takes away the ink under the triangle, cut off at the dots. Edges of the shape only lose their ink
-function rub(a,b){camera();const n=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/6)),out=[];
-  for(const q of lines.flat()){if(!isDark(q[2]))continue;const A=toScreen(q[0]),B=toScreen(q[1]),dx=B[0]-A[0],dy=B[1]-A[1],l2=dx*dx+dy*dy;let lo=1,hi=0;
+function rub(a,b){camera();const R0=ERASE_R*szNow(true),n=Math.max(1,Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/6)),out=[];
+  for(const q of lines.flat()){if(!isDark(q[2]))continue;const A=toScreen(q[0]),B=toScreen(q[1]),dx=B[0]-A[0],dy=B[1]-A[1],l2=dx*dx+dy*dy,ERASE_R=R0+.7*Math.max(0,szOf(q[2])-1)*inkPx(q[0]);let lo=1,hi=0; // thick ink is caught at its side already
     for(let i=0;i<=n;i++){const x=a[0]+(b[0]-a[0])*i/n,y=a[1]+(b[1]-a[1])*i/n;if(l2<.25){if(Math.hypot(A[0]-x,A[1]-y)<ERASE_R){lo=0;hi=1;}continue;}
       const t=((x-A[0])*dx+(y-A[1])*dy)/l2,e=Math.hypot(A[0]+dx*t-x,A[1]+dy*t-y);if(e>=ERASE_R)continue;const w=Math.sqrt((ERASE_R*ERASE_R-e*e)/l2);if(t+w<=0||t-w>=1)continue;lo=Math.min(lo,Math.max(0,t-w));hi=Math.max(hi,Math.min(1,t+w));}
     if(hi<=lo)continue;let u=deep(q[0],q[1],lo),v=deep(q[0],q[1],hi);if(!visible(lerp(q[0],q[1],(u+v)/2)))continue;u=onDots(q[0],q[1],u);v=onDots(q[0],q[1],v);const L=len(sub(q[1],q[0]));if(u*L<1.6*V)u=0;if((1-v)*L<1.6*V)v=1;if((v-u)*L<2.1e-3)continue;out.push([lerp(q[0],q[1],u),lerp(q[0],q[1],v)]);}
   if(out.length&&artMark(out,false))ink.hit=true;}
+const inkPx=p=>INK_W*H/(2*Math.tan(FOV/2)*Math.max(.1,len(sub(eye,p)))); // half the normal ink width in pixels, there
+// the size: double tap and hold, then drag. sizing.o opens and closes the picture of it
+const SZ_PX=7,discEl=(()=>{const d=document.createElement('div');d.id='bsz';d.style.cssText='position:fixed;border-radius:50%;background:#211f2a;box-shadow:0 0 0 1.5px #f6f2ea99;pointer-events:none;transform:translate(-50%,-50%);display:none';haloEl.before(d);return d;})(),sizing={o:0,v:0,at:0,r:0,key:''};
+function sizeOpen(gg){const T=lastTap;if(gg.hold)clearTimeout(gg.hold);if(gg.hold2)clearTimeout(gg.hold2);gg.pan=false;lastTap=null;mode='cursor';back=null;cur=T.c.slice();pending=null;gg.bs={y:gg.l[1],c:inkSz[inkEr?1:0]};refresh();}
+function sizeDrag(y){const i=inkEr?1:0,c=Math.max(0,Math.min(SZ1,Math.round(g.bs.c+(g.bs.y-y)/SZ_PX)));if(c===inkSz[i])return;inkSz=inkSz.slice();inkSz[i]=c;linesDirty=true;refresh();}
+function sizeDone(){try{localStorage.setItem('axis-ink',JSON.stringify(inkSz));}catch(e){}}
+function sizeR(){camera();if(inkEr)return ERASE_R*szNow(true);const h=hitModel(rayAt(cur[0],cur[1])),p=h?h.p:cam.target,k=inkPx(p)/INK_W;return Math.max(INK_W*k,Math.min(3.6,INK_W*1.9*k))*szNow();} // as thick as the ink will come out here
+function sizeDraw(){const M=sizing,now=performance.now(),dt=Math.min(34,now-M.at)/1000,on=!!(g&&g.bs&&!g.two),want=on?1:0,w=want?20:18,z=want?.6:1;M.at=now;
+  for(let h=0;h<4;h++){const d=dt/4;M.v+=(w*w*(want-M.o)-2*z*w*M.v)*d;M.o+=M.v*d;}if(Math.abs(want-M.o)<.004&&Math.abs(M.v)<.05){M.o=want;M.v=0;}
+  if(on||M.o>0){const r=sizeR();M.r=M.r&&M.o>.05?M.r+(r-M.r)*(1-Math.exp(-dt/.04)):r;}const o=Math.max(0,M.o),key=[o,M.r,inkEr].join();if(key===M.key)return;M.key=key;const G=haloEl.children[4];G.style.opacity=Math.min(1,o*1.4);for(let i=0;i<4;i++)haloEl.children[i].style.display=o&&halo.z<=0?'none':'';discEl.style.display=o&&!inkEr?'block':'none';if(!o){if(halo.z<=0)haloEl.style.opacity=0;return;}haloEl.style.opacity=1;
+  const [disc,frame,up,dn]=G.children,R=M.r*Math.min(1.15,o),F=Math.max(M.r+9,17)*(.55+.45*o),rot=Math.log(szNow(inkEr))*38-50*(1-o),pt=(a,q)=>(q*Math.cos(a/57.29578)).toFixed(2)+' '+(q*Math.sin(a/57.29578)).toFixed(2);
+  disc.setAttribute('r',Math.max(.3,R).toFixed(2));disc.style.display=inkEr?'':'none';disc.style.fillOpacity=0;discEl.style.left=cur[0]+'px';discEl.style.top=cur[1]+'px';discEl.style.width=discEl.style.height=(2*Math.max(.3,R)).toFixed(2)+'px';discEl.style.opacity=Math.min(1,o*1.4);disc.style.strokeWidth=inkEr?1.6:0;disc.setAttribute('stroke-dasharray',inkEr?'3 3':'');
+  let d='';for(let i=0;i<3;i++){const a=i*120+rot-50,b=a+100;d+=`M${pt(a,F)}A${F.toFixed(2)} ${F.toFixed(2)} 0 0 1 ${pt(b,F)}M${pt(a+50,F+3)}L${pt(a+50,F+7)}`;}frame.setAttribute('d',d);
+  const y=F+15,c=inkSz[inkEr?1:0],full=c>=SZ1?.25:1,none=c<=0?.25:1;up.setAttribute('d',`M-8 ${(-y).toFixed(2)}L0 ${(-y-8).toFixed(2)}L8 ${(-y).toFixed(2)}`);dn.setAttribute('d',`M-4.5 ${(y).toFixed(2)}L0 ${(y+4.5).toFixed(2)}L4.5 ${(y).toFixed(2)}`);up.style.opacity=full;dn.style.opacity=none;} // big arrow up = bigger, small arrow down = smaller; one fades at its end
 function inkEnd(){const k=ink;if(!k)return;if(k.er){if(!k.moved)rub(k.from,k.from);}else{const S=k.moved?inkSegs():[];ink=k;live=null;if(S.length&&inkPlace(S))k.hit=true;}
   ink=null;live=null;mode='cursor';anchor=null;if(k.hit){hist.push(k.base);if(hist.length>80)hist.shift();fut.length=0;lastPull=null;trace=[];saveModel();}linesDirty=true;}
 function inkCancel(){if(!ink)return;if(ink.hit)lines=JSON.parse(ink.base).lines;ink=null;live=null;mode='cursor';linesDirty=true;}
-function inkPlace(S){const X=lines.flat().filter(q=>!noInk(q)).concat(inkEdges()),D=artDark(),on=[],fresh=[];
+function inkPlace(S){const X=lines.flat().filter(q=>!noInk(q)).concat(inkEdges()),D=artDark().filter(q=>szOf(q[2])>=szNow()*.99),on=[],fresh=[]; // thicker ink goes over thinner, thinner changes nothing
   for(const [a,b] of S){const l=len(sub(b,a)),A=along(a,b,X),K=along(a,b,D),cut=[...new Set([0,1,...A.flat(),...K.flat()])].sort((x,y)=>x-y),has=(I,t)=>I.some(q=>t>q[0]&&t<q[1]);
     let run=null;const put=()=>{if(run&&run[2]&&(run[1]-run[0])*l>2e-3)run[2].push([run[0]<1e-9?a.slice():lerp(a,b,run[0]),run[1]>1-1e-9?b.slice():lerp(a,b,run[1])]);};
     for(let i=0;i+1<cut.length;i++){const m=(cut[i]+cut[i+1])/2,w=has(K,m)?null:has(A,m)?on:fresh;if(run&&run[2]===w)run[1]=cut[i+1];else{put();run=[cut[i],cut[i+1],w];}}put();}
-  let hit=false;if(on.length&&artMark(on,true))hit=true;if(fresh.length){lines.push(fresh.map(q=>wt(q,ARTC+'d')));hit=true;}return hit;}
+  let hit=false;if(on.length&&artMark(on,true))hit=true;if(fresh.length){lines.push(fresh.map(q=>wt(q,inkMark())));hit=true;}return hit;}
 let camEase=null; // the view swings back smoothly after a scribble in Orbit
 function camEaseTick(){if(!camEase)return;const z=camEase,t=Math.min(1,(performance.now()-z.t)/450),e=1-Math.pow(1-t,3);cam.yaw=z.y+(z.y1-z.y)*e;cam.pitch=z.p+(z.p1-z.p)*e;if(t>=1)camEase=null;camera();refresh();}
 function scrMove(e){const n=scrTurns(e);g.turn=0;
@@ -1934,6 +1955,7 @@ cv.addEventListener('pointerdown',e=>{glide=null;settle=null;if(camEase){cam.yaw
       gg.swt=setTimeout(()=>{if(g!==gg||gg.moved||gg.two||ptrs.size!==1)return;if(gg.hold)clearTimeout(gg.hold);gg.brush=true;mode='cursor';back=null;lastTap=null;strokeStart();refresh();},240);
     if(!zoomOn&&!cmode&&lastTap&&e.timeStamp-lastTap.t<420&&Math.hypot(cur[0]-lastTap.c[0],cur[1]-lastTap.c[1])<8)
       gg.swt=setTimeout(()=>{if(g!==gg||gg.moved||gg.two||ptrs.size!==1)return;if(cornerHold()){gg.got=true;if(gg.hold)clearTimeout(gg.hold);return;}if(sweepStart()){gg.sweep=true;if(gg.hold)clearTimeout(gg.hold);}},200);
+    if(!zoomOn&&inkOn()&&lastTap&&e.timeStamp-lastTap.t<420&&Math.hypot(cur[0]-lastTap.c[0],cur[1]-lastTap.c[1])<8)gg.swt=setTimeout(()=>{if(g===gg&&!gg.moved&&!gg.two&&ptrs.size===1&&lastTap)sizeOpen(gg);},200);
     if(mode==='orbit'&&ZOOM_HOLD&&!zoomOn)gg.hold=setTimeout(()=>{if(g!==gg||gg.sweep||gg.brush||gg.moved||gg.two||ptrs.size!==1||mode!=='orbit')return;glide=null;lastTap=null;const zoom=()=>{gg.pan=false;zoomOn=true;zoomP=null;zoomV=0;gg.zh=true;refresh();};if(!PAN_HOLD){zoom();return;}
       gg.pan=true;gg.hold2=setTimeout(()=>{if(g===gg&&gg.pan&&!gg.moved&&!gg.two&&ptrs.size===1&&mode==='orbit')zoom();},PAN_MORE);refresh();},ZOOM_HOLD_MS);
     else if(inkLine&&mode==='cursor')gg.hold=setTimeout(()=>{if(g!==gg||gg.il||gg.moved||gg.two||ptrs.size!==1||!inkLine||mode!=='cursor')return; // v148 (Jordan: "holding again without moving the cursor takes you out of the line mode of inking mode"): the brush is in hand at once, drag on to ink
@@ -1944,13 +1966,14 @@ cv.addEventListener('pointerdown',e=>{glide=null;settle=null;if(camEase){cam.yaw
       refresh();if(!target)return;
       gg.held=true;mode='draw';back=null;lastTap=null;pending=null;anchor={p:target.p.slice(),kind:target.kind};if(cmode&&LINE_ART)artHold(...ptrs.values().next().value);refresh();},inkOn()&&mode==='cursor'?INK_HOLD:420);}
   else if(ptrs.size>2){twistEnd();if(psize)sizeEnd();pinch=null;if(tt&&ptrs.size===3){tt.n=3;tt.p.set(e.pointerId,[e.clientX,e.clientY]);}else tt=null;}
-  else if(ptrs.size===2){if(g)g.pan=false;if(g&&g.zh){zoomOn=false;g.zh=false;}artBack();if(g&&g.il){lineDrop();g.il=false;g.held=false;}if(ink){inkCancel();if(g){g.held=false;g.ink=false;}}dialEl.classList.remove('on');morph.want=0;tt=g&&!g.two&&!g.moved&&!g.held&&!g.sweep&&!g.grab?{t0:g.t0,p:new Map([...ptrs].map(([k,v])=>[k,v.slice()]))}:null;if(g)g.two=true;const [a,b]=[...ptrs.values()];pinch={d:Math.hypot(a[0]-b[0],a[1]-b[1]),m:[(a[0]+b[0])/2,(a[1]+b[1])/2],held:!!heldFace()};if(g&&g.brush){strokeEnd();g.brush=false;}twistStart();}
+  else if(ptrs.size===2){if(g){g.pan=false;if(g.bs){sizeDone();g.bs=null;}}if(g&&g.zh){zoomOn=false;g.zh=false;}artBack();if(g&&g.il){lineDrop();g.il=false;g.held=false;}if(ink){inkCancel();if(g){g.held=false;g.ink=false;}}dialEl.classList.remove('on');morph.want=0;tt=g&&!g.two&&!g.moved&&!g.held&&!g.sweep&&!g.grab?{t0:g.t0,p:new Map([...ptrs].map(([k,v])=>[k,v.slice()]))}:null;if(g)g.two=true;const [a,b]=[...ptrs.values()];pinch={d:Math.hypot(a[0]-b[0],a[1]-b[1]),m:[(a[0]+b[0])/2,(a[1]+b[1])/2],held:!!heldFace()};if(g&&g.brush){strokeEnd();g.brush=false;}twistStart();}
 });
 cv.addEventListener('pointermove',e=>{
   if(!ptrs.has(e.pointerId))return;ptrs.set(e.pointerId,[e.clientX,e.clientY]);
   if(art&&art.x!=null&&g&&ptrs.size===1){if(Math.hypot(e.clientX-art.x,e.clientY-art.y)<12){g.l=[e.clientX,e.clientY];return;}art.x=null;} // a thumb never holds perfectly still
   if(tt){const s=tt.p.get(e.pointerId);if(s&&Math.hypot(e.clientX-s[0],e.clientY-s[1])<=12)return;
     tt=null;if(ptrs.size===2&&!(pinch&&pinch.held)){const [a,b]=[...ptrs.values()];pinch={d:Math.hypot(a[0]-b[0],a[1]-b[1]),m:[(a[0]+b[0])/2,(a[1]+b[1])/2]};return;}}
+  if(g&&g.bs&&!g.two){g.l=[e.clientX,e.clientY];sizeDrag(e.clientY);return;}
   if(ptrs.size===2&&tw&&twistMove(e.timeStamp))return;
   if(ptrs.size===2&&pinch&&pinch.held){if(!pzr)pzr=requestAnimationFrame(pinchHeld);return;}
   if(ptrs.size===2&&pinch){
@@ -3069,6 +3092,7 @@ function up(e){
   if(!g.two&&!g.held&&!g.brush&&!g.sweep&&e.type==='pointerup'&&Math.abs(g.turn)>=225&&e.timeStamp-g.path[g.path.length-1][2]<90){const t=g.turn/CIRC*TWIST;circBack();if(g.hold)clearTimeout(g.hold);if(g.swt)clearTimeout(g.swt);g=null;
     spin={t,v:Math.sign(t)*0.25,at:performance.now(),done:false,go:true};dialEl.classList.add('on');refresh();return;}
   const was=g;g=null;if(was.hold)clearTimeout(was.hold);if(was.swt)clearTimeout(was.swt);
+  if(was.bs){sizeDone();lastTap=null;refresh();return;}
   if(was.brush){strokeEnd();refresh();return;}
   if(was.sweep){sweepEnd();return;}
   if(was.hold2)clearTimeout(was.hold2);
