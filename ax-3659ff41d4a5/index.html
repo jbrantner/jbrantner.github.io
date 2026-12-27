@@ -464,8 +464,34 @@ function rideAlong(faces,list,hit,mv){const R=new Map();
 // When the points that move leave the whole side flat, or fold it only along one straight line from rim to rim, everything else on it goes along: line ends, dents, bumps.
 // v132 (Jordan: "Still did it", with the nose already standing out on the middle line): what stands on the side (nose, socket) no longer has to be clear of the fold. The far corners of the
 // side decide the plane of each half; every other point on it, and everything that stands on it, goes along. Gives {RD: point key -> new spot, faces: cut along the fold}
-function swing(faces,hit,mv){const RD=rideAlong(faces,faces,hit,mv),done=new Set();let out=faces;
-  for(const f of faces){if(done.has(f)||![f.o,...f.h].some(l=>l.some(hit)))continue;const G=faces.filter(g=>gdot(g.n,f.n)>1-1e-6&&g.o.every(p=>Math.abs(planeDist(f,p))<2e-5));G.forEach(g=>done.add(g));
+// v137 (Jordan, a line drawn round the bottom edge before pulling it: "I specifically made this so it wouldn't deform the whole face... Any way we can differentiate the two situations?"):
+// a line that fences the held corner or edge off from the rest of its side, rim to rim, is where the bend stops. The piece behind the line (f.lk) stays put with everything on it.
+// No such line: the whole side swings and takes the eye along (v131). LOCK = the points that must not move
+let LOCK=new Set();
+function fence(faces,pts,L,v){const segs=[];for(const g of L)for(const x of g)if(!isPaint(x))segs.push(x);LOCK=new Set();if(!segs.length)return faces;
+  const done=new Set(),eq=(p,q)=>glen(gsub(p,q))<1e-6,hit=p=>pts.some(q=>eq(p,q));let out=faces;const fresh=[],ends=[];
+  for(const f of faces){if(done.has(f)||![f.o,...f.h].some(l=>l.some(hit)))continue;const inPl=Math.abs(gdot(v,f.n))<1e-9,G=faces.filter(g=>gdot(g.n,f.n)>1-1e-6&&g.o.every(p=>Math.abs(planeDist(f,p))<2e-5));G.forEach(g=>done.add(g));
+    const S=segs.filter(x=>Math.abs(planeDist(f,x[0]))<1e-4&&Math.abs(planeDist(f,x[1]))<1e-4);if(!S.length)continue;
+    for(const U of G.length>1?mergeSame(G.map(g=>({o:g.o,h:g.h,n:g.n}))).faces:[f]){const patch=G.length>1?G.filter(g=>inFace(U,interiorOf(g),1e-6)>0):[f];if(![U.o,...U.h].some(l=>l.some(hit))||new Set(patch.map(g=>g.c||'')).size>1)continue;
+      const onto=p=>{for(const a of [U.o,...U.h].flat())if(glen(gsub(a,p))<1.5e-3)return a;let b=gsub(p,gmul(f.n,planeDist(f,p))),bd=1.5e-3; // line ends a hair off the side's edge sit on it
+        for(const [c,e] of faceEdges(U)){const ab=gsub(e,c),t=gdot(gsub(p,c),ab)/gdot(ab,ab);if(t<0||t>1)continue;const q=gadd(c,gmul(ab,t)),d=glen(gsub(q,p));if(d<bd){bd=d;b=q;}}return b;};
+      const S1=S.map(x=>[onto(x[0]),onto(x[1])]).filter(x=>!eq(x[0],x[1]));
+      const R=faceRegions(U,S1);if(R.length<2)continue;
+      const K=[...pts,...U.o,...U.h.flat(),...patch.flatMap(g=>[g.o,...g.h].flat()),...S1.flat()]; // exact spots, not a hair off
+      for(const r of R)for(const l of [r.o,...r.h])l.forEach((q,i)=>{let b=null,bd=1e-3;for(const c of K){const d=glen(gsub(q,c));if(d<bd){bd=d;b=c;}}if(b)l[i]=b.slice();});
+      const on=(p,a,b)=>{const ab=gsub(b,a),t=gdot(gsub(p,a),ab)/gdot(ab,ab);return t>-1e-6&&t<1+1e-6&&glen(gsub(gadd(a,gmul(ab,t)),p))<1e-4;},E=U.o.map((a,i)=>[a,U.o[(i+1)%U.o.length]]),mids=r=>faceEdges(r).map(([a,b])=>gmul(gadd(a,b),.5));
+      const held=R.map(r=>pts.some(p=>inFace(r,p,1e-5)>=0)),lock=R.map((r,i)=>!held[i]&&mids(r).some(m=>E.some(([a,b])=>on(m,a,b))));if(!lock.some(x=>x)||!held.some(x=>x))continue;
+      for(let more=true;more;){more=false;R.forEach((r,i)=>{if(held[i]||lock[i])return;if(mids(r).some(m=>R.some((q,j)=>lock[j]&&faceEdges(q).some(([a,b])=>on(m,a,b))))){lock[i]=true;more=true;}});}
+      if(inPl){R.forEach((r,i)=>{if(lock[i])ends.push(...r.o.filter(p=>E.some(([a,b])=>on(p,a,b))&&R.some((q,j)=>!lock[j]&&inFace(q,p,1e-5)>=0)));});continue;} // moved within its own side: nothing bends, it only turns at the fence's ends
+      const id=patch[0].g||newG(),make=(I,lk)=>{const M=I.length>1?mergeSame(I.map(i=>({o:R[i].o,h:R[i].h,n:f.n}))).faces:I.map(i=>R[i]);return M.map(r=>{const g={o:r.o,h:r.h,n:f.n.slice(),c:f.c,g:id};if(lk)g.lk=true;return g;});};
+      const idx=R.map((_,i)=>i),A=make(idx.filter(i=>!lock[i]),false),B=make(idx.filter(i=>lock[i]),true);
+      out=out.filter(g=>!patch.includes(g)).concat(A,B);fresh.push(...A,...B);for(const g of B)for(const p of [g.o,...g.h].flat())LOCK.add(ptKey(p));}}
+  if(!fresh.length&&!ends.length)return faces;
+  const N=pts.concat(ends,fresh.flatMap(g=>[g.o,...g.h].flat())); // the ends of the fence become points of the neighbouring sides too
+  return out.map(g=>{const ins=l=>l.flatMap((a,i)=>{const b=l[(i+1)%l.length],ab=gsub(b,a),l2=gdot(ab,ab),T=[];if(l2<1e-12)return [a];for(const p of N){const t=gdot(gsub(p,a),ab)/l2;if(t>1e-4&&t<1-1e-4&&glen(gsub(gadd(a,gmul(ab,t)),p))<2e-4&&!T.some(x=>Math.abs(x.t-t)<1e-5))T.push({t,p});}
+      return [a,...T.sort((x,y)=>x.t-y.t).map(x=>x.p.slice())];});return Object.assign({},g,{o:ins(g.o),h:g.h.map(ins)});});}
+function swing(faces,hit,mv){const RD=rideAlong(faces,faces,hit,mv),done=new Set();let out=faces;if(LOCK.size)for(const k of RD.keys())if(LOCK.has(k)){RD.clear();break;}
+  for(const f of faces){if(done.has(f)||f.lk||![f.o,...f.h].some(l=>l.some(hit)))continue;const G=faces.filter(g=>!g.lk&&gdot(g.n,f.n)>1-1e-6&&g.o.every(p=>Math.abs(planeDist(f,p))<2e-5));G.forEach(g=>done.add(g));
     for(const U of G.length>1?mergeSame(G.map(g=>({o:g.o,h:g.h,n:g.n}))).faces:[f]){const patch=G.length>1?G.filter(g=>inFace(U,interiorOf(g),1e-6)>0):[f],V=new Map();
       for(const g of patch)for(const p of [g.o,...g.h].flat())V.set(ptKey(p),p);for(const p of [U.o,...U.h].flat())if(!V.has(ptKey(p)))V.set(ptKey(p),p);
       const M=[...V.values()].filter(hit);if(!M.length)continue;
@@ -487,6 +513,7 @@ function swing(faces,hit,mv){const RD=rideAlong(faces,faces,hit,mv),done=new Set
       if(!PL)continue;
       const vn=gdot(v,f.n),shift=p=>{const t=PL[side(p)>=0?0:1],q=gsub(p,gmul(f.n,planeDist(f,p)));return gdot(gsub(t.o,q),t.n)/t.d;};
       const along=Math.abs(vn)>.2*glen(v),to=(p,rim)=>{if((rim||along)&&Math.abs(vn)>1e-9){const t=PL[side(p)>=0?0:1],q=gsub(p,gmul(v,planeDist(f,p)/vn)),e=gdot(v,t.n);if(Math.abs(e)>1e-9)return gadd(p,gmul(v,gdot(gsub(t.o,q),t.n)/e));}return gadd(p,gmul(f.n,shift(p)));}; // the way the drag goes, so nothing drifts sideways on a side that already leans
+      if(LOCK.size&&[...V].some(([k,p])=>LOCK.has(k)&&!hit(p)&&Math.abs(shift(p))>1e-9))continue; // v137: fenced off, so it can't swing as a whole
       const far=new Set(H.map(ptKey)),rest=faces.filter(g=>!patch.includes(g));
       for(const [k,p] of V)if(!hit(p)&&!far.has(k)&&Math.abs(shift(p))>1e-9)RD.set(k,to(p,H.some((a,i)=>onSeg2(T2(p),T2(a),T2(H[(i+1)%H.length]),1e-5))));
       // what stands on it: follow the sides from each hole; if they lead round to the side's own rim it is no bump but the rest of the shape, and only the hole's edge goes along
@@ -539,7 +566,7 @@ function foldAtLines(F,pts,v,L){const segs=[];for(const g of L)for(const sg of g
       const chain=Q=>{const W=[nb[1],...Q,nb[0]];return W.slice(1).map((q,k)=>[W[k],q]);};
       for(const Q of [Ps,...Ps.map(P=>[P])]){if(!Q.length)continue;const W=chain(Q);if(W.every(([a,b])=>clear(a,b))&&Q.every(P=>!W.some(([a,b])=>segX2(c2,to(P),to(a),to(b))))){cut.push(...Q.map(P=>[c,P]),...W);break;}}}
     // v130: a side with a dent or bump in it folds off just the corner that moves, instead of creasing all round the dent
-    if(!cut.length&&f.h.length)for(const l of all)for(let i=0;i<l.length;i++){const c=l[i];if(!hit(c))continue;const a=l[(i+1)%l.length],b=l[(i+l.length-1)%l.length];if(hit(a)||hit(b)||!clear(a,b))continue;
+    if(!cut.length&&(f.h.length||LOCK.size&&all.some(l=>l.some(p=>LOCK.has(ptKey(p))))))for(const l of all)for(let i=0;i<l.length;i++){const c=l[i];if(!hit(c))continue;const a=l[(i+1)%l.length],b=l[(i+l.length-1)%l.length];if(hit(a)||hit(b)||!clear(a,b))continue;
       const T={o:[c,a,b],h:[],n:f.n};if(!all.some(l=>l.some(q=>!eq(q,a)&&!eq(q,b)&&!eq(q,c)&&inFace(T,q,1e-7)>=0)))cut.push([a,b]);}
     if(!cut.length){out.push(f);continue;}
     const R=faceRegions(f,cut);if(R.length<2){out.push(f);continue;}const g=f.g||newG();
@@ -686,6 +713,9 @@ const vec2 P[3]=vec2[3](vec2(-1,-1),vec2(3,-1),vec2(-1,3));
 void main(){ gl_Position=vec4(P[gl_VertexID],0,1); }`;
 
 // pass A: one-pixel edge map. r = crease (0.5) or overlap (1.0, only on the BACK shape), g = object mask
+// v137 (Jordan: "take out the procedural line art for now. Just have it where I put the line art... The top one is me but the bottom is procedural"): no dark ink by itself any more: not where a part stands
+// in front of another, and the outline is a light line like the other edges. PROC_INK=true brings both back
+const PROC_INK=false;
 const FS_EDGE=`#version 300 es
 precision highp float;
 uniform sampler2D uN; uniform highp sampler2D uD; uniform vec2 uNF;
@@ -708,7 +738,7 @@ void main(){
 for(int i=0;i<4;i+=2){ float lo=min(zz[i],zz[i+1]),hi=max(zz[i],zz[i+1]);
     // something really stands in front here: the step is bigger than the surface's own slope (a fold seen at a flat angle is not a step)
     if(abs(lo+hi-2.0*z)>k && z-lo>k*0.5+1.5*max(hi-z,0.0)) e=max(e,1.0); }
-  o=vec4(e,1.0,0.0,0.0);
+  o=vec4(${PROC_INK?'e':'0.0'},1.0,0.0,0.0);
 }`;
 
 // pass B: unshaded look from Box Carver / Low Poly: flat orange at the top of each box,
@@ -725,7 +755,7 @@ uniform float uShade; uniform float uSky; uniform vec3 uHor,uSun,uSunD;
 // uMono 1 = Sculpt (plain clay, every line, floor grid), 0 = Color (the paint, no working lines, no floor grid); it follows the cursor's change of shape
 uniform float uMono,uArt; // uArt: how much the lines drawn in line art / Color show
  const vec3 cTop=vec3(0.855,0.840,0.815),cDot=vec3(0.640,0.630,0.640),cLt=vec3(0.415,0.405,0.440),cInk=vec3(0.130,0.120,0.165),cRim=vec3(0.965,0.950,0.915);
-uniform float uCell,uLw; uniform vec3 uSel; uniform mat4 uIVP; uniform vec3 uEye; uniform float uFloor,uVox; uniform vec2 uRes;
+uniform float uCell,uLw,uPen; uniform vec3 uSel; uniform mat4 uIVP; uniform vec3 uEye; uniform float uFloor,uVox; uniform vec2 uRes;
 out vec4 o;
 float hsh(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
 float vn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.0-2.0*f);
@@ -793,6 +823,9 @@ vec3 inkNear(ivec2 p){
   for(int y=-3;y<=3;y++)for(int x=-3;x<=3;x++){ ivec2 q=p+ivec2(x,y); float d=float(x*x+y*y); if(d<bd&&texelFetch(uN,q,0).a>0.5/255.0){ bd=d; c=texelFetch(uS,q,0).rgb; } }
   return inkOf(c);
 }
+// v137 (Jordan: "make the line art a little more appealing. Thicker too, it just looks like it's got no body"): a dark line is one brush stroke: its width (stored along the line, see strokes())
+// swells in the middle and runs out thin at the ends. uPen = half its full width in pixels
+float penW(vec4 e){ int k=int(e.a*255.0+0.5); float w=k>127? (e.b-0.3)/0.7*uArt : e.r>0.75&&k>0&&k<62? float(k)/60.0 : 0.0; return w>0.0? mix(0.7,uPen,min(w,1.0)) : 0.0; }
 const vec2 OFS=vec2(1.3,-1.3);   // outline leans right and down
 void main(){
   ivec2 p=ivec2(gl_FragCoord.xy);
@@ -809,9 +842,10 @@ void main(){
   if(uSel.x<0.0) selRing=(selHere&&nearNot)||(!selHere&&nearSel);
   if(!obj){
     if(selRing){ o=vec4(uSel,1); return; }
-    float dO=99.0,dOo=99.0;
+    float dO=99.0,dOo=99.0,dK=99.0; ivec2 kq=p;
     for(int y=-8;y<=8;y++)for(int x=-8;x<=8;x++){
-      if(texelFetch(uE,p+ivec2(x,y),0).g>0.5){ vec2 v=vec2(x,y); dO=min(dO,length(v)); dOo=min(dOo,length(v+OFS)); }
+      vec4 e=texelFetch(uE,p+ivec2(x,y),0);
+      if(e.g>0.5){ vec2 v=vec2(x,y); float l=length(v); dO=min(dO,l); dOo=min(dOo,length(v+OFS)); if(e.a>0.0){ float w=penW(e); if(w>0.0&&l-w<dK){ dK=l-w; kq=p+ivec2(x,y); } } }
     }
     vec3 col=uBg;
     // floor grid, one square per voxel, every 8th line brighter, fading out
@@ -835,7 +869,7 @@ void main(){
         float fade=exp(-length(q.xz-uEye.xz*0.0)*0.18)*smoothstep(0.0,0.15,abs(rd.y));
         col=mix(col,uGrid,max(ln*0.35,ln8*0.8)*fade*uMono);
       } }
-    if(dOo<=1.2) col=inkNear(p); else if(dO<=uLw*1.9+vn(fc/26.0)*1.2) col=mix(uCream,cRim,uMono);
+    if(dK<=0.0) col=inkOf(texelFetch(uS,kq,0).rgb); else if(${PROC_INK}&&dOo<=1.2) col=inkNear(p); else if(dO<=uLw*1.9+vn(fc/26.0)*1.2) col=mix(uCream,cRim,uMono);
     col+=(hsh(fc)-0.5)*(dO<=uLw*1.9+1.2? 14.0 : 22.0)/255.0;
     o=vec4(col,1); return;
   }
@@ -854,10 +888,11 @@ void main(){
   vec3 inn=mix(cT,cD,cov*0.8); inn*=0.72; float lu=dot(inn,vec3(0.3,0.59,0.11)); inn=clamp(mix(vec3(lu),inn,1.3),0.0,1.0);
   if(picked) col=uPickHT>0.5? mix(col,uPick,htN(0.42)) : mix(col,uPick,uPickAmt);
 
-  float dB=99.0,dE=99.0,dS=99.0,dV=99.0,eT=0.0,dC=99.0,dA=99.0,dN=99.0,dP=99.0,dQ=99.0,dW=99.0; int lp=0,la=0; vec2 nv=vec2(0); int lc=0; ivec2 eq=p;
+  float dB=99.0,dE=99.0,dS=99.0,dV=99.0,eT=0.0,dC=99.0,dA=99.0,dN=99.0,dP=99.0,dQ=99.0,dW=99.0,dK=99.0; ivec2 kq=p; int lp=0,la=0; vec2 nv=vec2(0); int lc=0; ivec2 eq=p;
   for(int y=-6;y<=6;y++)for(int x=-6;x<=6;x++){
     vec4 e=texelFetch(uE,p+ivec2(x,y),0);
     vec2 v=vec2(x,y);
+    if(e.g>0.5&&e.a>0.0){ float w=penW(e); if(w>0.0){ float l=length(v)-w; if(l<dK){ dK=l; kq=p+ivec2(x,y); } if(e.r>0.75) continue; } }
     if(e.g>0.5&&e.a>0.24){ int k=int(e.a*255.0+0.5); float l=length(v); if(k>127){ if(l<dP){ dP=l; lp=k&63; } } else if(l<dQ){ dQ=l; la=k&63; } }   // lines drawn in Color mode
     if(e.g<0.5){ dB=min(dB,length(v-OFS)); float l=length(v); if(l<dN){ dN=l; nv=v; } }
     else if(e.r>0.1&&e.r<0.25) dW=min(dW,length(v));   // a working line: only in Sculpt
@@ -877,19 +912,20 @@ void main(){
   const bool BRUSH=false; float sw=stepW(fc,0.0);
   float wIn=uLw*(BRUSH? (eT>0.75? mix(0.42,1.12,br) : mix(0.3,0.95,br)) : (dV<=dE+1.0? mix(0.45,1.5,sw) : mix(0.2,1.4,sw)));   // traced edges run out as thin as the old box edges did
   float wOut=uLw*(BRUSH? mix(0.75,1.6,vn(fc/22.0+9.0)) : mix(0.85,1.6,stepW(fc,9.0)));
-  float wLt=uLw*(BRUSH? mix(0.3,0.52,br) : mix(0.34,0.72,sw)), rk=BRUSH?1.0:0.0;
+  float wLt=uLw*(BRUSH? mix(0.3,0.52,br) : mix(0.42,0.6,vn(fc/30.0+3.0))), rk=BRUSH?1.0:0.0;
   if(dW<=wLt) col=mix(col,lightLine(cT),uMono);
   if(dA<=wLt+rag*0.35*rk) col=lightLine(cT);
   if(dE<=wIn+rag*0.6*rk) col=inkOf(darkSide(eq,dC<=dE+2.5? uPal[lc] : sf.rgb))*(uShade>0.5? mix(1.0,0.62,smoothstep(0.35,0.8,t)) : 1.0);
   // v126: a line drawn in Color mode has the shades of the fill colour it was drawn with; v129: gone in Sculpt
   if(dQ<=wLt) col=mix(col,lightLine(uPal[la]),uArt);
-  if(dP<=uLw*mix(0.2,1.4,sw)) col=mix(col,inkOf(uPal[lp]),uArt);
+
   // the misprint: on the edges turned away from the light (right and below), a torn strip of the opposite colour between the outline and the side
   vec2 on=dN<90.0? nv/max(dN,0.01) : vec2(0);
   float away=smoothstep(0.1,0.5,dot(on,vec2(0.45,-0.89)));
   float wR=uLw*away*smoothstep(0.12,0.5,t)*mix(0.25,1.7,smoothstep(0.25,0.7,vn(fc/24.0+57.0)));
   if(wR>0.35&&dB<=wOut+wR+rag*0.7*smoothstep(0.35,1.8,wR)) col=mix(rimOf(sf.rgb),col,uMono);
-  if(dB<=wOut+(rag-0.3)*0.45*rk) col=inkNear(p);
+  if(${PROC_INK}){ if(dB<=wOut+(rag-0.3)*0.45*rk) col=inkNear(p); } else if(dN<=wLt) col=lightLine(cT);
+  if(dK<=(vn(fc/5.0+7.0)-0.5)*0.5){ vec4 e=texelFetch(uE,kq,0); int k=int(e.a*255.0+0.5); col=k>127? inkOf(uPal[k&63]) : inkOf(darkSide(kq,e.b>0.002? uPal[int(e.b*255.0+0.5)&63] : texelFetch(uS,kq,0).rgb)); }
   col+=(hsh(fc)-0.5)*26.0/255.0;
   if(selRing) col=uSel;
   o=vec4(col,1);
@@ -902,7 +938,7 @@ layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2)
 // v87: aK.y = the stronger colour of the sides meeting here (side aM); it is used unless that side faces away, then this side's own (aK.x)
 void main(){ vW=aW; vK=dot(aM,uEye-aP)>0.0?aK.y:aK.x; vF=dot(aN,aN)>0.0?dot(aN,uEye-aP):1.0; gl_Position=uVP*vec4(aP,1.0); gl_Position.z-=0.0016/max(gl_Position.w,0.1); }`;
 const FS_LINE=`#version 300 es
-precision highp float; in float vF; in float vW; flat in float vK; uniform float uK; out vec4 o; void main(){ if(vF<0.0)discard; if(vK>63.5) o=vec4(0.0,1.0,0.0,(uK>0.5?vK+64.0:vK)/255.0); else o=vec4(uK,1.0,vK/255.0,0.0); }`;
+precision highp float; in float vF; in float vW; flat in float vK; uniform float uK; out vec4 o; void main(){ if(vF<0.0)discard; if(vK>63.5) o=vec4(0.0,1.0,uK>0.5?0.3+0.7*vW:0.0,(uK>0.5?vK+64.0:vK)/255.0); else o=vec4(uK,1.0,vK/255.0,uK>0.7?floor(1.5+vW*59.0)/255.0:0.0); }`;
 let P_SH,P_G,P_E,P_F,P_L;
 try{
   P_SH=prog(VS_MESH,FS_SHADOW); P_G=prog(VS_MESH,FS_G); P_E=prog(VS_Q,FS_EDGE); P_F=prog(VS_Q,FS_FINAL); P_L=prog(VS_LINE,FS_LINE);
@@ -1038,7 +1074,7 @@ function draw(){
   {const ks=Object.keys(dots).filter(c=>faces.some(f=>(f.c||'')===c)).slice(0,24),K=new Float32Array(72),D=new Float32Array(72),F=new Float32Array(96);ks.forEach((c,i)=>{K.set(c?C(c):PAL.top,i*3);D.set(dotMix(c,dots[c]),i*3);const q=dots[c];F.set([...C(hsv2hex(q.slice(0,3))),q[3]],i*4);});
     gl.uniform1i(P_F.u.uDN,ks.length);gl.uniform3fv(P_F.u['uDK[0]'],K);gl.uniform3fv(P_F.u['uDV[0]'],D);gl.uniform4fv(P_F.u['uDF[0]'],F);}
   gl.uniform1f(P_F.u.uMono,LINE_ART?1:TWO_LOOKS?1-Math.max(0,Math.min(1,morph.k)):0);gl.uniform1f(P_F.u.uArt,Math.max(0,Math.min(1,morph.k)));gl.uniform1f(P_F.u.uShade,SHADE?1:0);gl.uniform1f(P_F.u.uSky,LOOKS[LOOK].sky?1:0);gl.uniform3fv(P_F.u.uHor,PAL.hor);gl.uniform3fv(P_F.u.uSun,PAL.sun);gl.uniform3fv(P_F.u.uSunD,norm([-0.7,0.12,-0.7]));
-  gl.uniform1f(P_F.u.uCell,Math.max(5,Math.min(8,Math.min(W,H)/58)));gl.uniform1f(P_F.u.uLw,3.2);
+  gl.uniform1f(P_F.u.uCell,Math.max(5,Math.min(8,Math.min(W,H)/58)));gl.uniform1f(P_F.u.uLw,3.2);gl.uniform1f(P_F.u.uPen,Math.max(3,Math.min(5.2,3.9*Math.sqrt(5.5/cam.dist))));
   gl.drawArrays(gl.TRIANGLES,0,3);
 }
 let glide=null,orbitPiv=null,orbitPivS=null,glideT=0;
@@ -1159,7 +1195,7 @@ const isDark=w=>!w||typeof w==='string'&&w.length===8;
 // v129 (Jordan: "If I draw a line in paint mode I don't want to see it in sculpt mode because it might look like an edge but it's not"): lines drawn in Color mode are paint. Sculpt neither
 // shows nor uses them (no snapping, grabbing, folding or cutting there); they only travel along with the side they lie on
 const isPaint=q=>TWO_LOOKS&&typeof q[2]==='string';
-function allSegs(all){const o=[];for(const g of lines)for(const sg of g)if(all||cmode||!isPaint(sg))o.push(sg);if(live)for(const sg of live)o.push(sg);return o;}
+function allSegs(all){const o=[];for(const g of lines)for(const sg of g)if(!noInk(sg)&&(all||cmode||!isPaint(sg)))o.push(sg);if(live)for(const sg of live)o.push(sg);return o;}
 // each line is stored once per side it lies on, so it shows whenever any of those sides faces you
 function lineBuf(L,buf){const f=new Float32Array(L.length*24);let k=0; // [a,b,normal of this side,number of its colour,normal of the winning side,number of the winning colour]
   for(const [a,b,n,own,m,win,wa=1,wb=1] of L)for(const q of [a,b])for(const v of [q[0],q[1],q[2],n[0],n[1],n[2],m[0],m[1],m[2],own,win,q===a?wa:wb])f[k++]=v;
@@ -1173,10 +1209,22 @@ const DARK_WINS=true;
 const inkRank=f=>{const q=f.c?C(f.c):PAL.top;return DARK_WINS?-(q[0]*.3+q[1]*.59+q[2]*.11):Math.max(...q)-Math.min(...q);};
 function strongest(at){let w=at[0];for(const i of at)if(inkRank(faces[i])>inkRank(faces[w])+1e-6)w=i;return w;}
 function buildLines(){const L0=[],T=[],W=[];let L=L0;const liveDark=TRACE_DARKENS&&live&&isTraceLine(live);for(const sg of allSegs(true)){const [a,b,w]=sg;const lv=live&&live.includes(sg),tint=lv&&cmode?brushHex()+(liveOver(a,b)?'d':''):typeof w==='string'?w:null,own=tint&&tint.slice(0,7);L=own?isDark(tint)?L0:T:w||NEW_LIGHT&&lv&&!liveDark?TWO_LOOKS?W:T:L0;const at=facesAt(lerp(a,b,0.5));if(own&&at.length){const k=colNo(own)+64;for(const i of at)L.push([a,b,faces[i].n,k,faces[i].n,k]);continue;}if(!at.length)L.push([a,b,[0,0,0],0,[0,0,0],0]);else{const w=faces[strongest(at)];for(const i of at)L.push([a,b,faces[i].n,colNo(faces[i].c),w.n,colNo(w.c)]);}}
-  L=L0;const S=tapers(L,T).concat(W);lcount=L.length*2;llcount=T.length*2;tpcount=S.length*2;lineBuf(L.concat(T,S),lvbo);}
+  L=strokes(L0);const S=tapers(L,T).concat(W);lcount=L.length*2;llcount=T.length*2;tpcount=S.length*2;lineBuf(L.concat(T,S),lvbo);}
 // Jordan v105: "make sure the darker lines taper into lighter lines subtly... Not a gradient, a line taper": where a light line starts at a dark one,
 // the dark ink runs on along it for a bit, narrowing to a point
 let foldD=[],foldA=[],tpcount=0;const TAPER=false; // v106 (Jordan: "don't do the tapering it didn't work out")
+// v137: dark pieces that run on into each other become one stroke; each piece is cut up small and gets the stroke's width there: thin at both ends, full in the middle, breathing a little
+function strokes(L){if(!L.length)return L;const V=[],id=p=>{let k=V.findIndex(q=>len(sub(p,q))<HAIR);if(k<0){k=V.length;V.push(p);}return k;},P=[];
+  for(const x of L){const a=id(x[0]),b=id(x[1]);if(a===b)continue;let p=P.find(p=>p.a===a&&p.b===b||p.a===b&&p.b===a);if(!p){p={a,b,l:len(sub(V[a],V[b])),X:[],n:{}};P.push(p);}p.X.push(x);}
+  const at=V.map(()=>[]);for(const p of P){at[p.a].push(p);at[p.b].push(p);}
+  at.forEach((A,v)=>{const d=p=>norm(sub(V[p.a===v?p.b:p.a],V[v])),C=[];for(let i=0;i<A.length;i++)for(let j=0;j<i;j++)C.push([dot(d(A[i]),d(A[j])),A[i],A[j]]); // the straightest two go on into each other
+    C.sort((x,y)=>x[0]-y[0]);for(const [c,p,q] of C)if(c<(A.length===2?0.2:-0.5)&&!p.n[v]&&!q.n[v]){p.n[v]=q;q.n[v]=p;}});
+  const O=[],seen=new Set();for(const p0 of P){if(seen.has(p0))continue;let p=p0,v=p0.a,ring=false;for(;;){const q=p.n[v];if(!q)break;if(q===p0){ring=true;p=p0;v=p0.a;break;}p=q;v=q.a===v?q.b:q.a;} // back to where the stroke starts
+    const run=[];for(let q=p,u=v;q&&!seen.has(q);){seen.add(q);const w=q.a===u?q.b:q.a;run.push([q,u,w]);q=q.n[w];u=w;}
+    const T=run.reduce((t,[q])=>t+q.l,0),ph=(V[v][0]*3+V[v][1]*5+V[v][2]*7)*4,W=s=>{const t=Math.max(0,Math.min(1,s/T)),e=ring?1:Math.pow(Math.sin(Math.PI*Math.min(1,Math.max(0,t))),0.7);
+      const k=ring?Math.max(1,Math.round(T/0.5))*2*Math.PI/T:9;return Math.max(0.02,Math.min(1,e*(0.84+0.16*Math.sin(s*k+ph))));};
+    let s=0;for(const [q,u,w] of run){const n=Math.max(2,Math.min(24,Math.ceil(q.l/0.04)));for(let i=0;i<n;i++){const t0=i/n,t1=(i+1)/n,a=lerp(V[u],V[w],t0),b=lerp(V[u],V[w],t1);for(const x of q.X)O.push([a,b,x[2],x[3],x[4],x[5],W(s+q.l*t0),W(s+q.l*t1)]);}s+=q.l;}}
+  return O;}
 function tapers(D,T){if(!TAPER)return [];const O=[],on=(q,a,b)=>{const e=sub(b,a),l2=dot(e,e);if(l2<1e-12)return false;const t=dot(sub(q,a),e)/l2;return t>-1e-3&&t<1+1e-3&&len(sub(lerp(a,b,t),q))<HAIR;};
   const memo=new Map(),dark=q=>{const k=q.map(v=>v.toFixed(4)).join(',');if(!memo.has(k))memo.set(k,D.some(x=>on(q,x[0],x[1]))?1:foldD.some(x=>on(q,x[0],x[1]))?0.75:0);return memo.get(k);};
   for(const x of T.concat(foldA)){const [a,b]=x,l=len(sub(b,a));if(l<1e-6||dark(lerp(a,b,0.5)))continue;const da=dark(a),db=dark(b);
@@ -1351,7 +1399,7 @@ function overlay(){if(art&&art.hit&&live&&live.length){artBack();art={hit:false}
   show(litEl,!stroke&&mode!=='face'&&mode!=='orbit'&&target?target.p:null);
   show(ancEl,(mode==='draw'||back==='draw')&&anchor?anchor.p:(mode==='pmove'||back==='pmove')&&psel?psel:(pending?pending.p:null));
   if(typeof zmReady!=='undefined'){zmDraw();mvShow();}
-  modeEl.textContent=said?said.t:cmode?(mode==='orbit'?'Orbit: drag to turn · tap to go back':mode==='draw'?'Drawing: drag, lift to put the line down':stroke?'Filling: drag over more sides, lift when done':LINE_ART?'Line art · hold on a line to flip it dark or light · hold and drag to draw':'Color · hold to draw · double tap to take a fill color · double tap and hold to fill'):mode==='sweep'&&sweep?sweepN()+' '+({face:['face','faces'],edge:['edge','edges'],vert:['corner','corners']})[sweep.kind][sweepN()===1?0:1]+' selected: drag over more, lift when done':mode==='cursor'?'Sculpt · hold to draw a line · double tap to grab · scribble for '+(LINE_ART?'line art':'Color'):mode==='draw'?'Drawing: drag, lift to put the line down':mode==='face'?(grp?(grp.done?'Faces: drag any way to move them · pinch to resize · double tap to let go':'Faces: drag in or out to push or pull, across to move · pinch to resize · double tap to let go'):'Face: drag out or in to push or pull, across to slide · pinch to resize · double tap to let go'):mode==='lmove'?'Line: drag across to slide, drag out to lift · double tap to let go':mode==='pmove'?'Corner: drag to move it · double tap to let go':mode==='mmove'?(msel&&msel.multi?msel.multi+(msel.kind==='mvert'?' corners':msel.kind==='mface'?' faces':' edges')+': drag to move them':(msel&&msel.kind==='mvert'?'Shape corner':'Shape edge')+': drag to move it')+' · double tap to let go':(back?'Orbit: drag to turn around it · tap to go back':'Orbit: drag to turn · tap to go back');
+  modeEl.textContent=said?said.t:cmode?(mode==='orbit'?'Orbit: drag to turn · tap to go back':mode==='draw'?'Drawing: drag, lift to put the line down':stroke?'Filling: drag over more sides, lift when done':LINE_ART?'Line art · hold and drag to draw · go over it again to erase':'Color · hold to draw · double tap to take a fill color · double tap and hold to fill'):mode==='sweep'&&sweep?sweepN()+' '+({face:['face','faces'],edge:['edge','edges'],vert:['corner','corners']})[sweep.kind][sweepN()===1?0:1]+' selected: drag over more, lift when done':mode==='cursor'?'Sculpt · hold to draw a line · double tap to grab · scribble for '+(LINE_ART?'line art':'Color'):mode==='draw'?'Drawing: drag, lift to put the line down':mode==='face'?(grp?(grp.done?'Faces: drag any way to move them · pinch to resize · double tap to let go':'Faces: drag in or out to push or pull, across to move · pinch to resize · double tap to let go'):'Face: drag out or in to push or pull, across to slide · pinch to resize · double tap to let go'):mode==='lmove'?'Line: drag across to slide, drag out to lift · double tap to let go':mode==='pmove'?'Corner: drag to move it · double tap to let go':mode==='mmove'?(msel&&msel.multi?msel.multi+(msel.kind==='mvert'?' corners':msel.kind==='mface'?' faces':' edges')+': drag to move them':(msel&&msel.kind==='mvert'?'Shape corner':'Shape edge')+': drag to move it')+' · double tap to let go':(back?'Orbit: drag to turn around it · tap to go back':'Orbit: drag to turn · tap to go back');
 }
 
 // Jordan v78: "have pinching while selecting a face shrink or enlarge it": two fingers on a held face (or several) scale it about its middle.
@@ -1434,6 +1482,9 @@ const ptrs=new Map();let g=null,pinch=null;
 // "a sudo color mode but without using color... just literally line art on a sculpture. Drawing lines and making some creases darker"): cmode keeps the clay look and only touches the lines.
 // Hold on a line = the whole piece flips dark/light; hold and drag = draw, over an existing line that stretch flips. LINE_ART=false brings Color mode back.
 const LINE_ART=true,ARTC='#dad6d0';let art=null;
+// v137 (Jordan: "I want the line art tool to just do the dark lines. No light lines. Going over it again erases the dark lines but a lighter line is only there if there's an edge"):
+// a new stroke is dark; going over a dark one takes it away, and only an edge underneath shows light again. Light ones left from before stay hidden. INK_ONLY=false: back to dark/light
+const INK_ONLY=true,noInk=q=>INK_ONLY&&LINE_ART&&isPaint(q)&&!isDark(q[2]);
 let cmode=false,pc='',stroke=null,tw=null;
 try{const c=localStorage.getItem('axis-brush');if(/^#[0-9a-f]{6}$/.test(c||''))pc=c;}catch(e){}
 const TWIST=52,dialEl=document.getElementById('dial'),darc=document.getElementById('darc'),dknob=document.getElementById('dknob'); // degrees until it clicks over
@@ -1513,10 +1564,11 @@ function scrTurns(e){const S=g.scr||(g.scr={a:g.path[0],far:g.path[0],side:0,n:0
 function artMark(P,dark){const T=2e-3,E=seenEdges(),E0=artEdges();let hit=false;const cre=[],flat=[];
   for(const [a,b] of P){const l=len(sub(b,a)),D=along(a,b,E0);let at=0;const q=(x,y,o)=>{if((y-x)*l>T)o.push([x<1e-9?a.slice():lerp(a,b,x),y>1-1e-9?b.slice():lerp(a,b,y)]);};for(const [x,y] of D){q(at,x,flat);q(x,y,cre);at=y;}q(at,1,flat);}
   if(darken(cre,()=>dark?0:1))hit=true;if(dark&&layDark(cre))hit=true;
-  if(darken(flat,q=>isPaint(q)?q[2].slice(0,7)+(dark?'d':''):dark?0:1))hit=true;linesDirty=true;return hit;}
+  if(darken(flat,q=>isPaint(q)?q[2].slice(0,7)+(dark?'d':''):dark?0:1))hit=true;
+  if(!dark&&INK_ONLY)lines=lines.map(g=>g.filter(q=>!noInk(q)||!P.some(x=>segOn(lerp(q[0],q[1],.5),x)))).filter(g=>g.length);linesDirty=true;return hit;}
 function artEdges(){return seenEdges().filter(([a,b])=>{const at=facesAt(lerp(a,b,.5));return !at.every((i,_,A)=>dot(faces[i].n,faces[A[0]].n)>.9999);});}
 const artDark=()=>lines.flat().filter(q=>isDark(q[2]));
-function artLineAt(x,y,px){camera();let best=null,bd=px;for(const [a,b] of lines.flat().concat(artEdges())){const sa=toScreen(a),sb=toScreen(b),dx=sb[0]-sa[0],dy=sb[1]-sa[1],l2=dx*dx+dy*dy;if(l2<4)continue;
+function artLineAt(x,y,px){camera();let best=null,bd=px;for(const [a,b] of lines.flat().filter(q=>!noInk(q)).concat(artEdges())){const sa=toScreen(a),sb=toScreen(b),dx=sb[0]-sa[0],dy=sb[1]-sa[1],l2=dx*dx+dy*dy;if(l2<4)continue;
     const u=Math.max(0,Math.min(1,((x-sa[0])*dx+(y-sa[1])*dy)/l2)),d=Math.hypot(sa[0]+dx*u-x,sa[1]+dy*u-y);if(d<bd-.05&&visible(lerp(a,b,u))){bd=d;best={seg:[a.slice(),b.slice()],m:lerp(a,b,Math.max(.02,Math.min(.98,u)))};}}
   if(!best)return null;const E=artEdges().find(e=>segOn(best.m,e));if(E)best.seg=E.map(q=>q.slice()); // on a crease: all of it, corner to corner
   best.dark=artDark().some(q=>segOn(best.m,q));return best;}
@@ -1524,11 +1576,11 @@ function artHold(x,y){art=null;const k=anchor.kind==='face'?null:artLineAt(cur[0
 function artBack(){if(art&&art.hit){lines=JSON.parse(art.base).lines;linesDirty=true;}art=null;}
 function artDone(){const A=art;art=null;if(!A||!A.hit)return;hist.push(A.base);if(hist.length>80)hist.shift();fut.length=0;lastPull=null;trace=[];saveModel();}
 function artPlace(L){const segs=L.map(([a,b])=>[snapPt(a),snapPt(b)]).filter(([a,b])=>!same(a,b));if(!segs.length)return;const was=JSON.stringify({faces,lines,dots});
-  const X=lines.flat().concat(artEdges()),D=artDark(),on=[],off=[],fresh=[];
+  const X=lines.flat().filter(q=>!noInk(q)).concat(artEdges()),D=artDark(),on=[],off=[],fresh=[];
   for(const [a,b] of segs){const l=len(sub(b,a)),A=along(a,b,X),K=along(a,b,D),cut=[...new Set([0,1,...A.flat(),...K.flat()])].sort((x,y)=>x-y),has=(I,t)=>I.some(q=>t>q[0]&&t<q[1]);
     let run=null;const put=()=>{if(run&&(run[1]-run[0])*l>2e-3)run[2].push([run[0]<1e-9?a.slice():lerp(a,b,run[0]),run[1]>1-1e-9?b.slice():lerp(a,b,run[1])]);};
     for(let i=0;i+1<cut.length;i++){const m=(cut[i]+cut[i+1])/2,w=has(K,m)?off:has(A,m)?on:fresh;if(run&&run[2]===w)run[1]=cut[i+1];else{put();run=[cut[i],cut[i+1],w];}}put();}
-  let hit=false;if(on.length&&artMark(on,true))hit=true;if(off.length&&artMark(off,false))hit=true;if(fresh.length){lines.push(fresh.map(q=>wt(q,ARTC)));hit=true;}
+  let hit=false;if(on.length&&artMark(on,true))hit=true;if(off.length&&artMark(off,false))hit=true;if(fresh.length){lines.push(fresh.map(q=>wt(q,INK_ONLY?ARTC+'d':ARTC)));hit=true;}
   if(!hit)return;linesDirty=true;hist.push(was);if(hist.length>80)hist.shift();fut.length=0;lastPull=null;trace=[];saveModel();}
 let camEase=null; // the view swings back smoothly after a scribble in Orbit
 function camEaseTick(){if(!camEase)return;const z=camEase,t=Math.min(1,(performance.now()-z.t)/450),e=1-Math.pow(1-t,3);cam.yaw=z.y+(z.y1-z.y)*e;cam.pitch=z.p+(z.p1-z.p)*e;if(t>=1)camEase=null;camera();refresh();}
@@ -1600,7 +1652,7 @@ let ownE={k:null,e:[]};function ownEdges(){const k=shapeKey();if(ownE.k!==faces|
 function along(a,b,S){const T=2e-3,e=sub(b,a),l=len(e),iv=[];if(l<T)return iv;for(const [c,d] of S){let x=dot(sub(c,a),e)/(l*l),y=dot(sub(d,a),e)/(l*l);if(x>y)[x,y]=[y,x];const u=Math.max(0,x),v=Math.min(1,y);if((v-u)*l<T)continue;
     const k=sub(d,c),on=w=>{const t=dot(sub(w,c),k)/dot(k,k);return len(sub(lerp(c,d,t),w))<T;};if(on(lerp(a,b,u))&&on(lerp(a,b,v)))iv.push([u*l<T?0:u,(1-v)*l<T?1:v]);}
   iv.sort((p,q)=>p[0]-q[0]);const o=[];for(const q of iv){const z=o[o.length-1];if(z&&q[0]<=z[1]+1e-9)z[1]=Math.max(z[1],q[1]);else o.push(q.slice());}return o;}
-function liveOver(a,b){const m=lerp(a,b,.5);if(LINE_ART)return !artDark().some(q=>segOn(m,q))&&(lines.flat().some(q=>segOn(m,q))||artEdges().some(q=>segOn(m,q)));const g=lines.flat().find(q=>artLine(q)&&segOn(m,q));return g?!isDark(g[2]):ownEdges().some(q=>segOn(m,q));} // while drawing: will this stretch turn dark?
+function liveOver(a,b){const m=lerp(a,b,.5);if(LINE_ART)return !artDark().some(q=>segOn(m,q))&&(INK_ONLY||lines.flat().some(q=>segOn(m,q))||artEdges().some(q=>segOn(m,q)));const g=lines.flat().find(q=>artLine(q)&&segOn(m,q));return g?!isDark(g[2]):ownEdges().some(q=>segOn(m,q));} // while drawing: will this stretch turn dark?
 function placeColour(L){const c=brushHex(),segs=L.map(([a,b])=>[snapPt(a),snapPt(b)]).filter(([a,b])=>!same(a,b));if(!segs.length)return;
   const was=JSON.stringify({faces,lines,dots}),fresh=[],old=lines.flat().filter(isPaint),Z=lines.flat().filter(q=>!isPaint(q)&&isDark(q[2])),E=ownEdges();
   for(const [a,b] of segs){const l=len(sub(b,a)),put=(x,y,w)=>{if((y-x)*l>2e-3)fresh.push(wt([x<1e-9?a.slice():lerp(a,b,x),y>1-1e-9?b.slice():lerp(a,b,y)],w));};
@@ -1749,9 +1801,9 @@ function mTry(v){
   if(len(sub(v,mdrag.v))<1e-9)return true;
   const B=JSON.parse(mdrag.base);
   let F=B.faces,L=B.lines;
-  if(d!==0){const r=NO_AUTO_FOLDS?moveVerts(splitByLines(F,msel.pts,L),msel.pts,v,true):(moveVerts(foldAtLines(F,msel.pts,v,L),msel.pts,v,false,SOLID)||moveVerts(F,msel.pts,v,false,SOLID));if(!r)return false; // can't bend that way along your lines: stays put (the sides that need a line light up)
-    F=mergeCoplanar(r.faces,f=>r.added.includes(f)).faces;
-    const mv=p=>msel.pts.some(q=>same(p,q))?add(p,v):r.mv(p);L=carryLines(L,mv,r);lines=L;L=L.concat(keepFolds(B.faces,F,mv));}
+  if(d!==0){if(msel.kind!=='mface')F=fence(F,msel.pts,L,v);const F0=F;const r=NO_AUTO_FOLDS?moveVerts(splitByLines(F,msel.pts,L),msel.pts,v,true):(moveVerts(foldAtLines(F,msel.pts,v,L),msel.pts,v,false,SOLID)||moveVerts(F,msel.pts,v,false,SOLID));LOCK=new Set();if(!r)return false; // can't bend that way along your lines: stays put (the sides that need a line light up)
+    F=mergeCoplanar(r.faces,f=>r.added.includes(f)).faces;for(const f of F)delete f.lk;
+    const mv=p=>msel.pts.some(q=>same(p,q))?add(p,v):r.mv(p);L=carryLines(L,mv,r);lines=L;L=L.concat(keepFolds(F0,F,mv));}
   faces=F;lines=L;mdrag.d=d;mdrag.v=v;if(mdrag.gp)grp.pts=mdrag.gp.map(p=>add(p,v));if(d!==0)cleanLines();
   meshDirty=true;linesDirty=true;refresh();return true;
 }
@@ -2271,6 +2323,11 @@ function dtap(){
   if(k.kind==='point'){
     // Jordan v62: a point sitting on one of the shape's own folds (even an automatic one) becomes a corner of the shape:
     // grabbing it moves it like a corner, so the fold bends there along with your lines
+    // v137 (Jordan: "Is it not able to break out again? I need these points to be able to pull away from the surface"): a point on a fold that was grabbed before is
+    // already a corner of the sides there, so foldNear skipped it and it could only slide along the surface; now it is simply a corner again
+    {const N=facesAt(k.p),bend=N.some(i=>dot(faces[i].n,faces[N[0]].n)<1-1e-6);
+     if(bend&&corners().some(c=>same(c,k.p))){splitLinesAt(k.p);insertOnEdge(k.p);
+       msel={pts:[k.p.slice()],kind:'mvert'};grabPt=k.p.slice();mode='mmove';meshDirty=true;linesDirty=true;return;}}
     {const q=foldNear(k.p);if(q&&insertOnEdge(q)){
       if(!same(q,k.p))lines=lines.map(g=>g.map(([a,b,w])=>wt([same(a,k.p)?q.slice():a,same(b,k.p)?q.slice():b],w))); // the point snaps onto the fold
       msel={pts:[q.slice()],kind:'mvert'};grabPt=q.slice();mode='mmove';meshDirty=true;linesDirty=true;return;}}
@@ -2341,16 +2398,71 @@ function sweepMove(dx,dy,dt){
   const sp=Math.hypot(dx,dy)/dt,gain=1.05+Math.min(1.35,sp*0.9),c0=cur.slice();
   cur=[Math.max(0,Math.min(innerWidth,cur[0]+dx*gain)),Math.max(0,Math.min(innerHeight,cur[1]+dy*gain))];
   const n=Math.max(1,Math.min(24,Math.ceil(Math.hypot(cur[0]-c0[0],cur[1]-c0[1])/6)));camera();
-  const E=sweep.kind==='edge'?realEdges().concat(lines.flat().filter(q=>!isPaint(q))):null,C=sweep.kind==='vert'?solidCorners():null;
+  const E=sweep.kind==='edge'?(sweep.E||(sweep.E=chainEdges())):null,C=sweep.kind==='vert'?solidCorners():null;
   for(let i=1;i<=n;i++){const x=c0[0]+(cur[0]-c0[0])*i/n,y=c0[1]+(cur[1]-c0[1])*i/n;
     if(sweep.kind==='face'){const h=hitModel(rayAt(x,y));if(h)sweepFace(h.p);}
     else if(sweep.kind==='vert'){for(const q of C){const s=toScreen(q);if(Math.hypot(s[0]-x,s[1]-y)<13&&!sweep.pts.some(p=>same(p,q))&&visible(q)){sweep.pts.push(q.slice());sweep.last=q.slice();}}}
-    else{let best=null,bd=9; // near a corner several edges meet, so an edge only counts away from its ends
-      for(const [a,b] of E){const sa=toScreen(a),sb=toScreen(b),ex=sb[0]-sa[0],ey=sb[1]-sa[1],L=Math.hypot(ex,ey);if(L<4)continue;
-        const t=((x-sa[0])*ex+(y-sa[1])*ey)/(L*L),pad=Math.min(12,L*0.3)/L;if(t<pad||t>1-pad)continue;
-        const d=Math.hypot(sa[0]+ex*t-x,sa[1]+ey*t-y);if(d<bd-1e-6&&visible(lerp(a,b,t))){bd=d;best=[a,b,t];}}
-      if(best&&!sweep.segs.some(([a,b])=>same(a,best[0])&&same(b,best[1])||same(a,best[1])&&same(b,best[0]))){sweep.segs.push([best[0].slice(),best[1].slice()]);sweep.last=lerp(best[0],best[1],best[2]);}}}
+    else sweepEdge(x,y,E);}
   linesDirty=true;hint.style.opacity=0;refresh();}
+// v137 (Jordan: "have multi select only select lines at a time. Like in a connected line so it wouldn't have selected that line jutting off the side"): a piece only joins at one of the two ends of the line
+// picked so far, and only once the finger has run along it a little (so passing a side line at a corner doesn't count).
+// ("if I select an edge segment and i select the one next to it and then double back and select the one on the other side it selects the whole edge loop"): growing at the other end = the whole loop
+function chainEdges(){const R=realEdges(),D=lines.flat().filter(q=>!isPaint(q)&&![.25,.5,.75].every(t=>onSegs(lerp(q[0],q[1],t),R,1e-4))),V=[],o=[];
+  for(const e of R.concat(D))for(const p of e.slice(0,2))if(!V.some(q=>same(p,q)))V.push(p);
+  for(const e of R.concat(D)){const [a,b]=e,ab=sub(b,a),l2=dot(ab,ab);if(l2<1e-12)continue; // cut at every corner on it, so neighbours always meet end to end
+    const T=[0,1];for(const p of V){const t=dot(sub(p,a),ab)/l2;if(t>1e-4&&t<1-1e-4&&len(sub(lerp(a,b,t),p))<1e-5)T.push(t);}T.sort((x,y)=>x-y);
+    for(let i=1;i<T.length;i++){const p=lerp(a,b,T[i-1]),q=lerp(a,b,T[i]);if(len(sub(p,q))>1e-5&&!sameSeg(o,[p,q]))o.push([p,q]);}}
+  return o;}
+function sameSeg(L,e){return L.some(([a,b])=>same(a,e[0])&&same(b,e[1])||same(a,e[1])&&same(b,e[0]));}
+function chainEnds(S){const o=[];for(const e of S)for(const p of e.slice(0,2)){const q=o.find(x=>same(x.p,p));if(q)q.n++;else o.push({p,n:1});}return o.filter(x=>x.n===1).map(x=>x.p);}
+function sweepEdge(x,y,E){const S=sweep;let best=null,bd=9; // near a corner several edges meet, so an edge only counts away from its ends
+  for(const e of E){const sa=toScreen(e[0]),sb=toScreen(e[1]),ex=sb[0]-sa[0],ey=sb[1]-sa[1],L=Math.hypot(ex,ey);if(L<4)continue;
+    const t=((x-sa[0])*ex+(y-sa[1])*ey)/(L*L),pad=Math.min(12,L*0.3)/L;if(t<pad||t>1-pad)continue;
+    const d=Math.hypot(sa[0]+ex*t-x,sa[1]+ey*t-y);if(d<bd-1e-6&&visible(lerp(e[0],e[1],t))){bd=d;best={e,t,L};}}
+  if(!best){S.on=null;return;}
+  if(!S.on||S.on.e!==best.e)S.on={e:best.e,t0:best.t,t1:best.t,go:0};else S.on.go+=Math.hypot(x-S.on.x,y-S.on.y);S.on.x=x;S.on.y=y;S.on.t0=Math.min(S.on.t0,best.t);S.on.t1=Math.max(S.on.t1,best.t);
+  const run=(S.on.t1-S.on.t0)*best.L,e=best.e;if(S.lastE===e)S.cov=Math.max(S.cov||0,S.on.t1-S.on.t0);
+  if(sameSeg(S.segs,e)||run<Math.min((best.L-2*Math.min(12,best.L*0.3))*0.8,Math.max(7,Math.min(11,best.L*0.2)))||run<S.on.go*0.8&&run<best.L*0.5||onSegs(lerp(e[0],e[1],.5),S.segs,1e-4))return;
+  const has=(e,p)=>same(e[0],p)||same(e[1],p),add1=(e,at)=>{S.segs.push([e[0].slice(),e[1].slice()]);S.lastE=e;S.cov=S.on.t1-S.on.t0;S.tip=same(e[0],at)?e[1]:e[0];S.last=lerp(best.e[0],best.e[1],best.t);};
+  let ends=chainEnds(S.segs),at=ends.find(p=>has(e,p));
+  if(!at&&S.lastE&&S.cov<0.5&&S.segs.length>1){const L=S.lastE,p=[L[0],L[1]].find(q=>!same(q,S.tip)); // a side line taken by mistake on the way past gives way to the one you go on along
+    if(p&&has(e,p)){S.segs=S.segs.filter(q=>!sameSeg([L],q));add1(e,p);return;}}
+  if(!at)for(const m of E){if(sameSeg(S.segs,m)||m===e)continue;const p=ends.find(p=>has(m,p));if(!p)continue;const q=same(m[0],p)?m[1]:m[0];if(!has(e,q))continue; // a tiny piece in between
+    const u=toScreen(p),v=toScreen(q);if(Math.hypot(u[0]-v[0],u[1]-v[1])<5){const back=S.tip&&!same(S.tip,p);S.segs.push([m[0].slice(),m[1].slice()]);S.tip=q;add1(e,q);if(back)chainLoop(E);return;}}
+  if(!at)return;
+  const back=S.tip&&S.segs.length>1&&!same(S.tip,at);add1(e,at);if(back)chainLoop(E);}
+// how straight a turn at corner v is, measured on the surface itself: 0 = as much surface left as right of the line, 1 = straight back
+function fanAt(v){const S=[],dir=p=>norm(sub(p,v)),eq=(a,b)=>dot(a,b)>1-1e-6;let inside=null;
+  const ang=(u,w,n)=>{let a=Math.atan2(dot(cross(u,w),n),dot(u,w));return a<=1e-6?a+2*Math.PI:a;};
+  for(const f of faces){const k=inFace(f,v,1e-5);if(k<0)continue;if(k>0){inside=f;break;}
+    for(const L of [f.o,...f.h])for(let i=0;i<L.length;i++){const a=L[i],b=L[(i+1)%L.length];let u,w;
+      if(same(a,v)){u=dir(b);w=dir(L[(i+L.length-1)%L.length]);}
+      else{if(same(b,v))continue;const ab=sub(b,a),t=dot(sub(v,a),ab)/dot(ab,ab);if(t<1e-6||t>1-1e-6||len(sub(lerp(a,b,t),v))>1e-5)continue;u=dir(b);w=dir(a);}
+      let th=ang(u,w,f.n);const mid=th/2,q=add(add(mul(u,Math.cos(mid)),mul(cross(f.n,u),Math.sin(mid))),v),e=add(v,mul(sub(q,v),1e-3));if(!(inFace(f,e,1e-7)>0)){[u,w]=[w,u];th=2*Math.PI-th;}
+      S.push({u,w,th,n:f.n});}}
+  if(inside){const u=norm(Math.abs(inside.n[0])<.9?cross(inside.n,[1,0,0]):cross(inside.n,[0,1,0]));return {T:2*Math.PI,at:d=>{const a=Math.atan2(dot(cross(u,d),inside.n),dot(u,d));return a<0?a+2*Math.PI:a;}};}
+  if(!S.length)return null;const R=[S[0]];let T=S[0].th;while(R.length<S.length){const l=R[R.length-1],x=S.find(q=>!R.includes(q)&&eq(q.u,l.w));if(!x)return null;R.push(x);T+=x.th;}
+  if(!eq(R[R.length-1].w,R[0].u))return null;
+  return {T,at:d=>{let o=0;for(const s of R){if(eq(s.u,d))return o;if(Math.abs(dot(d,s.n))<1e-3){const a=ang(s.u,d,s.n);if(a<s.th-1e-6)return o+a;}o+=s.th;}return null;}};}
+function chainLoop(E){const S=sweep,V=[],id=p=>{let k=V.findIndex(q=>same(p,q));if(k<0){k=V.length;V.push(p);}return k;},G=E.map(e=>[id(e[0]),id(e[1])]),fans=[];
+  const inc=[];G.forEach(([a,b],i)=>{(inc[a]=inc[a]||[]).push(i);(inc[b]=inc[b]||[]).push(i);});
+  const oth=(i,v)=>G[i][0]===v?G[i][1]:G[i][0],dev=(i,v,j)=>{if(fans[v]===undefined)fans[v]=fanAt(V[v]);const F=fans[v],a=norm(sub(V[oth(i,v)],V[v])),b=norm(sub(V[oth(j,v)],V[v]));let x=null,y=null;if(F){x=F.at(a);y=F.at(b);}
+    if(x==null||y==null)return (1+dot(a,b))/2;let d=Math.abs(x-y);d=Math.min(d,F.T-d);return 1-d/(F.T/2);};
+  const picked=S.segs.map(q=>G.findIndex((g,i)=>sameSeg([E[i]],q)));if(picked.some(i=>i<0))return;
+  // the picked line in order, from one end to the other
+  const ends=chainEnds(S.segs).map(id);if(ends.length!==2)return;const C=[],P=[ends[0]];while(C.length<picked.length){const v=P[P.length-1],i=picked.find(i=>!C.includes(i)&&G[i].includes(v));if(i===undefined)return;C.push(i);P.push(oth(i,v));}
+  let lim=0.4;for(let k=1;k<C.length;k++)lim=Math.max(lim,dev(C[k-1],P[k],C[k])*1.15+0.05);
+  // the flat they lie in, if they bend at all: the loop would rather stay in it
+  let N=[0,0,0];for(let k=1;k<P.length-1;k++){const c=cross(sub(V[P[k]],V[P[0]]),sub(V[P[k+1]],V[P[0]]));N=add(N,dot(c,N)<0?mul(c,-1):c);}
+  const size=Math.max(...P.map(k=>len(sub(V[k],V[P[0]])))),hasN=len(N)>0.02*size*size;if(hasN)N=norm(N);const flat=hasN&&P.every(k=>Math.abs(dot(sub(V[k],V[P[0]]),N))<0.02*size);
+  const cost=(i,v,j)=>{const w=dev(i,v,j);if(w>lim)return 1e9;let c=0.03+w*w*4;if(hasN){const o=dot(norm(sub(V[oth(j,v)],V[v])),N);c+=o*o*(flat?3:0.6);}return c;};
+  const a=P[0],z=P[P.length-1],D=new Map(),from=new Map(),done=new Set(),K=(i,v)=>i*1e5+v;D.set(K(C[C.length-1],z),0);let end=null; // state = came along edge i to corner v
+  for(;;){let k=null,d=1e9;for(const [q,w] of D)if(!done.has(q)&&w<d){d=w;k=q;}if(k===null||end&&d>=end.d)break;done.add(k);const v=k%1e5,i=(k-v)/1e5;
+    for(const j of inc[v]){if(j===i||C.includes(j))continue;const c=cost(i,v,j);if(c>=1e9)continue;const u=oth(j,v),q=K(j,u);if(u===a){const l=cost(j,a,C[0]);if(l<1e9&&(!end||d+c+l<end.d))end={d:d+c+l,j,k};continue;}
+      if(P.includes(u))continue;if(d+c<(D.get(q)??1e9)){D.set(q,d+c);from.set(q,k);}}}
+  let more=[];if(end){more=[end.j];let k=end.k;while(from.has(k)){more.push((k-k%1e5)/1e5);k=from.get(k);}}
+  else{const seen=new Set(P);for(let [i,v] of [[C[0],a],[C[C.length-1],z]])for(;;){let b=-1,bc=0.3;for(const j of inc[v]){if(j===i||C.includes(j))continue;const w=dev(i,v,j);if(w<bc&&!seen.has(oth(j,v))){bc=w;b=j;}}if(b<0)break;more.push(b);v=oth(b,v);seen.add(v);i=b;}} // no way round: on as far as it runs straight
+  for(const j of more)if(!sameSeg(S.segs,E[j]))S.segs.push([E[j][0].slice(),E[j][1].slice()]);S.loop=true;S.closed=!!end;}
 function sweepEnd(){
   const S=sweep,n=sweepN();mode=S.mode0;back=S.back0;
   if(n===S.n0||n<2){ // nothing added: it was just a slow double tap
@@ -2373,6 +2485,7 @@ function sweepEnd(){
           const R=faceRegions(f,allSegs());if(R.length<2){F.push(f);continue;}
           for(const r of R)for(const L of [r.o,...r.h])L.forEach((q,i)=>{let b=null,bd=1e-3;for(const c of K){const d=len(sub(q,c));if(d<bd){bd=d;b=c;}}if(b)L[i]=b.slice();});{const id=f.g||newG();for(const r of R)r.g=id;}F.push(...R);}
         faces=F;realCache=null;for(const x of drawn)for(const q of x)insertOnEdge(q);}
+      if(S.loop)for(const x of S.segs)for(const q of x)insertOnEdge(q);
       const C=corners();segs=S.segs.filter(([a,b])=>C.some(c=>same(c,a))&&C.some(c=>same(c,b)));if(!segs.length)segs=S.segs;
       if(JSON.stringify({faces,lines,dots})===c0)hist.pop();
       pts=[];for(const x of segs)for(const q of x)if(!pts.some(p=>same(p,q)))pts.push(q.slice());
