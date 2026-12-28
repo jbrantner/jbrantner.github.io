@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-title" content="Axis"><meta name="robots" content="noindex, nofollow">
 <link rel="apple-touch-icon" href="icon-180.png?i=1"><link rel="icon" href="icon-192.png?i=1"><link rel="manifest" href="manifest.webmanifest">
 <!-- Axis. Copyright (c) 2026 Jordan Brantner. All rights reserved. -->
-<script>window.AXIS_APP=1;window.AXIS_V='82ecd913d09c';if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});</script>
+<script>window.AXIS_APP=1;window.AXIS_V='f8ea454855f3';if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});</script>
 <title>Axis</title>
 <meta name="claude:search" content="A phone look test showing one box. One cube on a voxel-sized floor grid. Steer a trackpad-style circle to draw straight inked lines that snap to corners, lines and voxel points, then pick an area your lines enclose and push it out or pull it in; tap to orbit, pinch to zoom. Unshaded comic look: each block is flat orange at the top and fades to purple halftone dots at the bottom, with crimson edges of stepped thickness, a heavy plum outline and a cream sticker border.">
 <style>
@@ -1614,6 +1614,13 @@ const LINE_PULL=24;
 // what the circle is aiming at: corner (20 px) > line (24 px) > point on a face (voxel grid on square-on faces)
 // v136 (Jordan: "It's not drawing the line to the bottom"): the line being drawn no longer pulls on its own moving end (it held on to the last spot for 20 px, so it stopped a few squares short);
 // and running off the shape while drawing keeps the line on the edge it left over
+// v196 (Jordan, the circle where two lines cross: "Shouldn't this be able to select the point?"): two lines drawn over each other share no end there,
+// so the dot only saw the lines. Now the crossing counts as a corner for the dot, and a double tap cuts both lines there and takes the point
+const CROSS_PTS=true;
+function crossPt(S,x,y){let best=null,bd=20;for(let i=0;i<S.length;i++)for(let j=0;j<i;j++){if(!S[i][1]&&!S[j][1])continue; // two of the shape's own edges meet in a corner already
+    const [a,b]=S[i][0],[c,e]=S[j][0],u=sub(b,a),v=sub(e,c),w=sub(a,c),A=dot(u,u),B=dot(u,v),C=dot(v,v),D=dot(u,w),E=dot(v,w),k=A*C-B*B;if(k<1e-4*A*C||A<1e-10||C<1e-10)continue; // nearly along each other: no clear crossing
+    const s=(B*E-C*D)/k,t=(A*E-B*D)/k;if(s<-1e-5||s>1+1e-5||t<-1e-5||t>1+1e-5)continue;const p=lerp(a,b,s);if(len(sub(p,lerp(c,e,t)))>1e-3)continue;
+    const q=toScreen(p),d=Math.hypot(q[0]-x,q[1]-y);if(d<bd&&visible(p)){bd=d;best=p;}}return best;}
 function snap(x,y,pull=LINE_PULL){
   camera();
   let best=null,bd=20;
@@ -1621,7 +1628,7 @@ function snap(x,y,pull=LINE_PULL){
   for(const p of pts){const s=toScreen(p),d=Math.hypot(s[0]-x,s[1]-y);if(d<bd&&visible(p)){bd=d;best={p:p.slice(),kind:'corner'};}}
   if(best)return best;
   if(mode==='draw'&&anchor){const s=toScreen(anchor.p);if(Math.hypot(s[0]-x,s[1]-y)<4)return {p:anchor.p.slice(),kind:'corner'};} // back at its start = no line
-  bd=pull;const near=[];
+  bd=pull;const near=[],nr=[];
   const SG=(art?ownEdges():seenEdges()).map(e=>[e,null]);lines.forEach((g,gi)=>g.forEach((sg,si)=>{if(art?artLine(sg):!isPaint(sg))SG.push([sg,[gi,si]]);}));
   for(const [[a,b],ref] of SG){
     const sa=toScreen(a),sb=toScreen(b),dx=sb[0]-sa[0],dy=sb[1]-sa[1],l2=dx*dx+dy*dy;if(l2<1)continue;
@@ -1631,9 +1638,11 @@ function snap(x,y,pull=LINE_PULL){
     {let m=0;for(let k=1;k<3;k++)if(Math.abs(b[k]-a[k])>Math.abs(b[m]-a[m]))m=k;
      const dm=b[m]-a[m];if(Math.abs(dm)>EPS){const tt=Math.max(0,Math.min(1,(onGrid(p[m],stepAt(p))-a[m])/dm));p=lerp(a,b,tt);}}
     const d=dRaw;
+    if(CROSS_PTS&&!cmode&&d<20)nr.push([[a,b],ref]);
     if(d<70)near.push([sa[0]+dx*t-x,sa[1]+dy*t-y,d]);
     if(d<bd&&visible(p)){bd=d;best={p,kind:'line',seg:ref,raw,ft:[sa[0]+dx*t-x,sa[1]+dy*t-y]};}
   }
+  if(nr.length>1){const q=crossPt(nr,x,y);if(q)return {p:q,kind:'corner',cross:true};}
   if(best&&bd>7){const [u,v]=best.ft; // a line on the other side of the dot: only pull when clearly nearer to this one
     for(const [a,b,d] of near)if(a*u+b*v<-0.5*d*bd&&bd>0.3*(bd+d)){best=null;break;}}
   if(best)return best;
@@ -3539,7 +3548,7 @@ function editPick(x,y){
   // Jordan v48: the dot decides. Whatever the circle's dot is sitting on (face, line, corner) is what a double tap grabs
   {camera();const t=snap(x,y);
    if(t&&t.kind==='face')return {kind:'face',p:t.p};
-   if(t&&t.kind==='corner'){if(isDrawnPt(t.p))return {kind:'point',p:t.p};if(solidCorners().some(c=>same(c,t.p)))return {kind:'mvert',pts:[t.p.slice()],p:t.p.slice()};}
+   if(t&&t.kind==='corner'){if(t.cross||isDrawnPt(t.p))return {kind:'point',p:t.p};if(solidCorners().some(c=>same(c,t.p)))return {kind:'mvert',pts:[t.p.slice()],p:t.p.slice()};}
    if(t&&t.kind==='line'){const onE=(q,e)=>{const ab=sub(e[1],e[0]),u=dot(sub(q,e[0]),ab)/dot(ab,ab);return u>-1e-6&&u<1+1e-6&&len(sub(lerp(e[0],e[1],u),q))<1e-5;};
      if(t.seg){const [a,b]=lines[t.seg[0]][t.seg[1]];
        const resume=lastPull&&(same(lastPull.a2,a)&&same(lastPull.b2,b)||same(lastPull.a2,b)&&same(lastPull.b2,a));
