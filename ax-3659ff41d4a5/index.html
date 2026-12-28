@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-title" content="Axis"><meta name="robots" content="noindex, nofollow">
 <link rel="apple-touch-icon" href="icon-180.png?i=1"><link rel="icon" href="icon-192.png?i=1"><link rel="manifest" href="manifest.webmanifest">
 <!-- Axis. Copyright (c) 2026 Jordan Brantner. All rights reserved. -->
-<script>window.AXIS_APP=1;window.AXIS_V='cce94bd560af';if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});</script>
+<script>window.AXIS_APP=1;window.AXIS_V='8b0ea6f8424d';if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});</script>
 <title>Axis</title>
 <meta name="claude:search" content="A phone look test showing one box. One cube on a voxel-sized floor grid. Steer a trackpad-style circle to draw straight inked lines that snap to corners, lines and voxel points, then pick an area your lines enclose and push it out or pull it in; tap to orbit, pinch to zoom. Unshaded comic look: each block is flat orange at the top and fades to purple halftone dots at the bottom, with crimson edges of stepped thickness, a heavy plum outline and a cream sticker border.">
 <style>
@@ -463,7 +463,8 @@ function trisExact(f){const P=[f.o,...f.h].flat();return triangulate(f).map(t=>t
 // v130 (Jordan: "Can I pull this line forward and have this eye socket stay on the plane?"): a dent or bump sitting in the middle of a side goes along when that side tilts,
 // instead of blocking the move or creasing the side around it. Its points slide straight out of the old side by as much as the side does there, so its own sides stay flat.
 // list = sides to look at, hit/mv = the points already moving; gives point key -> new spot
-const ptKey=p=>p.map(x=>Math.round(x*2e5)).join();
+// v185 (Jordan: "Still not combining"): spots halfway between two grid steps (1/128) sat exactly on the rounding border, so one corner could get two names and faces side by side "didn't touch". The small shift keeps every grid spot off it
+const KEY_OFF=.037,ptKey=p=>p.map(x=>Math.round(x*2e5+KEY_OFF)).join();
 function rideAlong(faces,list,hit,mv){const R=new Map();
   for(const f of list){if(!f.h.length||!f.o.some(hit))continue;const H=f.h.filter(l=>!l.some(hit));if(!H.length)continue;
     const O=f.o.map(mv),nn=newell(O);if(glen(nn)<1e-9)continue;const n=gnorm(nn);if(!O.every(p=>Math.abs(gdot(gsub(p,O[0]),n))<1e-6))continue;
@@ -2746,7 +2747,7 @@ function fillLoop(P,old,k){ // least-cost triangles across a closed border: area
   const out=[],st=[[0,n-1]];while(st.length){const [i,j]=st.pop();if(j-i<2)continue;const m=K[i][j];out.push([P[i],P[m],P[j]].map(p=>p.slice()));st.push([i,m],[m,j]);}
   return out;}
 function combineLoop(loop,noUndo,C0){
-  const C=C0||cutLoop(loop);if(!C||C.segs.length<3)return false;let steep=C.segs.length>90;
+  const C=C0||cutLoop(loop);if(!C||C.segs.length<3)return false;let steep=!!C.keep||C.segs.length>90;
   const G=C.idx.map(i=>C.faces[i]),out=C.faces.filter((_,i)=>!C.idx.includes(i));
   let P=C.P?C.P.map(p=>p.slice()):C.segs.map(x=>x[0]);const flatH=C.holes&&C.holes.length?C.holes:null;
   // the way round that keeps the outside outside
@@ -2759,7 +2760,7 @@ function combineLoop(loop,noUndo,C0){
   const col=[...A].sort((x,y)=>y[1]-x[1])[0][0],flat=!steep&&P.concat(...(flatH||[])).every(p=>Math.abs(dot(sub(p,P[0]),N))<1e-5);if(flatH&&!flat&&C.PB)P=C.PB.map(p=>p.slice());
   const f0=faces,base=JSON.stringify({faces,lines,dots}),was=G.concat();
   // the same surface with its lines gone: used when a new one wouldn't be any simpler (e.g. round the corner of a box)
-  const kept=mergeCoplanar(G.map(f=>({o:f.o,h:f.h,n:f.n,c:col})),()=>true).faces;
+  const kept0=G.map(f=>({o:f.o,h:f.h,n:f.n,c:col})),kept=C.keep?kept0:mergeCoplanar(kept0,()=>true).faces;
   const asOne=nw=>{if(nw.length>1){const id=(OUTLINE_PICKS?'c-':'c-h')+newG();for(const f of nw)f.g=id;}return nw;};
   for(const k of steep?[-2]:flat?[-1]:[3,0.5,0,-2]){
     let nw;if(k===-2)nw=asOne(kept);else if(flat)nw=[{o:P.map(p=>p.slice()),h:(flatH||[]).map(h=>h.map(p=>p.slice())),n:N,c:col}];
@@ -2800,20 +2801,22 @@ function joinDraw(){const J=g&&g.jn;if(!J||!J.on)return;glwX.save();glwX.fillSty
   for(const P of J.P)for(const f of P.F){if(dot(f.n,sub(eye,f.o[0]))<=0)continue;for(const L of [f.o,...f.h]){L.forEach((q,i)=>{const s=toScreen(q);if(i)glwX.lineTo(s[0],s[1]);else glwX.moveTo(s[0],s[1]);});glwX.closePath();}}
   glwX.fill('nonzero');glwX.restore();}
 // the picked faces become one; only those that hang together with the first
-function joinFaces(P){const F0=faces,L0=lines,was=JSON.stringify({faces,lines,dots}),no=m=>{faces=F0;lines=L0;realCache=null;meshDirty=true;linesDirty=true;say(m);return false;};
+// v185: corners a hair apart (up to HAIR) count as one on the second try
+function joinFaces(P){return joinTry(P,false)||joinTry(P,true)||joinTry(P,true,true);} // last try: the surface stays exactly as it is, only the lines between go
+function joinTry(P,weld,keep){const F0=faces,L0=lines,was=JSON.stringify({faces,lines,dots}),no=m=>{faces=F0;lines=L0;realCache=null;meshDirty=true;linesDirty=true;say(m,2800);return false;};
   const pts=[];for(const x of P){for(const i of pickPatch(x.q,true)){const q=interiorOf(faces[i]);pts.push(q);}}
   const W=stitch(faces),I=[];for(const q of pts){const i=W.findIndex(f=>inFace(f,q,1e-5)>0);if(i>=0&&!I.includes(i))I.push(i);}if(I.length<2)return no('Drag on into the next face');
-  const E=new Map(),K=ptKey;for(const i of I)for(const L of [W[i].o,...W[i].h])L.forEach((a,k)=>{const b=L[(k+1)%L.length];E.set(K(a)+'>'+K(b),{a,b,i});});
+  const R=[],Km=new Map(),K=weld?p=>{const k=ptKey(p);if(!Km.has(k)){let r=R.find(q=>len(sub(q,p))<HAIR);if(!r)R.push(r=p);Km.set(k,ptKey(r));}return Km.get(k);}:ptKey,E=new Map();for(const i of I)for(const L of [W[i].o,...W[i].h])L.forEach((a,k)=>{const b=L[(k+1)%L.length];if(weld&&K(a)===K(b))return;E.set(K(a)+'>'+K(b),{a,b,i});});
   const inn=new Set([I[0]]);for(let go=true;go;){go=false;for(const [k,e] of E){if(!inn.has(e.i))continue;const o=E.get(K(e.b)+'>'+K(e.a));if(o&&!inn.has(o.i)){inn.add(o.i);go=true;}}}
   if(!P.slice(1).some(x=>[...inn].some(i=>inFace(W[i],x.q,1e-4)>=0)))return no("Those faces don't touch");
   const B=new Map();for(const e of E.values()){if(!inn.has(e.i))continue;const o=E.get(K(e.b)+'>'+K(e.a));if(o&&inn.has(o.i))continue;const k=K(e.a);if(!B.has(k))B.set(k,[]);B.get(k).push(e);}
   const segs=[...B.values()].flat().map(e=>[e.a.slice(),e.b.slice()]);if(segs.length<3)return no("Can't combine these");
-  const loops=[];while(true){const k0=[...B.keys()].find(k=>B.get(k).length);if(k0===undefined)break;const L=[],at=new Map();let k=k0;while(true){const l=B.get(k);if(at.has(k)){loops.push(L.splice(at.get(k)));at.clear();L.forEach((e,i)=>at.set(K(e.a),i));if(!l||!l.length||!L.length&&k===k0)break;}
+  const loops=[];while(!keep){const k0=[...B.keys()].find(k=>B.get(k).length);if(k0===undefined)break;const L=[],at=new Map();let k=k0;while(true){const l=B.get(k);if(at.has(k)){loops.push(L.splice(at.get(k)));at.clear();L.forEach((e,i)=>at.set(K(e.a),i));if(!l||!l.length||!L.length&&k===k0)break;}
       if(!l||!l.length)break;const e=l.pop();at.set(k,L.length);L.push(e);k=K(e.b);}if(L.length)return no("Can't combine these");}
-  const area=L=>len(newell(L.map(e=>e.a))),Q=loops.filter(l=>l.length>2).sort((a,b)=>area(b)-area(a)).map(l=>l.map(e=>e.a.slice()));if(!Q.length)return no("Can't combine these");
+  const area=L=>len(newell(L.map(e=>e.a))),Q=loops.filter(l=>l.length>2).sort((a,b)=>area(b)-area(a)).map(l=>l.map(e=>e.a.slice()));if(!Q.length&&!keep)return no("Can't combine these");
   // a hole (an eye) joins the outside by a cut along the shortest way, so a bent face can be filled round it
-  const straight=L=>L.filter((p,i)=>len(cross(sub(p,L[(i+L.length-1)%L.length]),sub(L[(i+1)%L.length],p)))>1e-7);let PB=straight(Q[0]);for(const h0 of Q.slice(1)){const h=straight(h0);if(h.length<3)continue;let b=null;PB.forEach((p,i)=>h.forEach((q,j)=>{const d=len(sub(p,q));if(!b||d<b.d)b={d,i,j};}));PB=[...PB.slice(0,b.i+1),...h.slice(b.j),...h.slice(0,b.j+1),...PB.slice(b.i)];}
-  faces=W;const C={faces:W,idx:[...inn],segs,P:Q[0],holes:Q.slice(1),PB};
+  const straight=L=>L.filter((p,i)=>len(cross(sub(p,L[(i+L.length-1)%L.length]),sub(L[(i+1)%L.length],p)))>1e-7);let PB=keep?null:straight(Q[0]);for(const h0 of Q.slice(1)){const h=straight(h0);if(h.length<3)continue;let b=null;PB.forEach((p,i)=>h.forEach((q,j)=>{const d=len(sub(p,q));if(!b||d<b.d)b={d,i,j};}));PB=[...PB.slice(0,b.i+1),...h.slice(b.j),...h.slice(0,b.j+1),...PB.slice(b.i)];}
+  faces=W;const C=keep?{faces:W,idx:[...inn],segs,keep}:{faces:W,idx:[...inn],segs,P:Q[0],holes:Q.slice(1),PB};
   if(!combineLoop(null,true,C)||leaks(faces)&&!leaks(F0)||selfCross(faces,1e-3)&&!selfCross(F0,1e-3))return no("Can't combine these");
   hist.push(was);if(hist.length>80)hist.shift();fut.length=0;lastPull=null;trace=[];tidy();saveModel();meshDirty=true;linesDirty=true;say('Combined');return true;}
 // Jordan v55: a traced loop round a solid face with no lines inside it picks that face (as if double tapped).
@@ -3600,7 +3603,7 @@ function up(e){
 }
 cv.addEventListener('pointerup',up);cv.addEventListener('pointercancel',up);
 let said=null; // short word at the top so an undo is noticed
-function say(t){if(said)clearTimeout(said.h);said={t,h:setTimeout(()=>{said=null;dirty=true;overlay();},900)};dirty=true;overlay();}
+function say(t,ms){if(said)clearTimeout(said.h);said={t,h:setTimeout(()=>{said=null;dirty=true;overlay();},ms||900)};dirty=true;overlay();}
 function undo(){if(!hist.length){say('Nothing to undo');return;}const now=JSON.stringify({faces,lines,dots});jumpTo(hist.pop());fut.push(now);say('Undo');}
 function redo(){if(!fut.length){say('Nothing to redo');return;}const now=JSON.stringify({faces,lines,dots});jumpTo(fut.pop());Array.prototype.push.call(hist,now);lineUndone();say('Redo');} // Jordan v82: three-finger tap
 function jumpTo(state){
