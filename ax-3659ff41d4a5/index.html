@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-title" content="Axis"><meta name="robots" content="noindex, nofollow">
 <link rel="apple-touch-icon" href="icon-180.png?i=1"><link rel="icon" href="icon-192.png?i=1"><link rel="manifest" href="manifest.webmanifest">
 <!-- Axis. Copyright (c) 2026 Jordan Brantner. All rights reserved. -->
-<script>window.AXIS_APP=1;window.AXIS_V='8b0ea6f8424d';if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});</script>
+<script>window.AXIS_APP=1;window.AXIS_V='80871f8de4e4';if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});</script>
 <title>Axis</title>
 <meta name="claude:search" content="A phone look test showing one box. One cube on a voxel-sized floor grid. Steer a trackpad-style circle to draw straight inked lines that snap to corners, lines and voxel points, then pick an area your lines enclose and push it out or pull it in; tap to orbit, pinch to zoom. Unshaded comic look: each block is flat orange at the top and fades to purple halftone dots at the bottom, with crimson edges of stepped thickness, a heavy plum outline and a cream sticker border.">
 <style>
@@ -168,7 +168,7 @@
 <button id="shd" aria-label="Shaded view"><svg width="20" height="20" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 2a8 8 0 0 1 0 16z" fill="currentColor"/></svg></button><button id="new">New</button>
 <button id="gal" aria-label="Gallery"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="6.5" height="6.5" rx="1.5"/><rect x="11.5" y="2" width="6.5" height="6.5" rx="1.5"/><rect x="2" y="11.5" width="6.5" height="6.5" rx="1.5"/><rect x="11.5" y="11.5" width="6.5" height="6.5" rx="1.5"/></svg></button>
 <div id="galv"><header><button id="galx">Back</button><b>Gallery</b><button id="galn">New</button></header><div id="galg"></div></div>
-<div id="gals"><div><input id="gali" maxlength="40" aria-label="Name" autocomplete="off" enterkeyhint="done"><button id="gald">Duplicate</button><button id="galr">Delete</button><button id="galo">Done</button></div></div>
+<div id="gals"><div><input id="gali" maxlength="40" aria-label="Name" autocomplete="off" enterkeyhint="done"><button id="gald">Duplicate</button><button id="galc">Copy sculpt</button><button id="galr">Delete</button><button id="galo">Done</button></div></div>
 <button id="mv"></button>
 <div id="mvb"><div><span id="mvt"></span><textarea id="mva" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea><button id="mvx">Close</button></div></div>
 <div id="zm" aria-label="Zoom"><i></i></div>
@@ -2802,10 +2802,36 @@ function joinDraw(){const J=g&&g.jn;if(!J||!J.on)return;glwX.save();glwX.fillSty
   glwX.fill('nonzero');glwX.restore();}
 // the picked faces become one; only those that hang together with the first
 // v185: corners a hair apart (up to HAIR) count as one on the second try
-function joinFaces(P){return joinTry(P,false)||joinTry(P,true)||joinTry(P,true,true);} // last try: the surface stays exactly as it is, only the lines between go
+// v186 (Jordan's phone: "Those faces don't touch" although they do): (1) a face too thin to see can lie between two lit ones: it joins in (joinBridge); (2) a try only counts when the lit faces really are one afterwards (joinDone);
+// (3) if nothing else works, joinSoft: not a corner moves, the lit faces simply become one side and the lines between them go. JOIN_SURE=false = v185
+const JOIN_SURE=true;let lastJoin=null;
+function joinFaces(P){camera();lastJoin={P:P.map(x=>x.q),yaw:cam.yaw,pitch:cam.pitch,dist:cam.dist,target:cam.target.slice()};
+  if(!JOIN_SURE)return joinTry(P,false)||joinTry(P,true)||joinTry(P,true,true);
+  const F0=faces,L0=lines,D0=dots,h0=hist.slice(),f0=fut.slice(),S=P.filter(x=>visible(x.q)).map(x=>toScreen(x.q)),back=()=>{faces=F0;lines=L0;dots=D0;hist.length=0;for(const h of h0)Array.prototype.push.call(hist,h);fut.length=0;fut.push(...f0);realCache=null;};
+  const T=[()=>joinTry(P,false),()=>joinTry(P,true),()=>joinTry(P,true,true),()=>joinSoft(P)],shut=()=>joinClose(P)&&(joinTry(P,true)||joinSoft(P));if(leaks(faces))T.unshift(shut);else T.push(shut);let ok=null;for(const t of T){if(t()){if(joinDone(S)){say('Combined');return true;}ok=ok||t;}back();}
+  if(ok&&ok()){say('Combined');return true;}back(); // the check can't always tell (a new surface may hide a spot): then the first try that worked counts
+  saveModel();meshDirty=true;linesDirty=true;say("Can't combine these",2800);return false;}
+// are the spots that were lit all on one side now?
+function joinDone(S){if(S.length<2)return true;const H=S.map(s=>hitModel(rayAt(s[0],s[1]))).filter(Boolean);if(H.length<2)return true;const A=joinPiece(H[0].p);return !!A&&H.every(h=>A.F.some(f=>inFace(f,h.p,1e-3)>=0));}
+// faces too thin to see between picked ones: W = all faces, I = picked, grows
+function joinBridge(W,I){const near=(p,f)=>inFace(f,p,2e-3)>=0;for(let go=true,n=0;go&&n<6;n++){go=false;W.forEach((f,i)=>{if(I.includes(i))return;const E=faceEdges(f),m=Math.max(...E.map(([a,b])=>len(sub(a,b)))),A=len(newell(f.o))/2;if(!(m>0)||2*A/m>.02)return;
+    let on=0,all=0;for(const [a,b] of E){const l=len(sub(a,b));all+=l;let c=0;for(const t of [.1,.3,.5,.7,.9]){const p=lerp(a,b,t);if(I.some(j=>near(p,W[j])))c++;}on+=l*c/5;}if(on>.8*all){I.push(i);go=true;}});}return I;}
+// a real gap (up to 1/64) between picked faces: the corners of the later ones go to the nearest corner of the ones before
+function joinClose(P){const V=[],M=[],L=1/64;P.forEach((x,k)=>{const Q=x.F.flatMap(f=>[f.o,...f.h].flat());if(k)for(const q of Q){if(M.some(m=>same(m[0],q))||V.some(v=>same(v,q)))continue;let b=null,bd=L;for(const v of V){const d=len(sub(v,q));if(d<bd){bd=d;b=v;}}if(b)M.push([q,b]);}V.push(...Q);});if(!M.length)return false;
+  const l0=leaks(faces),mv=q=>{const m=M.find(m=>same(m[0],q));return m?m[1].slice():q;};faces=faces.map(f=>{const o=f.o.map(mv),h=f.h.map(l=>l.map(mv));if(o.every((q,i)=>q===f.o[i])&&h.every((l,j)=>l.every((q,i)=>q===f.h[j][i])))return f;const u=l=>l.filter((q,i)=>!same(q,l[(i+1)%l.length])),oo=u(o);return oo.length>2&&len(newell(oo))>1e-9?{...f,o:oo,h:h.map(u).filter(l=>l.length>2),n:gnorm(newell(oo))}:null;}).filter(Boolean);
+  lines=lines.map(g=>g.map(([a,b,w])=>w===undefined?[mv(a),mv(b)]:[mv(a),mv(b),w]).filter(([a,b])=>!same(a,b))).filter(g=>g.length);realCache=null;tidy();return leaks(faces)<=l0;}
+function joinSoft(P){const was=JSON.stringify({faces,lines,dots}),l0=leaks(faces),pts=[];for(const x of P)for(const i of pickPatch(x.q,true))pts.push(interiorOf(faces[i]));const I=[];for(const q of pts){const i=faces.findIndex(f=>inFace(f,q,1e-5)>0);if(i>=0&&!I.includes(i))I.push(i);}
+  if(I.length<2||leaks(faces)&&!l0)return false;joinBridge(faces,I);
+  const area=new Map();for(const i of I){const f=faces[i];area.set(f.c,(area.get(f.c)||0)+len(newell(f.o)));}const c=[...area].sort((a,b)=>b[1]-a[1])[0][0],g='c-h'+newG(),G=I.map(i=>faces[i]);
+  // the border: where a picked face meets one that isn't
+  const N=G.map(f=>({...f,c,g})),out=faces.filter((_,i)=>!I.includes(i));faces=out.concat(N);realCache=null;
+  const inn=q=>{let n=0;for(const f of N)if(inFace(f,q,2e-3)>=0)n++;return n>0&&!out.some(f=>inFace(f,q,2e-3)>=0);};
+  const paint=lines.map(g=>g.filter(isPaint)).filter(g=>g.length);lines=lines.map(g=>g.filter(q=>!isPaint(q))).filter(g=>g.length);cleanLines(q=>!inn(q));lines=lines.concat(paint);
+  hist.push(was);if(hist.length>80)hist.shift();fut.length=0;lastPull=null;trace=[];saveModel();meshDirty=true;linesDirty=true;return true;}
+ // last try: the surface stays exactly as it is, only the lines between go
 function joinTry(P,weld,keep){const F0=faces,L0=lines,was=JSON.stringify({faces,lines,dots}),no=m=>{faces=F0;lines=L0;realCache=null;meshDirty=true;linesDirty=true;say(m,2800);return false;};
   const pts=[];for(const x of P){for(const i of pickPatch(x.q,true)){const q=interiorOf(faces[i]);pts.push(q);}}
-  const W=stitch(faces),I=[];for(const q of pts){const i=W.findIndex(f=>inFace(f,q,1e-5)>0);if(i>=0&&!I.includes(i))I.push(i);}if(I.length<2)return no('Drag on into the next face');
+  const W=stitch(faces),I=[];for(const q of pts){const i=W.findIndex(f=>inFace(f,q,1e-5)>0);if(i>=0&&!I.includes(i))I.push(i);}if(I.length<2)return no('Drag on into the next face');if(JOIN_SURE)joinBridge(W,I);
   const R=[],Km=new Map(),K=weld?p=>{const k=ptKey(p);if(!Km.has(k)){let r=R.find(q=>len(sub(q,p))<HAIR);if(!r)R.push(r=p);Km.set(k,ptKey(r));}return Km.get(k);}:ptKey,E=new Map();for(const i of I)for(const L of [W[i].o,...W[i].h])L.forEach((a,k)=>{const b=L[(k+1)%L.length];if(weld&&K(a)===K(b))return;E.set(K(a)+'>'+K(b),{a,b,i});});
   const inn=new Set([I[0]]);for(let go=true;go;){go=false;for(const [k,e] of E){if(!inn.has(e.i))continue;const o=E.get(K(e.b)+'>'+K(e.a));if(o&&!inn.has(o.i)){inn.add(o.i);go=true;}}}
   if(!P.slice(1).some(x=>[...inn].some(i=>inFace(W[i],x.q,1e-4)>=0)))return no("Those faces don't touch");
@@ -3705,10 +3731,12 @@ document.getElementById('mvx').onclick=()=>{mvb.classList.remove('show');mva.blu
 mva.addEventListener('input',()=>{if(!APP)return;if(mvIn(mva.value)){mvb.classList.remove('show');mva.blur();}else mvt.textContent="That isn't an Axis sculpt. Tap Copy sculpt in the Claude version first.";});
 mvEl.onclick=async()=>{
   if(APP){let t='';try{t=await navigator.clipboard.readText();}catch(e){}if(!(t&&mvIn(t)))mvBox(t?"That isn't an Axis sculpt. Copy it in the Claude version, then paste it here:":'Hold in the box and tap Paste:');return;}
-  const t=JSON.stringify({axis:1,v:4,faces,lines,dots});const a=document.createElement('textarea');a.value=t;a.style.cssText='position:fixed;left:0;top:0;width:10px;height:10px;opacity:.01;user-select:text;-webkit-user-select:text';document.body.appendChild(a);
+  mvCopy({faces,lines,dots});};
+// v186: also from the gallery (··· > Copy sculpt), with the last combine, so a bug can be replayed exactly
+async function mvCopy(m){const t=JSON.stringify({axis:1,v:4,faces:m.faces,lines:m.lines,dots:m.dots||{},join:lastJoin});const a=document.createElement('textarea');a.value=t;a.style.cssText='position:fixed;left:0;top:0;width:10px;height:10px;opacity:.01;user-select:text;-webkit-user-select:text';document.body.appendChild(a);
   a.focus();a.select();a.setSelectionRange(0,t.length);let ok=false;try{ok=document.execCommand('copy');}catch(e){}a.remove();
   if(!ok)try{await navigator.clipboard.writeText(t);ok=true;}catch(e){}
-  if(ok)say('Copied');else mvBox('Hold in the box, Select All, then Copy:',t);};
+  if(ok)say('Copied');else mvBox('Hold in the box, Select All, then Copy:',t);return ok;}
 // v135 (Jordan: "let's have a gallery I can save to"): every sculpt saves itself. The one being worked on lives in localStorage as before and is copied into its gallery record (IndexedDB);
 // its picture is taken when you leave it (gallery, New). New starts another sculpt and leaves the last one in the gallery
 function isPlain(){return faces.length===6&&!lines.length&&!Object.keys(dots).length&&faces.every(f=>!f.c&&!(f.h&&f.h.length)&&f.o.length===4&&f.o.every(p=>p.every(v=>Math.abs(Math.abs(v)-0.5)<1e-9)));}
@@ -3746,6 +3774,7 @@ function galShut(){galE('galv').classList.remove('show');galE('gals').classList.
 async function galDone(){const r=galPick,v=galE('gali').value.trim();galPick=null;galE('gali').blur();galE('gals').classList.remove('show');if(r&&v&&v!==r.name){r.name=v;if(galRec&&galRec.id===r.id)galRec.name=v;await galPut(r);await galDraw();}}
 galE('gal').onclick=galShow;galE('galx').onclick=galShut;galE('galn').onclick=()=>{newModel();galShut();};galE('galo').onclick=galDone;
 galE('gals').addEventListener('click',e=>{if(e.target===galE('gals'))galDone();});galE('gali').addEventListener('keydown',e=>{if(e.key==='Enter')galDone();});
+galE('galc').onclick=async()=>{const r=galPick;if(!r)return;let m;try{m=JSON.parse(r.m);}catch(e){return;}const ok=await mvCopy(m),b=galE('galc');if(ok){b.textContent='Copied';setTimeout(()=>{b.textContent='Copy sculpt';},1500);}};
 galE('gald').onclick=async()=>{const r=galPick;await galDone();if(!r)return;await galPut({...r,id:galId(),name:(r.name+' copy').slice(0,40),made:Date.now(),at:Date.now()});await galDraw();};
 galE('galr').onclick=async()=>{const r=galPick;if(!r)return;if(galE('galr').textContent==='Delete'){galE('galr').textContent='Tap again to delete for good';return;}
   galPick=null;galE('gals').classList.remove('show');const me=galRec&&galRec.id===r.id;if(me){clearTimeout(galT);galRec=null;galKey(null);}
