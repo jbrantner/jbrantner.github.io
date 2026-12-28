@@ -8,7 +8,7 @@
 <meta name="apple-mobile-web-app-title" content="Axis"><meta name="robots" content="noindex, nofollow">
 <link rel="apple-touch-icon" href="icon-180.png?i=1"><link rel="icon" href="icon-192.png?i=1"><link rel="manifest" href="manifest.webmanifest">
 <!-- Axis. Copyright (c) 2026 Jordan Brantner. All rights reserved. -->
-<script>window.AXIS_APP=1;window.AXIS_V='39fddb256556';if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});</script>
+<script>window.AXIS_APP=1;window.AXIS_V='98ebe7eab6ba';if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});</script>
 <title>Axis</title>
 <meta name="claude:search" content="A phone look test showing one box. One cube on a voxel-sized floor grid. Steer a trackpad-style circle to draw straight inked lines that snap to corners, lines and voxel points, then pick an area your lines enclose and push it out or pull it in; tap to orbit, pinch to zoom. Unshaded comic look: each block is flat orange at the top and fades to purple halftone dots at the bottom, with crimson edges of stepped thickness, a heavy plum outline and a cream sticker border.">
 <style>
@@ -2398,10 +2398,11 @@ function pickRegion(q){
   return faces.length-1;
 }
 // v81: the piece under q plus everything that belongs to the same side across automatic folds, up to your lines. Returns face indexes.
-function pickPatch(q){const i=pickRegion(q);if(i<0)return [];const S=[faces[i]];if(!S[0].g&&!TWO_LOOKS)return [i];const one=(f,g)=>TWO_LOOKS&&dot(f.n,g.n)>1-1e-6; // v129: pieces of one flat side that only differ in paint are one side
+// v183 (Jordan, combining: "Why is it selecting the top most face polygon?"): seen = stop at every line that shows, also at folds the app made by itself; only when combining
+function pickPatch(q,seen){const shows=p=>{const at=facesAt(p);return at.length>1&&at.some(i=>dot(faces[i].n,faces[at[0]].n)<.9999)&&!(autoFold(at)&&smoothFold(at));};const i=pickRegion(q);if(i<0)return [];const S=[faces[i]];if(!S[0].g&&!TWO_LOOKS)return [i];const one=(f,g)=>TWO_LOOKS&&dot(f.n,g.n)>1-1e-6; // v129: pieces of one flat side that only differ in paint are one side
   const D=allSegs(),onD=p=>D.some(([a,b])=>{const ab=sub(b,a),l2=dot(ab,ab);if(l2<1e-12)return false;const t=dot(sub(p,a),ab)/l2;return t>-1e-6&&t<1+1e-6&&len(sub(lerp(a,b,t),p))<1e-4;});
   for(let k=0;k<S.length&&S.length<400;k++)for(const [a,b] of faceEdges(S[k]))for(const t of [0.03,0.2,0.37,0.5,0.63,0.8,0.97]){const p=lerp(a,b,t);
-    const f=faces.find(f=>!S.includes(f)&&(shareG(f,S[k])||one(f,S[k]))&&inFace(f,p,1e-5)===0);if(!f||onD(p))continue;
+    const f=faces.find(f=>!S.includes(f)&&(shareG(f,S[k])||one(f,S[k]))&&inFace(f,p,1e-5)===0);if(!f||onD(p)||seen&&shows(p))continue;
     const R=faceRegions(f,D);let r=f;if(R.length>1){r=R.find(r=>inFace(r,p,1e-4)>=0);if(!r)continue;faces=faces.filter(x=>x!==f).concat(mergeCoplanar(R.filter(x=>x!==r)).faces,[r]);}
     S.push(r);}
   return S.map(f=>faces.indexOf(f));}
@@ -2776,7 +2777,7 @@ function combineLoop(loop,noUndo,C0){
 // turns into combining once the circle is well inside another face: the faces it goes over light up, lifting makes them one (combineLoop does the joining). Back on the first face it is a line again. JOIN_DRAG=false = v180
 const JOIN_DRAG=true;
 // the face under a spot, up to your lines, as copies (nothing changes yet)
-function joinPiece(q){const F0=faces,L0=lines;faces=F0.map(f=>({...f,o:f.o,h:f.h}));let R=null;try{const I=pickPatch(q);if(I.length)R=I.map(i=>({o:faces[i].o,h:faces[i].h,n:faces[i].n}));}finally{faces=F0;lines=L0;realCache=null;}return R&&{q:q.slice(),F:R,at:interiorOf(R[0])};}
+function joinPiece(q){const F0=faces,L0=lines;faces=F0.map(f=>({...f,o:f.o,h:f.h}));let R=null;try{const I=pickPatch(q,true);if(I.length)R=I.map(i=>({o:faces[i].o,h:faces[i].h,n:faces[i].n}));}finally{faces=F0;lines=L0;realCache=null;}return R&&{q:q.slice(),F:R,at:interiorOf(R[0])};}
 function joinStart(gg){if(!JOIN_DRAG||cmode||!target||target.kind!=='face')return;camera();const h=hitModel(rayAt(cur[0],cur[1]));if(!h)return;const P=joinPiece(h.p);if(P)gg.jn={P:[P],via:[],c:cur.slice(),on:false};}
 // do two pieces share a stretch of edge?
 function joinTouch(A,B){const on=(X,Y)=>X.F.some(f=>faceEdges(f).some(([a,b])=>[.06,.2,.35,.5,.65,.8,.94].some(t=>{const p=lerp(a,b,t);return Y.F.some(g=>inFace(g,p,1e-4)===0);})));return on(A,B)||on(B,A);}
@@ -2797,7 +2798,7 @@ function joinDraw(){const J=g&&g.jn;if(!J||!J.on)return;glwX.save();glwX.fillSty
   glwX.fill('evenodd');glwX.restore();}
 // the picked faces become one; only those that hang together with the first
 function joinFaces(P){const F0=faces,L0=lines,was=JSON.stringify({faces,lines,dots}),no=m=>{faces=F0;lines=L0;realCache=null;meshDirty=true;linesDirty=true;say(m);return false;};
-  const pts=[];for(const x of P){for(const i of pickPatch(x.q)){const q=interiorOf(faces[i]);pts.push(q);}}
+  const pts=[];for(const x of P){for(const i of pickPatch(x.q,true)){const q=interiorOf(faces[i]);pts.push(q);}}
   const W=stitch(faces),I=[];for(const q of pts){const i=W.findIndex(f=>inFace(f,q,1e-5)>0);if(i>=0&&!I.includes(i))I.push(i);}if(I.length<2)return no('Drag on into the next face');
   const E=new Map(),K=ptKey;for(const i of I)for(const L of [W[i].o,...W[i].h])L.forEach((a,k)=>{const b=L[(k+1)%L.length];E.set(K(a)+'>'+K(b),{a,b,i});});
   const inn=new Set([I[0]]);for(let go=true;go;){go=false;for(const [k,e] of E){if(!inn.has(e.i))continue;const o=E.get(K(e.b)+'>'+K(e.a));if(o&&!inn.has(o.i)){inn.add(o.i);go=true;}}}
