@@ -25,7 +25,7 @@ body.h .b,body.h #p,body.h #k{opacity:0;pointer-events:none}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
 </style></head><body><canvas id="c"></canvas><div id="p" role="status"><span></span><i><b></b></i></div>
 <button id="k" hidden><img alt=""><span></span></button>
-<div class="b" id="s"><button id="nx"></button><button id="cl" hidden>Close</button></div>
+<div class="b" id="s"><button id="nx"></button><button id="mt"></button><button id="cl" hidden>Close</button></div>
 <div class="b" id="r"><button id="sv" hidden>Save</button><button id="go" class="m">Render</button></div>
 <div id="im"><img alt="The rendered picture"><span id="ih"></span><div><button id="bk">Back</button><button id="sh" class="m" hidden>Save to Photos</button></div></div>
 <div id="e">This page needs WebGL2, which this browser does not offer.</div>
@@ -71,6 +71,16 @@ int kind(ivec3 c){return int(texelFetch(uG,c,0).a*255.+.5);}
 bool inside(ivec3 c){return all(greaterThanEqual(c,ivec3(0)))&&all(lessThan(c,uN));}
 void rb(ivec3 c,uint m,out vec3 lo,out vec3 hi){vec3 a=vec3(m&1u,(m>>2)&1u,(m>>4)&1u),b=vec3((m>>1)&1u,(m>>3)&1u,(m>>5)&1u);lo=vec3(c)+mix(vec3(-1),vec3(R),a);hi=vec3(c)+mix(vec3(2),vec3(1.-R),b);}
 vec3 tint(ivec3 c,float d){vec3 a=texelFetch(uG,c,0).rgb;return pow(a*a+.015,vec3(d*.16));}
+// one block: a cube of its own with rounded edges, put down by hand: a little turned, a little off. No two sit exactly alike
+uniform vec4 uBk; // how round, how much air around it, how crooked, how far off
+uvec3 mixb(ivec3 c){uint h=hs(uint(c.x)+uint(c.y)*1021u+uint(c.z)*1048573u+7u);return uvec3(h&1023u,(h>>10)&1023u,(h>>20)&1023u);}
+bool cube(ivec3 c,vec3 ro,vec3 rd,float t0,inout float t,inout vec3 n){
+ vec3 j=vec3(mixb(c))/511.5-1.,w=j*uBk.z,o=ro-vec3(c)-.5-j.yzx*uBk.w;o+=cross(w,o);vec3 d=rd+cross(w,rd),sg=vec3(greaterThanEqual(d,vec3(0)))*2.-1.;
+ float H=.5-uBk.y,h=H-uBk.x;vec3 m=sg/max(abs(d),vec3(1e-7)),a=-m*o,k=abs(m)*H,p=a-k,q=a+k;float A=max(max(p.x,p.y),p.z),B=min(min(q.x,q.y),q.z);
+ if(A>=B||B<=t0)return false;vec3 e;float u=max(A,t0);
+ if(A>t0-1e-4){vec3 v=abs(o+d*A);if(v.x<=h&&v.y<=h){e=vec3(0,0,-sg.z);n=e-cross(w,e);t=A;return true;}if(v.x<=h&&v.z<=h){e=vec3(0,-sg.y,0);n=e-cross(w,e);t=A;return true;}if(v.y<=h&&v.z<=h){e=vec3(-sg.x,0,0);n=e-cross(w,e);t=A;return true;}}
+ for(int i=0;i<14;i++){vec3 v=o+d*u;e=v-clamp(v,vec3(-h),vec3(h));float l=length(e),s=l-uBk.x;if(s<.0007){e=l>1e-5?e/l:-d;n=normalize(e-cross(w,e));t=u;return true;}if(dot(e,d)>0.)return false;u+=s;if(u>B)return false;}
+ return false;}
 // the next surface along a ray, leaping over empty space. pass: glass lets the ray through and colors it
 bool trace(vec3 ro,vec3 rd,float tm,bool pass,inout vec3 tr,out float t,out vec3 n,out ivec3 c){
  vec3 s=vec3(greaterThanEqual(rd,vec3(0)))*2.-1.,iv=s/max(abs(rd),vec3(1e-7)),a=(uLo-ro)*iv,b=(uHi-ro)*iv,mn=min(a,b),mx=max(a,b);
@@ -80,6 +90,7 @@ bool trace(vec3 ro,vec3 rd,float tm,bool pass,inout vec3 tr,out float t,out vec3
  for(int i=0;i<256;i++){uint g=texelFetch(uS,c,0).r;int k=g<128u?int(g)-1:0;vec3 T=(vec3(c)+mix(vec3(-k),vec3(1+k),ps)-ro)*iv;float te=min(T.x,min(T.y,T.z));
   if(g<128u){was=false;ln=vec3(0);}
   else if(pass&&(g&64u)!=0u){tr*=tint(c,max(0.,min(te,t1)-t));was=false;ln=vec3(0);}
+  else if((g&64u)==0u){float u=t;if(cube(c,ro,rd,t,u,n)){t=u;return t<tm;}was=false;ln=vec3(0);}
   else{vec3 lo,hi;rb(c,g&63u,lo,hi);float u=t;
    if(was){vec3 q=ro+rd*u;float l=length(q-clamp(q,lo,hi));if(l<R-1e-3){if(dot(ln,ln)>.5)n=ln;return t<tm;}}
    was=true;for(int j=0;j<20;j++){vec3 q=ro+rd*u,e=q-clamp(q,lo,hi);float l=length(e),d=l-R;if(l>1e-4){ln=e/l;if(d>-.004&&dot(ln,rd)>=0.)break;}if(d<.0012){if(l>1e-4)n=ln;t=u;return t<tm;}u+=max(d,.0008);if(u>te)break;}}
@@ -105,42 +116,34 @@ float hzt(vec3 o,vec3 d,float od){float e=hzy(o.y),k=d.y/uFh.y,x=od*k/e;return a
 float hg(float c,float g){return (1.-g*g)/(4.*PI*pow(max(1.+g*g-2.*g*c,1e-4),1.5));}
 </script>
 <script id="surf" type="x">
-// ---- what things are made of. Only fine, sharp detail: no soft blotches
+// ---- what the blocks are made of: painted wood, clay or toy plastic. Every block has its own grain, its own paint, its own knocks
 float h2(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
 float h3(vec3 p){p=fract(p*.1031);p+=dot(p,p.zyx+31.32);return fract((p.x+p.y)*p.z);}
 vec3 vn(vec2 x){vec2 i=floor(x),f=x-i,u=f*f*f*(f*(f*6.-15.)+10.),d=30.*f*f*(f*(f-2.)+1.);float a=h2(i),b=h2(i+vec2(1,0)),e=h2(i+vec2(0,1)),g=h2(i+1.),k=a-b-e+g;return vec3(a+(b-a)*u.x+(e-a)*u.y+k*u.x*u.y,d*(vec2(b-a,e-a)+k*u.yx));}
 struct Mat{vec3 al;float r,f0,sh,ss;bool met;}; // color, roughness, shine, fuzz, how far light travels inside (0 = not at all)
-float knit(vec2 q){float x=fract(q.x)*2.-1.,a=abs(x),y=fract(q.y-a*.85)*2.-1.;return sqrt(max(0.,1.-y*y*.96))*(.42+.58*sqrt(max(0.,1.-pow(a*2.-1.,2.)*.97)));}
+uniform int uMt;
 float fade(float f,float w){return 1.-smoothstep(.28,.75,f*w);}
 void surf(vec3 p,vec3 n,ivec3 c,int k,float w,out vec3 N,out Mat m){
- vec3 b=texelFetch(uG,c,0).rgb;m.al=lin(b);m.r=.52;m.f0=.04;m.sh=0.;m.ss=0.;m.met=false;
- vec3 an=abs(n);vec3 U,V;vec2 q;float ly;if(an.y>=an.x&&an.y>=an.z){U=vec3(1,0,0);V=vec3(0,0,1);q=p.xz;ly=floor(p.y+.5);}else if(an.x>=an.z){U=vec3(0,0,1);V=vec3(0,1,0);q=p.zy;ly=floor(p.x+.5)+41.;}else{U=vec3(1,0,0);V=vec3(0,1,0);q=p.xy;ly=floor(p.z+.5)+83.;}
- vec2 o=vec2(ly*17.3,ly*5.7),g=vec2(0);float tone=h3(vec3(c)+.5)-.5,edge=1.-max(an.x,max(an.y,an.z));
- if(k==5){ // knitted: rows of stitches
-  float f=3.;vec2 z=q*vec2(f,f*1.25);float a=fade(f*2.,w),e=.02,h=knit(z);g=vec2(knit(z+vec2(e,0))-h,knit(z+vec2(0,e))-h)/e*vec2(.30,.24)*a;vec3 y=vn(q*46.+o);g+=y.yz*.10*fade(46.,w);
-  m.al*=mix(1.,.42+.72*h,a)*(1.+tone*.10+(y.x-.5)*.22*fade(46.,w));m.r=.85;m.f0=.02;m.sh=.9;}
- else if(k==11){ // felt
-  vec3 y=vn(q*vec2(17.,23.)+o),z=vn(q*vec2(61.,53.)+o);g=y.yz*.13*fade(20.,w)+z.yz*.16*fade(57.,w);m.al*=1.+tone*.14+(z.x-.5)*.34*fade(57.,w)+(y.x-.5)*.16*fade(20.,w);m.r=.82;m.f0=.025;m.sh=1.;}
- else if(k==6||k==12||k==13){ // wood, grain along y, x or z
-  int ax=k==6?1:k==12?0:2;vec3 r=p;float al=r[ax];vec2 cr=ax==1?r.xz:ax==0?r.zy:r.xy;bool end=an[ax]>.7;
-  float hw=h3(vec3(floor(cr*.5),float(ax)));
-  if(!end){vec2 z=vec2((U[ax]>.5?q.y:q.x),al);float side_=U[ax]>.5?0.:1.;vec3 y=vn(vec2(z.x*7.,z.y*.55)+o+hw*31.),y2=vn(vec2(z.x*31.,z.y*1.7)+o);float ln=y.x*3.4+z.x*1.2,l=abs(fract(ln)-.5)*2.,li=smoothstep(.0,.34,l);
-   m.al*=mix(1.,.62+.42*li,fade(9.,w))*(1.+tone*.16)*(1.+(y2.x-.5)*.34*fade(31.,w));float dx=(li<1.?.9:0.)*sign(fract(ln)-.5)*fade(9.,w)*.30+y2.y*.16*fade(31.,w);g=side_>.5?vec2(dx,0):vec2(0,dx);}
-  else{vec2 z=fract(cr)-.5;float rr=length(z+.12*(vec2(hw,h2(vec2(hw,3.)))-.5))*6.5+vn(cr*3.+o).x*.8,l=abs(fract(rr)-.5)*2.;m.al*=mix(1.,.72+.36*smoothstep(0.,.4,l),fade(7.,w));}
-  m.r=.62;m.f0=.035;}
- else if(k==8){ // stone: pits and specks
-  vec3 y=vn(q*6.5+o),z=vn(q*19.+o),x=vn(q*47.+o);float pit=smoothstep(.34,.16,y.x*.62+z.x*.38);g=(y.yz*.30*pit+z.yz*.12)*fade(16.,w)+x.yz*.13*fade(47.,w);m.al*=(1.+tone*.20)*(1.-.45*pit*fade(12.,w))*(1.+(z.x-.5)*.26*fade(19.,w)+(x.x-.5)*.24*fade(47.,w));m.r=.78;m.f0=.035;}
- else if(k==10){ // moss
-  vec3 y=vn(q*13.+o),z=vn(q*37.+o);g=y.yz*.34*fade(13.,w)+z.yz*.26*fade(37.,w);m.al*=(1.+tone*.34)*(1.+(y.x-.5)*.75*fade(13.,w)+(z.x-.5)*.6*fade(37.,w));m.al.rg*=1.+vec2(.16,.05)*(h3(vec3(c)+9.5)-.5)*2.;m.r=.9;m.f0=.02;m.sh=1.1;}
- else if(k==7){ // leaves
-  vec3 y=vn(q*vec2(9.,9.)+o),z=vn(q*41.+o);g=y.yz*.10*fade(9.,w)+z.yz*.08*fade(41.,w);m.al*=(1.+tone*.50)*(1.+(z.x-.5)*.22*fade(41.,w));m.al.r*=1.+.30*(h3(vec3(c)+3.5)-.5);m.r=.46;m.ss=.34;}
- else if(k==3){ // metal: worn, a little uneven in how it shines
-  vec3 y=vn(q*9.+o),z=vn(q*vec2(6.,60.)+o);g=z.yz*vec2(.01,.03)*fade(60.,w)+y.yz*.012;m.r=.26+.16*y.x+.10*edge;m.met=true;m.al*=1.+tone*.1;}
- else if(k==9){m.r=.10;m.f0=.05;} // eyes
- else{ // clay and soft vinyl: a fine even grain
-  vec3 y=vn(q*23.+o),z=vn(q*57.+o);g=y.yz*.055*fade(23.,w)+z.yz*.075*fade(57.,w);m.al*=1.+tone*.055+(z.x-.5)*.10*fade(57.,w);m.r=.46+.10*y.x;if(k==4){m.ss=.24;m.r-=.04;}}
- if(k!=9&&k!=3)m.al*=1.+edge*.55; // edges are a touch lighter, as if handled
- m.al=min(m.al,vec3(.92));N=normalize(n-(U*g.x+V*g.y)*.9);}
+ vec3 b=texelFetch(uG,c,0).rgb;m.al=lin(b);m.r=.5;m.f0=.04;m.sh=0.;m.ss=0.;m.met=false;
+ vec3 v=p-vec3(c)-.5,an=abs(n),j=vec3(mixb(c))/1023.,i=fract(j*vec3(37.3,51.7,29.1)+.13),g=vec3(0);int a=an.y>=an.x&&an.y>=an.z?1:an.x>=an.z?0:2,a1=(a+1)%3,a2=(a+2)%3,e=an[a1]>an[a2]?a1:a2;
+ vec3 U=vec3(0),V=vec3(0);U[a1]=1.;V[a2]=1.;vec2 q=vec2(v[a1],v[a2]),o=vec2(j.x*91.+float(a)*13.,j.y*77.+(n[a]>0.?5.:0.));
+ bool open_=((texelFetch(uS,c,0).r>>uint(e*2+(n[e]>0.?1:0)))&1u)==1u;float edge=smoothstep(.02,.24,1.-an[a]);
+ if(k==3){vec3 y=vn(q*9.+o);g=(U*y.y+V*y.z)*.012;m.r=.24+.18*y.x+.10*edge;m.met=true;m.al*=1.+(j.x-.5)*.14;}
+ else if(k==9){m.r=.16;m.f0=.05;}
+ else if(uMt==0){ // a wooden cube, painted: year rings run straight through it, the paint has worn off the outer edges
+  int x=int(j.z*2.999),x1=(x+1)%3,x2=(x+2)%3;vec2 r=vec2(v[x1],v[x2])+vec2(i.x>.5?1.:-1.,i.y>.5?1.:-1.)*(.8+1.9*i.xy);float l=length(r);vec3 y=vn(vec2(v[x]*1.3+o.x,l*2.+o.y)),z=vn(x==a?q*17.+o:vec2((x==a1?q.y:q.x)*30.,v[x]*2.2)+o);
+  float ph=l*(4.6+2.6*i.z)+y.x*1.1,f=fract(ph),late=smoothstep(.45,.92,f)*(1.-smoothstep(.94,1.,f)),fa=fade(14.,w),fb=fade(30.,w);vec3 R3=vec3(0);R3[x1]=r.x/l;R3[x2]=r.y/l;
+  g=R3*(f>.93?-.34:f>.45?.10:0.)*fa+(x==a?U*z.y+V*z.z:(x==a1?V:U)*z.y)*.13*fb;
+  float tone=1.+(j.y-.5)*.28;vec3 paint=m.al*tone*(1.+(i-.5)*vec3(.09,.05,.09))*(1.-.20*late*fa)*(1.+(z.x-.5)*.20*fb),bare=vec3(.56,.36,.19)*(1.-.35*late)*(.85+.3*i.x);
+  float wear=open_?edge*smoothstep(.40,.72,z.x*.45+y.x*.35+i.y*.35):0.;m.al=mix(paint,mix(paint*1.5,bare,.55),wear*.75);m.al*=1.+.22*edge*(open_?1.:.3);m.r=mix(.44+.14*z.x,.72,wear);if(k==4||k==7)m.sh=.0;}
+ else if(uMt==1){ // a lump of clay pressed into a cube: thumbs left dents and prints
+  vec3 y=vn(q*2.1+o),z=vn(q*5.7+o),x=vn(q*19.+o);g=(U*y.y+V*y.z)*.17+(U*z.y+V*z.z)*.07+(U*x.y+V*x.z)*.055*fade(19.,w);
+  if(i.x<.55){vec2 f=q-(i.yz-.5)*.7;f*=mat2(cos(j.x*6.),sin(j.x*6.),-sin(j.x*6.),cos(j.x*6.));f.y*=.72;float l=length(f)+1e-4,s=sin(l*62.+z.x*5.);vec2 d=f/l*cos(l*62.+z.x*5.)*.17*exp(-l*l*9.)*fade(10.,w);d=d*mat2(cos(j.x*6.),-sin(j.x*6.),sin(j.x*6.),cos(j.x*6.));g+=U*d.x+V*d.y;m.al*=1.+.05*s*exp(-l*l*9.)*fade(10.,w);}
+  m.al*=(1.+(j.y-.5)*.24)*(1.+(y.x-.5)*.10)*(1.+(x.x-.5)*.16*fade(19.,w))*(1.+edge*.14);m.r=.50+.16*z.x;m.f0=.036;m.ss=k==4||k==7?.06:0.;}
+ else{ // a toy brick: shiny, a bit scratched, with smudges where hands have been
+  vec3 y=vn(q*3.4+o),z=vn(q*11.+o);g=(U*y.y+V*y.z)*.010;for(int s=0;s<3;s++){vec3 h=fract(i.zxy*(17.3+31.7*float(s))+j);float an_=h.x*6.283;vec2 d=vec2(cos(an_),sin(an_));float x=dot(q,d)-(h.y-.5)*.9,l=dot(q,vec2(-d.y,d.x))-(h.z-.5);if(abs(l)<.28)g+=(U*d.x+V*d.y)*sign(x)*.22*exp(-abs(x)*110.)*fade(40.,w);}
+  m.al*=1.+(j.y-.5)*.11;m.r=.24+.06*y.x+.03*z.x;m.f0=.046;m.ss=k==4||k==7?.05:0.;}
+ m.al=min(m.al,vec3(.92));N=normalize(n-(g-n*dot(g,n)));}
 </script>
 <script id="lamps" type="x">
 // ---- choosing one lamp out of all of them, more often the one that matters here
@@ -167,6 +170,7 @@ uniform vec4 uMn;uniform vec3 uMc; // a moon made of blocks too, only to look at
 vec3 moon(vec3 d){if(uMn.w<=0.||dot(d,uMn.xyz)<.8)return vec3(0);vec3 a=normalize(cross(vec3(0,1,0),uMn.xyz)),b=cross(uMn.xyz,a);vec2 q=vec2(dot(d,a),dot(d,b))/uMn.w,g=floor(q*5.5+.5);float r=length(g)/5.5,l=length(q);if(r>.98)return uMc*vec3(.42,.72,1.)*(.085*exp(-max(l-1.,0.)*1.5)+.034*exp(-max(l-1.,0.)*.45));
  float z=0.;z=max(z,1.-length(g-vec2(-2,2))/2.1);z=max(z,1.-length(g-vec2(2.4,-1.4))/2.7);z=max(z,1.-length(g-vec2(-1.6,-3.4))/1.6);z=max(z,1.-length(g-vec2(3,3))/1.5);float e=fract(sin(dot(g,vec2(12.7,78.2)))*43758.5);return uMc*(1.-.42*smoothstep(.0,.35,z)-.14*e)*(1.-.18*r*r);}
 float fr(float k){return .034+.966*pow(1.-clamp(k,0.,1.),5.);}
+vec3 pane(vec3 p,vec3 n){vec3 an=abs(n);if(max(an.x,max(an.y,an.z))<.99)return n;vec3 f=fract(p)-.5,e=max(abs(f)-.44,0.)/.06;vec3 j=vec3(mixb(ivec3(floor(p-n*.01))))/1023.-.5;return normalize(n+(sign(f)*e*.55+j*.012)*(1.-an));}
 float wet(vec3 n,vec3 d){return .034+.966*pow(1.-clamp(-dot(d,n),0.,1.),n.y>.9?3.2:5.);} // still water mirrors a little more than it really would
 uniform float uGw;vec3 glow(ivec3 c){vec3 a=lin(texelFetch(uG,c,0).rgb);return a*uGw;} // how bright glowing blocks are
 // inside glass or something soft: how far until it ends. 0 still inside, 1 into the open, 2 against another kind of block
@@ -246,8 +250,8 @@ void main(){ivec2 px=ivec2(gl_FragCoord.xy);seed(px);vec4 old=texelFetch(uOld,px
    th*=T;}
   if(!h){vec3 s=i==0&&uFl.w<.5?back(u):sky(rd);if(see&&(i>0||uFl.w>.5))s+=lamps(rd)+moon(rd);L+=df>0?min(th*s,vec3(uCam.w)):th*s;break;}
   vec3 p=ro+rd*t;int k=fl?-1:kind(c);
-  if(k==1){if(rnd()<wet(n,rd)){rd=reflect(rd,n);ro=p+n*.004;continue;}
-   vec3 d=refract(rd,n,1./1.45),m;p-=n*.004;bool op=false;int r=1;for(int j=0;j<6;j++){float s;ivec3 k0=c;r=thru(p,d,c,1e3,true,s,m);th*=tint(k0,s);p+=d*s;if(r==2)break;vec3 e=refract(d,-m,1.45);if(dot(e,e)>.5&&rnd()>=fr(dot(e,m))){ro=p+m*.004;rd=e;op=true;break;}d=reflect(d,-m);p-=m*.004;c=ivec3(floor(p));if(!inside(c)||(texelFetch(uS,c,0).r&192u)!=192u){ro=p+m*.01;rd=d;op=true;break;}}
+  if(k==1){vec3 g=pane(p,n);if(dot(g,rd)>-.02)g=n;if(rnd()<wet(n,rd)){rd=reflect(rd,g);if(dot(rd,n)<=0.)rd=reflect(rd,n);ro=p+n*.004;continue;}
+   vec3 d=refract(rd,g,1./1.45),m;p-=n*.004;bool op=false;int r=1;for(int j=0;j<6;j++){float s;ivec3 k0=c;r=thru(p,d,c,1e3,true,s,m);th*=tint(k0,s);p+=d*s;if(r==2)break;vec3 e=refract(d,-m,1.45);if(dot(e,e)>.5&&rnd()>=fr(dot(e,m))){ro=p+m*.004;rd=e;op=true;break;}d=reflect(d,-m);p-=m*.004;c=ivec3(floor(p));if(!inside(c)||(texelFetch(uS,c,0).r&192u)!=192u){ro=p+m*.01;rd=d;op=true;break;}}
    if(op)continue;if(r!=2)break;n=m;rd=d;k=kind(c);}
   if(k==2){if(see)L+=th*glow(c);break;}
   if(df>0&&(t>1.6||df>2)){vec3 q=litFloor(p,true);vec3 s=fl?uFc*(q.x<0.?vec3(1):q/uE0):min(lin(texelFetch(uG,c,0).rgb),vec3(.92))*lit(c,n);L+=min(th*s,vec3(uCam.w));break;}
@@ -397,6 +401,9 @@ function light(s){const y=s.cam.yaw,w=v=>nrm([v[0]*Math.cos(y)+v[2]*Math.sin(y),
  // open light on the floor: the key lamp and the whole sky
  const E=s.key.c.map(v=>v*Math.max(W.uKd[1],0));const n=24;for(let i=0;i<n;i++)for(let j=0;j<n*2;j++){const r=(i+.5)/n,a=(j+.5)/n*Math.PI,q=Math.sqrt(r),c=skyJS(s.sky,[q*Math.cos(a),Math.sqrt(1-r),q*Math.sin(a)]);for(let k=0;k<3;k++)E[k]+=c[k]/(n*n*2);}
  const hp=s.help;W.uPl=hp?[...hp.at,hp.r]:[0,0,0,0];W.uPc=hp?hp.c:Z;const mo=s.moon;W.uMn=mo?[...w(mo.d),mo.r]:[0,1,0,0];W.uMc=mo?mo.c:Z;const sp=s.spot;W.uSp=sp?[...sp.at,sp.r]:[32,16,32,1e4];W.uRm=[sp?sp.from:1e4,1];W.uKm=s.fog&&s.fog.moon?s.fog.moon:s.key.c;W.uE0=E;W.uB0=s.back?s.back[0]:Z;W.uB1=s.back?s.back[1]:Z;const g=s.ground;W.uFl=[s.floorY||0,s.floor||g?1:0,0,g?1:s.floor?0:1];W.uFc=g?g.map((v,i)=>v*E[i]):W.uB0.map((v,i)=>mix(v,W.uB1[i],.35));}
+// how the blocks are made. b: rounding, air, crooked, off
+const MTS={Wood:{i:0,b:[.060,.017,.022,.012]},Clay:{i:1,b:[.135,.020,.040,.018]},Plastic:{i:2,b:[.070,.014,.014,.008]}};let mtl='Wood';
+const material=n=>{mtl=n;W.uMt=MTS[n].i;W.uBk=MTS[n].b;};material('Wood');
 function bake(n){if(!LM)return;gl.disable(gl.BLEND);for(let i=0;i<n;i++){into(LM[1]);use('bake',{uPx:bk,uLA:LM[0].t[0],uLB:LM[0].t[1]});tri();LM.reverse();bk++;}W.uLA=LM[0].t[0];W.uLB=LM[0].t[1];}
 // ---- colors and what they are made of
 const K={},pal=o=>{for(const n in o){const [c,m,l]=o[n];K[n]=c;if(m)KI.set(c,MAT[m]);if(l)LP.set(c,l);}};
@@ -437,7 +444,7 @@ pal({bark:[0x5a4350,'wood'],bark2:[0x4b3846,'wood'],bark3:[0x6a4f55,'wood'],moss
 SC.Lantern={size:[160,112,160],glow:20,cam:{yaw:.52,pit:.045,fov:.40,lens:1.0,at:[92,33,98],fit:[50,62],focus:[92,28,104],yr:.55,pr:[-.01,.42],zr:[.75,3]},wide:{at:[91,29,98],fit:[96,52]},
  key:{d:[.42,.70,-.62],c:[1.25,1.8,2.9],r:.018},rim:{d:[-.75,.55,-.62],c:[4.2,8.2,15],r:.18},spot:{at:[88,36,97],r:15,from:26},
  sky:{top:[.010,.022,.066],hor:[.014,.036,.088],low:[.01,.018,.03]},box:{d:[-.7,.35,.7],c:[.055,.075,.15],p:2.5},
- fog:{c:[.50,.46,.42],k:.0034,a:[.003,.013,.045],y:12,h:70,from:70,moon:[3.6,11.8,30],to:262},help:{at:[106,25,121],r:4,c:[178,98,38]},moon:{d:[.118,.112,-1],r:.043,c:[1.25,1.3,1.28]},ground:[.05,.09,.05],floorY:8,tm:.15,ex:1.24,sat:1.14,con:1.06,
+ fog:{c:[.50,.46,.42],k:.0034,a:[.003,.013,.045],y:12,h:70,from:70,moon:[3.6,11.8,30],to:262},help:{at:[106,25,121],r:4,c:[178,98,38]},moon:{d:[.118,.112,-1],r:.043,c:[1.25,1.3,1.28]},ground:[.05,.09,.05],floorY:7.9,tm:.15,ex:1.24,sat:1.14,con:1.06,
  build(){const yw=.52,cx=90,cz=98,cs=Math.cos(yw),sn=Math.sin(yw),P=(r,f)=>[cx+r*cs-f*sn,cz-r*sn-f*cs],RF=(x,z)=>{const a=x+.5-cx,b=z+.5-cz;return [a*cs-b*sn,-(a*sn+b*cs)];};const R=rand(7),K_=K;
   const ns=(x,y,s)=>{x/=s;y/=s;const i=Math.floor(x),j=Math.floor(y),u=x-i,v=y-j,a=u*u*(3-2*u),b=v*v*(3-2*v),h=(p,q)=>h3(p,q,s*13|0);return mix(mix(h(i,j),h(i+1,j),a),mix(h(i,j+1),h(i+1,j+1),a),b);};
   const pc=f=>5*Math.sin((f+6)*.045)-1.5+(f>40?(f-40)*.10:0),H=new Uint8Array(NX*NZ),gh=(x,z)=>H[clamp(x|0,0,NX-1)+NX*clamp(z|0,0,NZ-1)];
@@ -541,10 +548,10 @@ function show(hdr,k){const s=SCN,src=hdr||LV,b=bloom(src);into(null,cv.width,cv.
 prog('live',core(),src('surf'),src('cam'),src('live'));prog('bake',core(),src('lamps'),src('bake'));prog('post',src('post'));prog('blur',src('blur'));prog('pt',core(),src('surf'),src('lamps'),src('cam'),src('pt'));prog('feat',core(),src('surf'),src('cam'),src('feat'));prog('dn',src('dn'));prog('gd',src('gd'));
 // ---- keeping renders on the phone: every render is stored as it grows, so it can be paused, closed and picked up another day
 prog('keep',src('keep'));
-const VER='4.0',names=['Lantern','Island','Hat','Runner','Skull'].filter(n=>SC[n]),mem=new Map();let dbp=null,dbOk=true;
+const VER='5.0',names=['Lantern','Island','Hat','Runner','Skull'].filter(n=>SC[n]),mem=new Map();let dbp=null,dbOk=true;
 const db=()=>dbp||(dbp=new Promise((ok,no)=>{let q;try{q=indexedDB.open('voxel-look',1);}catch(e){no(e);return;}q.onupgradeneeded=()=>q.result.createObjectStore('renders',{keyPath:'k'});q.onsuccess=()=>ok(q.result);q.onerror=()=>no(q.error);q.onblocked=()=>no(Error('blocked'));}).catch(e=>{dbOk=false;return null;}));
 const tx=async(mode,f)=>{const d=await db();if(!d)return undefined;return new Promise((ok,no)=>{const t=d.transaction('renders',mode),q=f(t.objectStore('renders'));t.oncomplete=()=>ok(q&&q.result);t.onerror=t.onabort=()=>no(t.error||Error('not kept'));});};
-const kept=async k=>{try{const r=await tx('readonly',s=>s.get(k));if(r)return r;}catch(e){}return mem.get(k);};
+const kept=async k=>{try{const r=await tx('readonly',s=>s.get(k));if(r)return r;}catch(e){}return mem.get(k);},id=()=>cur+' '+mtl,find=async()=>await kept(id())||(mtl==='Wood'?await kept(cur):null); // one kept render for every scene and material; those from before there were materials still show up
 async function keep(r){mem.clear();try{if(await db()){await tx('readwrite',s=>s.put(r));return true;}}catch(e){}mem.set(r.k,r);return false;}
 const forget=async k=>{mem.delete(k);try{await tx('readwrite',s=>s.delete(k));}catch(e){}};
 const flag=(k,v)=>{try{if(v===undefined)return localStorage.getItem('vl-'+k);if(v===null)localStorage.removeItem('vl-'+k);else localStorage.setItem('vl-'+k,v);}catch(e){return null;}};
@@ -560,16 +567,16 @@ let mode='look',play=false,ms=0,done=false,busy=false,nshow=0,lastKeep=0,keptOk=
 const say=t=>{$('p').firstElementChild.textContent=t;},mmss=s=>s<60?Math.max(1,Math.round(s))+' s':s<3600?Math.floor(s/60)+' min':Math.floor(s/3600)+' h '+Math.floor(s%3600/60)+' min';
 function fit(){if(mode==='render'){cv.width=AC[0].w;cv.height=AC[0].h;}else{const w=Math.round(innerWidth*dpr),h=Math.round(innerHeight*dpr);if(cv.width!==w||cv.height!==h){cv.width=w;cv.height=h;}sizeLive(Math.round(innerWidth*lr),Math.round(innerHeight*lr));}}
 let wl=null;async function awake(on){try{if(on&&!document.hidden){if(!wl||wl.released)wl=await navigator.wakeLock.request('screen');}else if(!on&&wl){wl.release();wl=null;}}catch(e){}}
-function ui(){const r=mode==='render',f=$('go');document.body.classList.toggle('r',r);$('nx').hidden=r;$('nx').textContent=cur;$('nx').setAttribute('aria-label','Next scene, now '+cur);$('cl').hidden=!r;$('sv').hidden=!r||pn<16;f.textContent=!r?(sure?'Start over?':'Render'):play?'Pause':done?'Done':old?'Start over':'Resume';f.classList.toggle('m',!(r&&play));$('p').classList.toggle('on',r);
+function ui(){const r=mode==='render',f=$('go');document.body.classList.toggle('r',r);$('nx').hidden=$('mt').hidden=r;$('mt').textContent=mtl;$('mt').setAttribute('aria-label','Next material, now '+mtl);$('nx').textContent=cur;$('nx').setAttribute('aria-label','Next scene, now '+cur);$('cl').hidden=!r;$('sv').hidden=!r||pn<16;f.textContent=!r?(sure?'Start over?':'Render'):play?'Pause':done?'Done':old?'Start over':'Resume';f.classList.toggle('m',!(r&&play));$('p').classList.toggle('on',r);
  const k=$('k');k.hidden=r||!curKept;if(!k.hidden){k.lastElementChild.innerHTML=(curKept.done?'Finished render':'Paused render')+'<small>'+(curKept.done?'Took ':'')+mmss(curKept.ms/1000)+(curKept.done?'':' so far')+'</small>';k.firstElementChild.src=curKept.pic||'';}}
 function tell(){const t=mmss(ms/1000);$('p').querySelector('b').style.width=Math.min(100,100*Math.sqrt(pn/GOAL))+'%';say(done?'Done in '+t:!play?(old?'Made with an older version. '+t:'Paused at '+t+(keptOk===false?'. Kept while this page is open':keptOk?'. Kept on this phone':'')):bk<LIT?'Setting the lights':pn<150?'Rendering, '+t:'Looks good, still getting finer, '+t);}
 function thumb(){const c=document.createElement('canvas'),h=256,w=Math.round(h*Math.min(1,cv.width/cv.height)),k=Math.max(w/cv.width,h/cv.height);c.width=w;c.height=h;c.getContext('2d').drawImage(cv,(w-cv.width*k)/2,(h-cv.height*k)/2,cv.width*k,cv.height*k);return c.toDataURL('image/jpeg',.8);}
-async function store(){if(busy||mode!=='render'||pn<4||old)return;busy=true;lastKeep=ms;try{const r={k:cur,ver:VER,w:AC[0].w,h:AC[0].h,v:{...V},n:pn,ms,done,at:Date.now(),pic:thumb(),d:packed().buffer};keptOk=await keep(r);curKept={ms:r.ms,done:r.done,pic:r.pic};}catch(e){keptOk=false;}busy=false;if(mode==='render'&&!play){tell();}}
-function display(force){if(!pn)return;HD=clean();show(HD,1);nshow=pn;}
+async function store(){if(busy||mode!=='render'||pn<4||old)return;busy=true;lastKeep=ms;try{const r={k:id(),mt:mtl,ver:VER,w:AC[0].w,h:AC[0].h,v:{...V},n:pn,ms,done,at:Date.now(),pic:thumb(),d:packed().buffer};keptOk=await keep(r);curKept={ms:r.ms,done:r.done,pic:r.pic};}catch(e){keptOk=false;}busy=false;if(mode==='render'&&!play){tell();}}
+function display(force){if(!pn)return;HD=clean(old);show(HD,1);nshow=pn;}
 const later=n=>n<8?n+1:n<64?Math.ceil(n*1.35):n+Math.max(24,Math.round(n*.18)); // the picture is refreshed less and less often
 async function start(fresh){play=true;done=false;old=false;flag('open',cur);flag('play','1');navigator.storage&&navigator.storage.persist&&navigator.storage.persist().catch(()=>{});if(fresh){mode='render';ms=0;lastKeep=0;keptOk=null;const w=Math.round(innerWidth*dpr),h=Math.round(innerHeight*dpr);try{sizeRender(w,h);}catch(e){drop(LV);LV=null;sizeRender(Math.round(w*2/3),Math.round(h*2/3));}nshow=0;}awake(true);ui();tell();}
 function pause(){play=false;flag('play',null);awake(false);if(pn&&pn!==nshow)display();ui();tell();store();}
-async function open(k){const r=await kept(k);if(!r)return false;mode='render';play=false;V.yaw=r.v.yaw;V.pit=r.v.pit;V.z=r.v.z;unpack(r);ms=r.ms;done=!!r.done;old=r.ver!==VER;keptOk=dbOk;fit();lastKeep=ms;nshow=0;ks=0;flag('open',k);ui();tell();return true;}
+async function open(){const r=await find();if(!r)return false;mode='render';play=false;V.yaw=r.v.yaw;V.pit=r.v.pit;V.z=r.v.z;unpack(r);ms=r.ms;done=!!r.done;old=r.ver!==VER;keptOk=dbOk;fit();lastKeep=ms;nshow=0;ks=0;flag('open',cur);ui();tell();return true;}
 function close(){const w=play;play=false;flag('open',null);flag('play',null);awake(false);const f=()=>{mode='look';pn=fn=row=0;HD=null;fit();touch();ui();};if(w&&pn)store().then(f);else f();}
 function touch(){mt=performance.now();moved=true;kx=0;HD=null;if(mode==='look')pn=fn=row=0;}
 let vy=0,vp=0;const ptr=new Map();let pd=0,lt=0,trav=0;
@@ -603,9 +610,10 @@ cv.addEventListener('pointermove',e=>{const o=ptr.get(e.pointerId);if(!o)return;
  if(ptr.size===1){if(trav<6)return;const a=(x-o[0])*.0075,b=(y-o[1])*.0065,dt=Math.max(4,e.timeStamp-lt);if(!a&&!b)return;lt=e.timeStamp;vy=vy*.6+.4*a/dt;vp=vp*.6+.4*b/dt;turn(a,b);}else if(ptr.size===2){const [p,q]=[...ptr.values()],d=Math.hypot(p[0]-q[0],p[1]-q[1]);if(pd)zoom(d/pd);pd=d;}});
 for(const k of ['pointerup','pointercancel'])cv.addEventListener(k,e=>{const one=ptr.size===1;ptr.delete(e.pointerId);pd=0;if(e.timeStamp-lt>70)vy=vp=0;if(k==='pointerup'&&one&&trav<8)document.body.classList.toggle('h');});
 cv.addEventListener('wheel',e=>{e.preventDefault();if(mode==='look')zoom(Math.exp(-e.deltaY*.001));},{passive:false});for(const g of ['gesturestart','gesturechange'])document.addEventListener(g,e=>e.preventDefault(),{passive:false});
-async function pick(n,auto){cur=n;sure=0;mode='look';play=false;pn=fn=row=0;HD=null;load(n);LIT=nSides>1e5?256:384;const c=SCN.cam;V.yaw=c.yaw;V.pit=c.pit;V.z=1;fit();touch();mt=-1e4;flag('scene',n);curKept=null;ui();const r=await kept(n);if(cur!==n)return;curKept=r?{ms:r.ms,done:r.done,pic:r.pic}:null;if(auto&&r)await open(n);ui();}
+async function pick(n,auto){cur=n;sure=0;mode='look';play=false;pn=fn=row=0;HD=null;load(n);LIT=nSides>1e5?256:384;const c=SCN.cam;V.yaw=c.yaw;V.pit=c.pit;V.z=1;fit();touch();mt=-1e4;flag('scene',n);curKept=null;ui();const m=id(),r=await find();if(id()!==m)return;curKept=r?{ms:r.ms,done:r.done,pic:r.pic}:null;if(auto&&r)await open();ui();}
 $('nx').onclick=()=>pick(names[(names.indexOf(cur)+1)%names.length]);
-$('k').onclick=()=>open(cur);
+$('k').onclick=()=>open();
+$('mt').onclick=async()=>{const l=Object.keys(MTS);material(l[(l.indexOf(mtl)+1)%l.length]);flag('mt',mtl);sure=0;touch();mt=-1e4;curKept=null;ui();const m=id(),r=await find();if(id()!==m)return;curKept=r?{ms:r.ms,done:r.done,pic:r.pic}:null;ui();};
 $('go').onclick=()=>{if(mode==='render'){if(play)pause();else if(done)close();else if(old)start(true);else start(false);return;}if(curKept&&!sure){sure=1;ui();setTimeout(()=>{if(sure){sure=0;ui();}},3500);return;}sure=0;start(true);fit();};
 $('cl').onclick=close;let file=null;
 $('sv').onclick=()=>{if(!pn)return;display();cv.toBlob(b=>{if(!b)return;file=new File([b],'voxel-look-'+cur.toLowerCase()+'.png',{type:'image/png'});const i=$('im').querySelector('img');if(i.src)URL.revokeObjectURL(i.src);i.src=URL.createObjectURL(b);let can=false;try{can=!!(navigator.canShare&&navigator.canShare({files:[file]}));}catch(e){}$('sh').hidden=!can;$('ih').textContent=can?'':'Press and hold the picture to save it';$('im').classList.add('on');},'image/png');};
@@ -614,5 +622,5 @@ $('bk').onclick=()=>$('im').classList.remove('on');
 addEventListener('resize',()=>{if(mode==='look'){fit();touch();}});
 document.addEventListener('visibilitychange',()=>{if(document.hidden){if(mode==='render'&&play&&pn)store();}else{was=performance.now();if(play)awake(true);}});
 cv.addEventListener('webglcontextlost',e=>{e.preventDefault();const n=+(flag('lost')||0)+1;flag('lost',n);if(n>2)flag('play',null);setTimeout(()=>location.reload(),400);});
-(async()=>{const o=flag('open'),s=flag('scene'),p=flag('play'),n=o&&SC[o]?o:s&&SC[s]?s:names[0];await pick(n,!!o);requestAnimationFrame(frame);setTimeout(()=>flag('lost',null),60000);if(p&&mode==='render'&&!done&&!old)start(false);})();
+(async()=>{const o=flag('open'),s=flag('scene'),p=flag('play'),m=flag('mt'),n=o&&SC[o]?o:s&&SC[s]?s:names[0];if(m&&MTS[m])material(m);await pick(n,!!o);requestAnimationFrame(frame);setTimeout(()=>flag('lost',null),60000);if(p&&mode==='render'&&!done&&!old)start(false);})();
 </script></body></html>
