@@ -1,4 +1,4 @@
-// Voxel Pop offline helper: newest version first, saved copy when there's no signal.
+// Vox offline helper: newest version first, saved copy when there's no signal.
 const CACHE = 'voxel-pop';
 self.addEventListener('install', e => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
